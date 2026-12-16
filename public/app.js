@@ -584,12 +584,9 @@ const leftText = (until) => {
   const h = Math.floor(m / 60);
   return h < 24 ? `${h} ч${h < 10 && m % 60 ? ` ${m % 60} мин` : ''}` : `${Math.floor(h / 24)} д ${h % 24} ч`;
 };
-const promoPlate = (stars, until, rank) => `
-  <div class="promo-plate">
-    <div><div class="num">${stars} ⭐</div><div class="lbl">ставка</div></div>
-    <div><div class="num">${rank ? `${rank.place}<small> из ${rank.total}</small>` : '—'}</div><div class="lbl">место в топе</div></div>
-    <div><div class="num">${leftText(until)}</div><div class="lbl">до ${new Date(until * 1000).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' })}</div></div>
-  </div>`;
+// Компактная плашка активного продвижения: «Топ · 50 ⭐ · 1 из 2 · 23 ч»
+const promoPlate = (stars, until, rank) =>
+  `<div class="promo-pill"><b>Топ</b><span>${stars} ⭐</span>${rank ? `<span>${rank.place} из ${rank.total}</span>` : ''}<span>${leftText(until)}</span></div>`;
 
 // Ставка на продвижение: аукцион, кто поставил больше, тот выше
 async function bidSheet(product, extra = {}) {
@@ -1206,7 +1203,7 @@ async function renderProfile(_, alive) {
     execBlock = `<div class="card"><b>Стань исполнителем</b><p class="sub">Помогай студентам своего вуза с предметами, которые уже сдал. Заказчики пишут тебе напрямую в Telegram. Анкета бесплатная, комиссии нет.</p><button class="btn block" data-href="executor/edit">Заполнить анкету</button></div>`;
   } else {
     execBlock = `<div class="card">
-      <div class="row between"><b>Анкета исполнителя</b>${ex.is_hidden ? '<span class="badge grey">Скрыта</span>' : ex.is_bumped ? `<span class="badge top">${ICON.flame}В топе</span>` : '<span class="badge ok">В каталоге</span>'}</div>
+      <div class="row between"><b>Анкета исполнителя</b>${ex.is_hidden ? '<span class="badge grey">Скрыта</span>' : '<span class="badge ok">В каталоге</span>'}</div>
       ${!ex.is_hidden && ex.is_bumped ? promoPlate(ex.bump_stars, ex.bumped_until, ex.bump_rank) : `<div class="sub" style="margin:6px 0 10px">${ex.is_hidden ? 'Анкета скрыта: её нет в каталоге, и новые запросы не приходят. Откликаться на запросы можно.' : `Анкета видна заказчикам бесплатно. Подними её в топ, чтобы показываться выше. Это аукцион: ставка от ${p.bumpMinStars} ⭐, кто поставил больше, тот выше.`}</div>`}
       <div class="chips" style="margin-bottom:12px">${ex.subjects.map((s) => `<span class="chip">${esc(s)}</span>`).join('')}</div>
       <div class="stack">

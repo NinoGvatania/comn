@@ -499,8 +499,7 @@ html.typing .tabbar, html.typing .fab { display: none; }
 .earn-card .badge { font-size: 12px; }
 
 /* Плашка активного продвижения в топ */
-.promo-plate { display: grid; grid-template-columns: repeat(3, 1fr); gap: 1px; margin: 10px 0 12px; border-radius: 16px; overflow: hidden; background: color-mix(in srgb, var(--c-orange) 35%, transparent); }
-.promo-plate > div { padding: 10px 8px; text-align: center; background: color-mix(in srgb, var(--c-orange) 12%, var(--bg)); }
-.promo-plate .num { font: 400 17px/1.15 var(--display); white-space: nowrap; }
-.promo-plate .num small { font: 600 12px/1 var(--font, inherit); color: var(--hint); }
-.promo-plate .lbl { font-size: 11.5px; color: var(--hint); margin-top: 3px; }
+.promo-pill { display: inline-flex; align-items: center; margin: 8px 0 12px; border-radius: 999px; font-size: 13px; line-height: 1; background: color-mix(in srgb, var(--c-orange) 16%, transparent); border: 1px solid color-mix(in srgb, var(--c-orange) 45%, transparent); overflow: hidden; }
+.promo-pill > * { padding: 7px 10px; white-space: nowrap; }
+.promo-pill > * + * { border-left: 1px solid color-mix(in srgb, var(--c-orange) 35%, transparent); }
+.promo-pill b { background: var(--c-orange); color: var(--c-ink); font: 400 12px/1 var(--display); text-transform: lowercase; padding: 8px 11px; }
