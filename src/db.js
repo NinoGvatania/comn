@@ -154,6 +154,7 @@ export function openDb(file) {
   if (!cols('requests').includes('updated_at')) db.exec('ALTER TABLE requests ADD COLUMN updated_at INTEGER');
   if (!cols('responses').includes('updated_at')) db.exec('ALTER TABLE responses ADD COLUMN updated_at INTEGER');
   if (!cols('requests').includes('bump_stars')) db.exec('ALTER TABLE requests ADD COLUMN bump_stars INTEGER NOT NULL DEFAULT 0');
+  if (!cols('executor_profiles').includes('is_hidden')) db.exec('ALTER TABLE executor_profiles ADD COLUMN is_hidden INTEGER NOT NULL DEFAULT 0');
   if (!cols('executor_profiles').includes('bump_stars')) db.exec('ALTER TABLE executor_profiles ADD COLUMN bump_stars INTEGER NOT NULL DEFAULT 0');
   if (!cols('payments').includes('request_id')) db.exec('ALTER TABLE payments ADD COLUMN request_id INTEGER');
   // Партнёрская программа

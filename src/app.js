@@ -138,7 +138,8 @@ export function createApp({ db, bot, config, log = console }) {
     notify_new: !!p.notify_new,
     bumped_until: p.bumped_until,
     bump_stars: p.bumped_until > t ? p.bump_stars : 0,
-    is_published: true, // размещение бесплатное
+    is_published: !p.is_hidden, // размещение бесплатное; исполнитель может сам скрыть анкету
+    is_hidden: !!p.is_hidden,
     is_bumped: p.bumped_until > t,
   };
   const getExecutor = (userId) => q('SELECT * FROM executor_profiles WHERE user_id = ?').get(userId);
@@ -307,10 +308,17 @@ export function createApp({ db, bot, config, log = console }) {
     return { executor: executorRow(getExecutor(user.id)) };
   });
 
+  // Скрыть анкету из каталога или вернуть. Скрытая не видна в каталоге и избранном, пуши о новых запросах не приходят
+  route('PUT', '/api/executor/visibility', ({ user, body }) => {
+    if (!getExecutor(user.id)) throw new HttpError(404, 'Анкеты пока нет');
+    q('UPDATE executor_profiles SET is_hidden = ? WHERE user_id = ?').run(body.hidden ? 1 : 0, user.id);
+    return { executor: executorRow(getExecutor(user.id)) };
+  });
+
   // Каталог исполнителей
   route('GET', '/api/executors', ({ user, query }) => {
     const t = now();
-    const where = ['u.is_banned = 0'];
+    const where = ['u.is_banned = 0', 'p.is_hidden = 0'];
     const args = [];
     if (query.university) (where.push('p.university = ?'), args.push(query.university));
     if (query.subject) (where.push('EXISTS (SELECT 1 FROM json_each(p.subjects) WHERE value = ?)'), args.push(query.subject));
@@ -466,7 +474,7 @@ export function createApp({ db, bot, config, log = console }) {
 
     // Пуш исполнителям того же вуза с этим предметом
     const targets = q(`SELECT p.user_id FROM executor_profiles p JOIN users u ON u.id = p.user_id
-       WHERE p.notify_new = 1 AND u.is_banned = 0 AND p.user_id != ?
+       WHERE p.notify_new = 1 AND p.is_hidden = 0 AND u.is_banned = 0 AND p.user_id != ?
          AND EXISTS (SELECT 1 FROM json_each(p.subjects) WHERE value = ?)
          AND (? = '' OR p.university = ?)
        ORDER BY (CASE WHEN p.bumped_until > CAST(strftime('%s','now') AS INTEGER) THEN p.bump_stars ELSE 0 END) DESC, p.bumped_until DESC LIMIT 50`).all(user.id, subject, university, university);
@@ -580,7 +588,7 @@ export function createApp({ db, bot, config, log = console }) {
         (SELECT AVG(rating) FROM reviews r WHERE r.target_id = p.user_id AND r.role = 'executor') AS avg_rating,
         (SELECT COUNT(*) FROM reviews r WHERE r.target_id = p.user_id AND r.role = 'executor') AS reviews_count
       FROM favorites f JOIN executor_profiles p ON p.user_id = f.target_id JOIN users u ON u.id = p.user_id
-      WHERE f.user_id = ? AND f.kind = 'executor' AND u.is_banned = 0
+      WHERE f.user_id = ? AND f.kind = 'executor' AND u.is_banned = 0 AND p.is_hidden = 0
       ORDER BY f.created_at DESC LIMIT 200`).all(user.id).map((r) => ({
       user: publicUser({ ...r, id: r.uid }),
       executor: executorRow(r, t),
@@ -707,6 +715,7 @@ export function createApp({ db, bot, config, log = console }) {
       if (n > max) return `Максимальная ставка за один раз ${max} ⭐`;
     }
     if (product === 'bump' && !getExecutor(userId)) return 'Сначала заполни анкету исполнителя';
+    if (product === 'bump' && getExecutor(userId).is_hidden) return 'Анкета скрыта из каталога. Сначала верни её';
     if (product === 'request_bump') {
       const r = q('SELECT customer_id, status FROM requests WHERE id = ?').get(Number(requestId) || 0);
       if (!r || r.customer_id !== userId) return 'Запрос не найден';
