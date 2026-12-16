@@ -76,9 +76,8 @@ export function createApp({ db, bot, config, log = console }) {
     about: p.about,
     price_from: p.price_from,
     notify_new: !!p.notify_new,
-    published_until: p.published_until,
     bumped_until: p.bumped_until,
-    is_published: p.published_until > t,
+    is_published: true, // размещение бесплатное
     is_bumped: p.bumped_until > t,
   };
   const getExecutor = (userId) => q('SELECT * FROM executor_profiles WHERE user_id = ?').get(userId);
@@ -138,7 +137,6 @@ export function createApp({ db, bot, config, log = console }) {
       stats: { contacts: contactsCount(user.id) },
       config: {
         prices: config.prices,
-        trial_available: !ex || !ex.trial_used,
         is_admin: config.adminIds.includes(user.id),
       },
       catalog: { categories: CATEGORIES, universities: UNIVERSITIES, subjects: SUBJECTS, work_types: WORK_TYPES },
@@ -163,12 +161,9 @@ export function createApp({ db, bot, config, log = console }) {
     const t = now();
     const ex = getExecutor(user.id);
     if (!ex) {
-      const trialUntil = config.prices.freeTrialDays > 0 ? t + config.prices.freeTrialDays * DAY : 0;
-      const freeForever = config.prices.placementStars === 0 ? t + 3650 * DAY : 0;
-      q(`INSERT INTO executor_profiles (user_id, university, subjects, work_types, about, price_from, notify_new, published_until, trial_used, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
-        user.id, university, JSON.stringify(subjects), JSON.stringify(workTypes), about, priceFrom, notifyNew,
-        Math.max(trialUntil, freeForever), trialUntil ? 1 : 0, t, t,
+      q(`INSERT INTO executor_profiles (user_id, university, subjects, work_types, about, price_from, notify_new, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
+        user.id, university, JSON.stringify(subjects), JSON.stringify(workTypes), about, priceFrom, notifyNew, t, t,
       );
     } else {
       q(`UPDATE executor_profiles SET university=?, subjects=?, work_types=?, about=?, price_from=?, notify_new=?, updated_at=? WHERE user_id=?`).run(
@@ -182,8 +177,8 @@ export function createApp({ db, bot, config, log = console }) {
   // Каталог исполнителей
   route('GET', '/api/executors', ({ user, query }) => {
     const t = now();
-    const where = ['p.published_until > ?', 'u.is_banned = 0'];
-    const args = [t];
+    const where = ['u.is_banned = 0'];
+    const args = [];
     if (query.university) (where.push('p.university = ?'), args.push(query.university));
     if (query.subject) (where.push('EXISTS (SELECT 1 FROM json_each(p.subjects) WHERE value = ?)'), args.push(query.subject));
     if (query.work_type) (where.push('EXISTS (SELECT 1 FROM json_each(p.work_types) WHERE value = ?)'), args.push(query.work_type));
@@ -254,6 +249,8 @@ export function createApp({ db, bot, config, log = console }) {
     budget: r.budget,
     status: r.status,
     created_at: r.created_at,
+    bumped_until: r.bumped_until,
+    is_bumped: r.bumped_until > now(),
     responses_count: r.responses_count ?? undefined,
     customer: r.c_id ? { ...publicUser({ id: r.c_id, first_name: r.c_first, last_name: r.c_last, username: r.c_username, photo_url: r.c_photo }), rating: ratingOf(r.c_id, 'customer') } : undefined,
   });
@@ -276,7 +273,7 @@ export function createApp({ db, bot, config, log = console }) {
     for (const k of ['university', 'subject', 'category', 'work_type']) {
       if (query[k]) (where.push(`rq.${k} = ?`), args.push(String(query[k])));
     }
-    const rows = q(`${REQ_SELECT} WHERE ${where.join(' AND ')} ORDER BY rq.created_at DESC LIMIT 100`).all(...args);
+    const rows = q(`${REQ_SELECT} WHERE ${where.join(' AND ')} ORDER BY (rq.bumped_until > ${now()}) DESC, rq.created_at DESC, rq.id DESC LIMIT 100`).all(...args);
     const mineResp = new Set(q('SELECT request_id FROM responses WHERE executor_id = ?').all(user.id).map((r) => r.request_id));
     return { items: rows.map((r) => ({ ...requestRow(r), i_responded: mineResp.has(r.id) })) };
   });
@@ -300,10 +297,10 @@ export function createApp({ db, bot, config, log = console }) {
 
     // Пуш исполнителям того же вуза с этим предметом
     const targets = q(`SELECT p.user_id FROM executor_profiles p JOIN users u ON u.id = p.user_id
-       WHERE p.notify_new = 1 AND u.is_banned = 0 AND p.user_id != ? AND p.published_until > ?
+       WHERE p.notify_new = 1 AND u.is_banned = 0 AND p.user_id != ?
          AND EXISTS (SELECT 1 FROM json_each(p.subjects) WHERE value = ?)
          AND (? = '' OR p.university = ?)
-       ORDER BY p.bumped_until DESC LIMIT 50`).all(user.id, t, subject, university, university);
+       ORDER BY p.bumped_until DESC LIMIT 50`).all(user.id, subject, university, university);
     const text = `🆕 Новый запрос${university ? ' из ' + escapeHtml(university) : ''}\n<b>${escapeHtml(title)}</b>\n${escapeHtml(subject)}${workType ? ' · ' + escapeHtml(workType) : ''}${budget ? ` · до ${budget} ₽` : ''}`;
     for (const tgt of targets) notify(tgt.user_id, text, `request/${id}`, 'Посмотреть и откликнуться');
     return { id: Number(id) };
@@ -431,28 +428,40 @@ export function createApp({ db, bot, config, log = console }) {
   });
 
   // ---------- оплата звёздами ----------
+  // Платформа бесплатная. За звёзды можно только поднять в топ свою анкету или свой запрос.
   const PRODUCTS = {
-    placement: () => ({
-      stars: config.prices.placementStars,
-      title: `Анкета в каталоге на ${config.prices.placementDays} дней`,
-      description: 'Твоя анкета видна заказчикам в каталоге исполнителей и в поиске по вузу и предмету.',
-    }),
     bump: () => ({
       stars: config.prices.bumpStars,
+      hours: config.prices.bumpHours,
       title: `Поднять анкету в топ на ${config.prices.bumpHours} ч`,
-      description: 'Анкета показывается первой в каталоге и первой получает пуш о новых запросах.',
+      description: 'Анкета показывается первой в каталоге исполнителей и первой получает пуш о новых запросах.',
+    }),
+    request_bump: () => ({
+      stars: config.prices.requestBumpStars,
+      hours: config.prices.requestBumpHours,
+      title: `Поднять запрос в топ на ${config.prices.requestBumpHours} ч`,
+      description: 'Запрос показывается первым в ленте, его увидит больше исполнителей.',
     }),
   };
 
+  // Можно ли купить продвижение. Возвращает текст ошибки или null. Нужна и боту в pre_checkout_query.
+  const checkPromotion = (userId, product, requestId) => {
+    if (!PRODUCTS[product]) return 'Неизвестная услуга';
+    if (product === 'bump' && !getExecutor(userId)) return 'Сначала заполни анкету исполнителя';
+    if (product === 'request_bump') {
+      const r = q('SELECT customer_id, status FROM requests WHERE id = ?').get(Number(requestId) || 0);
+      if (!r || r.customer_id !== userId) return 'Запрос не найден';
+      if (r.status !== 'open') return 'Поднять можно только открытый запрос';
+    }
+    return null;
+  };
+
   route('POST', '/api/invoice', async ({ user, body }) => {
-    const make = PRODUCTS[body.product];
-    if (!make) throw bad('Неизвестная услуга');
-    const ex = getExecutor(user.id);
-    if (!ex) throw bad('Сначала заполни анкету исполнителя');
-    if (body.product === 'bump' && ex.published_until <= now()) throw bad('Сначала продли размещение анкеты');
-    const p = make();
+    const err = checkPromotion(user.id, body.product, body.request_id);
+    if (err) throw bad(err);
+    const p = PRODUCTS[body.product]();
     if (p.stars <= 0) throw bad('Эта услуга сейчас бесплатна');
-    const payload = JSON.stringify({ u: user.id, p: body.product, n: crypto.randomBytes(4).toString('hex') });
+    const payload = JSON.stringify({ u: user.id, p: body.product, ...(body.product === 'request_bump' ? { r: Number(body.request_id) } : {}), n: crypto.randomBytes(4).toString('hex') });
     const link = await bot.call('createInvoiceLink', {
       title: p.title,
       description: p.description,
@@ -464,7 +473,8 @@ export function createApp({ db, bot, config, log = console }) {
     return { link };
   });
 
-  // Применение успешного платежа (вызывается из обработчика апдейтов бота)
+  // Применение успешного платежа (вызывается из обработчика апдейтов бота).
+  // Возвращает { product, until } или null, если платёж уже учтён.
   const applyPayment = (fromId, sp) => {
     let payload;
     try {
@@ -474,21 +484,30 @@ export function createApp({ db, bot, config, log = console }) {
     }
     if (q('SELECT 1 FROM payments WHERE charge_id = ?').get(sp.telegram_payment_charge_id)) return null; // уже учтён
     const t = now();
-    q('INSERT INTO payments (user_id, product, stars, charge_id, created_at) VALUES (?, ?, ?, ?, ?)').run(fromId, payload.p, sp.total_amount, sp.telegram_payment_charge_id, t);
-    const ex = getExecutor(fromId);
-    if (!ex) return payload.p;
-    if (payload.p === 'placement') {
-      const until = Math.max(ex.published_until, t) + config.prices.placementDays * DAY;
-      q('UPDATE executor_profiles SET published_until = ? WHERE user_id = ?').run(until, fromId);
-    } else if (payload.p === 'bump') {
-      const until = Math.max(ex.bumped_until, t) + config.prices.bumpHours * 3600;
-      q('UPDATE executor_profiles SET bumped_until = ? WHERE user_id = ?').run(until, fromId);
+    const requestId = payload.p === 'request_bump' ? Number(payload.r) || null : null;
+    q('INSERT INTO payments (user_id, product, request_id, stars, charge_id, created_at) VALUES (?, ?, ?, ?, ?, ?)').run(fromId, payload.p, requestId, sp.total_amount, sp.telegram_payment_charge_id, t);
+    const make = PRODUCTS[payload.p];
+    if (!make) return { product: payload.p, until: 0 };
+    const add = make().hours * 3600;
+    let until = 0;
+    if (payload.p === 'bump') {
+      const ex = getExecutor(fromId);
+      if (ex) {
+        until = Math.max(ex.bumped_until, t) + add;
+        q('UPDATE executor_profiles SET bumped_until = ? WHERE user_id = ?').run(until, fromId);
+      }
+    } else if (payload.p === 'request_bump') {
+      const r = q('SELECT bumped_until FROM requests WHERE id = ? AND customer_id = ?').get(requestId, fromId);
+      if (r) {
+        until = Math.max(r.bumped_until, t) + add;
+        q('UPDATE requests SET bumped_until = ? WHERE id = ?').run(until, requestId);
+      }
     }
-    return payload.p;
+    return { product: payload.p, until, request_id: requestId };
   };
 
   route('GET', '/api/payments', ({ user }) => ({
-    items: q('SELECT product, stars, status, created_at FROM payments WHERE user_id = ? ORDER BY created_at DESC LIMIT 100').all(user.id),
+    items: q('SELECT product, request_id, stars, status, created_at FROM payments WHERE user_id = ? ORDER BY created_at DESC LIMIT 100').all(user.id),
   }));
 
   // ---------- HTTP ----------
@@ -572,5 +591,5 @@ export function createApp({ db, bot, config, log = console }) {
     return due.length;
   }
 
-  return { handleHttp, applyPayment, tick, webhookSecret, upsertUser, getUser, notify, webAppButton };
+  return { handleHttp, applyPayment, checkPromotion, tick, webhookSecret, upsertUser, getUser, notify, webAppButton };
 }

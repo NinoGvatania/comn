@@ -9,7 +9,7 @@ import { signInitData, validateInitData } from '../src/telegram.js';
 const TOKEN = '123456:TEST';
 const config = {
   botToken: TOKEN, webappUrl: 'https://app.example', adminIds: [999], devAuth: false,
-  prices: { placementStars: 50, placementDays: 30, bumpStars: 25, bumpHours: 24, freeTrialDays: 14 },
+  prices: { bumpStars: 25, bumpHours: 24, requestBumpStars: 30, requestBumpHours: 24 },
   reviewAskAfterHours: 48,
 };
 
@@ -60,7 +60,7 @@ test('полный сценарий: запрос → отклик → конт�
     // Анкеты исполнителей
     let r = await exec('PUT', '/api/executor', { university: 'НИУ ВШЭ', subjects: ['Математический анализ'], work_types: ['Решение задач'], about: 'ФКН, 3 курс', price_from: 500 });
     assert.equal(r.status, 200);
-    assert.equal(r.data.executor.is_published, true, 'пробный период включает анкету');
+    assert.equal(r.data.executor.is_published, true, 'анкета сразу в каталоге бесплатно');
     r = await exec2('PUT', '/api/executor', { university: 'МФТИ', subjects: ['Физика'] });
     assert.equal(r.status, 200);
     assert.equal((await exec('PUT', '/api/executor', { university: 'НИУ ВШЭ', subjects: [] })).status, 400);
@@ -187,6 +187,48 @@ test('полный сценарий: запрос → отклик → конт�
     db.prepare('INSERT INTO contacts (from_user, to_user, created_at) VALUES (50, 20, 0)').run();
     assert.equal(app.tick(), 1);
     assert.equal(app.tick(), 0, 'второй раз не спрашиваем');
+  } finally {
+    server.close();
+  }
+});
+
+test('продвижение запроса за звёзды: только свой открытый, поднятый первый в ленте', async () => {
+  const { sent, botHandler, server, port } = await setup();
+  try {
+    const masha = client(port, { id: 10, first_name: 'Маша' });
+    const vasya = client(port, { id: 11, first_name: 'Вася' });
+    const exec = client(port, { id: 20, first_name: 'Петя' });
+    const mk = (c, title) => c('POST', '/api/requests', { category: 'work', title, subject: 'Физика' });
+    const first = (await mk(masha, 'Старый запрос')).data.id;
+    await mk(vasya, 'Новый запрос');
+
+    // Публикация бесплатная, в ленте сначала свежий
+    let r = await exec('GET', '/api/requests?scope=feed');
+    assert.equal(r.data.items[0].title, 'Новый запрос');
+
+    assert.equal((await vasya('POST', '/api/invoice', { product: 'request_bump', request_id: first })).status, 400, 'чужой запрос нельзя');
+    r = await masha('POST', '/api/invoice', { product: 'request_bump', request_id: first });
+    assert.equal(r.status, 200);
+    const inv = sent.find((s) => s.method === 'createInvoiceLink');
+    assert.equal(inv.body.currency, 'XTR');
+    assert.equal(inv.body.prices[0].amount, 30);
+
+    sent.length = 0;
+    await botHandler.handleUpdate({ update_id: 1, pre_checkout_query: { id: 'pq1', from: { id: 10 }, currency: 'XTR', total_amount: 30, invoice_payload: inv.body.payload } });
+    assert.equal(sent.find((s) => s.method === 'answerPreCheckoutQuery').body.ok, true);
+    await botHandler.handleUpdate({ update_id: 2, message: { message_id: 1, chat: { id: 10, type: 'private' }, from: { id: 10, first_name: 'Маша' }, successful_payment: { currency: 'XTR', total_amount: 30, invoice_payload: inv.body.payload, telegram_payment_charge_id: 'ch_r1' } } });
+
+    r = await exec('GET', '/api/requests?scope=feed');
+    assert.equal(r.data.items[0].id, first, 'поднятый запрос первый');
+    assert.equal(r.data.items[0].is_bumped, true);
+    r = await masha('GET', '/api/payments');
+    assert.equal(r.data.items[0].product, 'request_bump');
+
+    // Закрытый запрос поднять нельзя
+    await masha('POST', `/api/requests/${first}/close`, {});
+    assert.equal((await masha('POST', '/api/invoice', { product: 'request_bump', request_id: first })).status, 400);
+    // Размещения анкеты больше нет как платной услуги
+    assert.equal((await exec('POST', '/api/invoice', { product: 'placement' })).status, 400);
   } finally {
     server.close();
   }

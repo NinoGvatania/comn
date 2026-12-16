@@ -1,6 +1,6 @@
 import { escapeHtml, displayName } from './telegram.js';
 
-const PRODUCT_TITLES = { placement: 'размещение анкеты', bump: 'поднятие в топ' };
+const PRODUCT_TITLES = { placement: 'размещение анкеты', bump: 'поднятие анкеты в топ', request_bump: 'поднятие запроса в топ' };
 
 export function createBotHandler({ db, bot, app, config, log = console }) {
   const isAdmin = (id) => config.adminIds.includes(id);
@@ -24,23 +24,22 @@ export function createBotHandler({ db, bot, app, config, log = console }) {
     let ok = false;
     try {
       const p = JSON.parse(pq.invoice_payload);
-      const hasProfile = db.prepare('SELECT 1 FROM executor_profiles WHERE user_id = ?').get(pq.from.id);
-      ok = p.u === pq.from.id && ['placement', 'bump'].includes(p.p) && pq.currency === 'XTR' && !!hasProfile;
+      ok = p.u === pq.from.id && pq.currency === 'XTR' && !app.checkPromotion(pq.from.id, p.p, p.r);
     } catch {}
     await bot.safe('answerPreCheckoutQuery', ok ? { pre_checkout_query_id: pq.id, ok: true } : { pre_checkout_query_id: pq.id, ok: false, error_message: 'Не получилось оформить оплату. Открой приложение и попробуй ещё раз.' });
   }
 
   async function onPaid(msg) {
-    const product = app.applyPayment(msg.from.id, msg.successful_payment);
-    if (!product) return;
-    const ex = db.prepare('SELECT * FROM executor_profiles WHERE user_id = ?').get(msg.from.id);
-    const until = product === 'placement' ? ex?.published_until : ex?.bumped_until;
+    const res = app.applyPayment(msg.from.id, msg.successful_payment);
+    if (!res) return;
+    const { product, until } = res;
+    const hash = product === 'request_bump' && res.request_id ? `request/${res.request_id}` : 'profile';
     const date = until ? new Date(until * 1000).toLocaleString('ru-RU', { timeZone: 'Europe/Moscow', day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' }) : '';
-    await reply(msg.chat.id, `✅ Оплачено: ${PRODUCT_TITLES[product] || product}, ${msg.successful_payment.total_amount} ⭐${date ? `\nДействует до ${date} (МСК)` : ''}\n\nЕсли что-то пошло не так, напиши /paysupport`, config.webappUrl ? { reply_markup: app.webAppButton('Открыть Comn Course', 'profile') } : {});
+    await reply(msg.chat.id, `✅ Оплачено: ${PRODUCT_TITLES[product] || product}, ${msg.successful_payment.total_amount} ⭐${date ? `\nДействует до ${date} (МСК)` : ''}\n\nЕсли что-то пошло не так, напиши /paysupport`, config.webappUrl ? { reply_markup: app.webAppButton('Открыть Comn Course', hash) } : {});
   }
 
   async function onStart(msg) {
-    const text = `Привет, ${escapeHtml(msg.from.first_name || '')}! Это <b>Comn Course</b>: студенты помогают студентам.\n\n• Нужна помощь с учёбой? Опиши запрос, и студенты из твоего вуза откликнутся.\n• Хорошо разбираешься в предмете? Заполни анкету исполнителя и бери запросы.\n\nДоговариваетесь напрямую в личке Telegram, платформа комиссию не берёт.`;
+    const text = `Привет, ${escapeHtml(msg.from.first_name || '')}! Это <b>Comn Course</b>: студенты помогают студентам.\n\n• Нужна помощь с учёбой? Опиши запрос, и студенты из твоего вуза откликнутся.\n• Хорошо разбираешься в предмете? Заполни анкету исполнителя и бери запросы.\n\nПользоваться можно бесплатно. Договариваетесь напрямую в личке Telegram, платформа в расчётах не участвует и комиссию не берёт.`;
     await reply(msg.chat.id, text, config.webappUrl ? { reply_markup: app.webAppButton('Открыть Comn Course') } : {});
   }
 
@@ -61,7 +60,7 @@ export function createBotHandler({ db, bot, app, config, log = console }) {
           ? 'Мы получили обращение по оплате и ответим в личке. Если оплата прошла, а услуга не включилась, вернём звёзды.'
           : 'Сообщение передано команде. Можно добавить текст сразу после команды, например: /support не открывается профиль');
       case '/terms':
-        return reply(msg.chat.id, '<b>Правила Comn Course</b>\n\n1. Платформа помогает найти студента, который поможет разобраться с учёбой. Договорённости, сроки и оплата обсуждаются напрямую между пользователями, платформа в расчётах не участвует и комиссию не берёт.\n2. Платные услуги (размещение анкеты и поднятие в топ) оплачиваются звёздами Telegram. Если услуга не включилась, напиши /paysupport, и мы вернём звёзды.\n3. Не плати 100% вперёд незнакомым людям, договаривайся о предоплате частями.\n4. Запрещены помощь во время экзамена в реальном времени, мошенничество и спам. За это блокируем.\n5. Отзывы можно оставить только тому, с кем ты связывался через приложение.');
+        return reply(msg.chat.id, '<b>Правила Comn Course</b>\n\n1. Платформа помогает найти студента, который поможет разобраться с учёбой. Договорённости, сроки и оплата обсуждаются напрямую между пользователями, платформа в расчётах не участвует и комиссию не берёт.\n2. Публиковать запросы и анкеты бесплатно. Платно только продвижение: поднять свою анкету или запрос в топ. Оно оплачивается звёздами Telegram. Если продвижение не включилось, напиши /paysupport, и мы вернём звёзды.\n3. Не плати 100% вперёд незнакомым людям, договаривайся о предоплате частями.\n4. Запрещены помощь во время экзамена в реальном времени, мошенничество и спам. За это блокируем.\n5. Отзывы можно оставить только тому, с кем ты связывался через приложение.');
       // ---- админ ----
       case '/refund': {
         if (!isAdmin(from)) return;
@@ -99,7 +98,8 @@ export function createBotHandler({ db, bot, app, config, log = console }) {
         const one = (sql, ...a) => db.prepare(sql).get(...a).c;
         const lines = [
           `Пользователей: ${one('SELECT COUNT(*) c FROM users')} (за сутки новых ${one('SELECT COUNT(*) c FROM users WHERE created_at > ?', day)})`,
-          `Анкет исполнителей: ${one('SELECT COUNT(*) c FROM executor_profiles')}, в каталоге ${one('SELECT COUNT(*) c FROM executor_profiles WHERE published_until > ?', day + 86400)}`,
+          `Анкет исполнителей: ${one('SELECT COUNT(*) c FROM executor_profiles')}, в топе сейчас ${one('SELECT COUNT(*) c FROM executor_profiles WHERE bumped_until > ?', day + 86400)}`,
+          `Запросов в топе сейчас: ${one('SELECT COUNT(*) c FROM requests WHERE bumped_until > ?', day + 86400)}`,
           `Запросов: ${one('SELECT COUNT(*) c FROM requests')} (за сутки ${one('SELECT COUNT(*) c FROM requests WHERE created_at > ?', day)})`,
           `Откликов за сутки: ${one('SELECT COUNT(*) c FROM responses WHERE created_at > ?', day)}`,
           `Нажатий «Написать» за сутки: ${one('SELECT COUNT(*) c FROM contacts WHERE created_at > ?', day)}`,

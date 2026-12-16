@@ -251,9 +251,9 @@ function complaintSheet(target, requestId) {
   );
 }
 
-async function buy(product) {
+async function buy(product, extra = {}) {
   try {
-    const { link } = await api('/api/invoice', { method: 'POST', body: { product } });
+    const { link } = await api('/api/invoice', { method: 'POST', body: { product, ...extra } });
     if (!tg?.openInvoice) return toast('Оплата работает только внутри Telegram');
     tg.openInvoice(link, async (status) => {
       if (status === 'paid') {
@@ -348,7 +348,7 @@ function renderWelcome() {
 
 const requestCard = (r, { showCustomer = true } = {}) => `
   <div class="card tap" data-href="request/${r.id}">
-    <div class="row between"><span class="badge">${esc(catTitle(r.category))}</span><span class="sub">${ago(r.created_at)}</span></div>
+    <div class="row between"><span class="row" style="gap:6px"><span class="badge">${esc(catTitle(r.category))}</span>${r.is_bumped && r.status === 'open' ? '<span class="badge top">🔥 Топ</span>' : ''}</span><span class="sub">${ago(r.created_at)}</span></div>
     <div class="title" style="margin:8px 0 6px">${esc(r.title)}</div>
     <div class="chips">${[r.subject, r.work_type].filter(Boolean).map((x) => `<span class="chip">${esc(x)}</span>`).join('')}</div>
     <div class="sub" style="margin-top:8px">${[r.university, r.deadline ? 'срок: ' + r.deadline : '', r.budget ? 'до ' + r.budget + ' ₽' : ''].filter(Boolean).map(esc).join(' · ')}</div>
@@ -493,12 +493,18 @@ async function renderRequest([, id], alive) {
               .join('')
           : '<div class="empty"><div class="em">⏳</div>Откликов пока нет. Пришлём уведомление в чат с ботом, как только кто-то откликнется.</div>'
       }</div>
+      ${r.status === 'open' && state.me.config.prices.requestBumpStars > 0 ? `<div class="card" style="margin-top:16px">
+        <b>${r.is_bumped ? '🔥 Запрос в топе' : 'Нужно быстрее?'}</b>
+        <p class="sub" style="margin:6px 0 10px">${r.is_bumped ? `Показывается первым в ленте до ${fmtDateTime(r.bumped_until)}. Можно продлить.` : 'Подними запрос в топ ленты, и его увидит больше исполнителей. Публикация остаётся бесплатной.'}</p>
+        <button class="btn block ${r.is_bumped ? 'soft' : ''}" data-bump-req>🔥 ${r.is_bumped ? 'Продлить' : 'Поднять'} на ${state.me.config.prices.requestBumpHours} ч · ${state.me.config.prices.requestBumpStars} ⭐</button>
+      </div>` : ''}
       <div style="margin-top:16px">${
         r.status === 'open'
           ? `<button class="btn block outline" data-close-req>Закрыть запрос</button>`
           : `<button class="btn block soft" data-reopen>Открыть снова</button>`
       }</div>`;
     $app.querySelectorAll('[data-contact]').forEach((b) => b.addEventListener('click', () => contact(Number(b.dataset.contact), r.id)));
+    $app.querySelector('[data-bump-req]')?.addEventListener('click', () => buy('request_bump', { request_id: r.id }));
     $app.querySelector('[data-reopen]')?.addEventListener('click', async () => {
       await api(`/api/requests/${r.id}/reopen`, { method: 'POST' });
       router();
@@ -702,15 +708,14 @@ async function renderProfile(_, alive) {
   const until = (ts) => fmtDateTime(ts);
   let execBlock;
   if (!ex) {
-    execBlock = `<div class="card"><b>Стань исполнителем</b><p class="sub">Помогай студентам своего вуза с предметами, которые уже сдал. Заказчики пишут тебе напрямую в Telegram, комиссии нет.${me.config.trial_available && p.freeTrialDays ? ` Первые ${p.freeTrialDays} ${plural(p.freeTrialDays, 'день', 'дня', 'дней')} в каталоге бесплатно.` : ''}</p><button class="btn block" data-href="executor/edit">Заполнить анкету</button></div>`;
+    execBlock = `<div class="card"><b>Стань исполнителем</b><p class="sub">Помогай студентам своего вуза с предметами, которые уже сдал. Заказчики пишут тебе напрямую в Telegram. Анкета бесплатная, комиссии нет.</p><button class="btn block" data-href="executor/edit">Заполнить анкету</button></div>`;
   } else {
     execBlock = `<div class="card">
-      <div class="row between"><b>Анкета исполнителя</b>${ex.is_published ? '<span class="badge ok">В каталоге</span>' : '<span class="badge grey">Скрыта</span>'}</div>
-      <div class="sub" style="margin:6px 0 10px">${ex.is_published ? `Видна заказчикам до ${until(ex.published_until)}` : 'Заказчики не видят анкету в каталоге. Откликаться на запросы можно и без размещения.'}${ex.is_bumped ? `<br>🔥 В топе до ${until(ex.bumped_until)}` : ''}</div>
+      <div class="row between"><b>Анкета исполнителя</b><span class="badge ok">В каталоге</span></div>
+      <div class="sub" style="margin:6px 0 10px">${ex.is_bumped ? `🔥 В топе до ${until(ex.bumped_until)}` : 'Анкета видна заказчикам бесплатно. Подними её в топ, чтобы показываться первым.'}</div>
       <div class="chips" style="margin-bottom:12px">${ex.subjects.map((s) => `<span class="chip">${esc(s)}</span>`).join('')}</div>
       <div class="stack">
-        ${p.placementStars > 0 ? `<button class="btn block ${ex.is_published ? 'soft' : ''}" data-buy="placement">${ex.is_published ? 'Продлить' : 'Разместить'} на ${p.placementDays} ${plural(p.placementDays, 'день', 'дня', 'дней')} · ${p.placementStars} ⭐</button>` : ''}
-        ${p.bumpStars > 0 ? `<button class="btn block ${ex.is_published ? '' : 'soft'}" data-buy="bump" ${ex.is_published ? '' : 'disabled'}>🔥 Поднять в топ на ${p.bumpHours} ч · ${p.bumpStars} ⭐</button>` : ''}
+        ${p.bumpStars > 0 ? `<button class="btn block ${ex.is_bumped ? 'soft' : ''}" data-buy="bump">🔥 ${ex.is_bumped ? 'Продлить топ' : 'Поднять в топ'} на ${p.bumpHours} ч · ${p.bumpStars} ⭐</button>` : ''}
         <button class="btn block outline" data-href="executor/edit">Редактировать анкету</button>
       </div></div>`;
   }
@@ -728,7 +733,7 @@ async function renderProfile(_, alive) {
       <button class="chev" data-href="user/${u.id}">Как меня видят другие</button>
       <button class="chev" data-href="payments">История оплат</button>
       <button class="chev" data-cmd="support">Написать команде</button>
-      <button class="chev" data-cmd="terms">Правила и оплата</button>
+      <button class="chev" data-cmd="terms">Правила</button>
     </div>
     <p class="sub" style="text-align:center;margin-top:16px">Comn Course · студенты для студентов</p>`;
   $app.querySelectorAll('[data-buy]').forEach((b) => b.addEventListener('click', () => buy(b.dataset.buy)));
@@ -749,7 +754,6 @@ function renderExecutorForm() {
     : { university: me.user.university || '', subjects: [], work_types: [], about: '', price_from: '', notify_new: true };
   const draw = () => {
     $app.innerHTML = `<h1>${ex ? 'Анкета исполнителя' : 'Стать исполнителем'}</h1>
-      ${!ex && me.config.trial_available && me.config.prices.freeTrialDays ? `<div class="warn" style="margin-bottom:12px">🎁 Первые ${me.config.prices.freeTrialDays} ${plural(me.config.prices.freeTrialDays, 'день', 'дня', 'дней')} анкета в каталоге бесплатно.</div>` : ''}
       <label class="field"><span>Вуз</span><button class="picker" data-p="university"><span class="val ${d.university ? '' : 'ph'}">${esc(d.university || 'Выбери вуз')}</span><span>›</span></button></label>
       <label class="field"><span>Предметы, в которых можешь помочь</span><button class="picker" data-p="subjects"><span class="val ${d.subjects.length ? '' : 'ph'}">${esc(d.subjects.join(', ') || 'Выбери предметы')}</span><span>›</span></button></label>
       <label class="field"><span>Чем можешь помочь</span><button class="picker" data-p="work_types"><span class="val ${d.work_types.length ? '' : 'ph'}">${esc(d.work_types.join(', ') || 'Выбери типы работ')}</span><span>›</span></button></label>
@@ -790,12 +794,12 @@ function renderExecutorForm() {
 async function renderPayments(_, alive) {
   const { items } = await api('/api/payments');
   if (!alive()) return;
-  const names = { placement: 'Размещение анкеты', bump: 'Поднятие в топ' };
+  const names = { placement: 'Размещение анкеты', bump: 'Анкета в топе', request_bump: 'Запрос в топе' };
   $app.innerHTML = `<h1>История оплат</h1>${
     items.length
       ? `<div class="menu">${items.map((p) => `<div class="row between" style="padding:12px 14px"><div><div>${names[p.product] || p.product}</div><div class="sub">${fmtDateTime(p.created_at)}${p.status === 'refunded' ? ' · возвращено' : ''}</div></div><b>−${p.stars} ⭐</b></div>`).join('')}</div>`
-      : '<div class="empty"><div class="em">⭐</div>Оплат пока не было.</div>'
-  }<p class="sub" style="margin-top:14px">Если оплата прошла, а услуга не включилась, напиши боту /paysupport, и мы вернём звёзды.</p>`;
+      : '<div class="empty"><div class="em">⭐</div>Оплат пока не было. Пользоваться платформой можно бесплатно, звёзды нужны только для продвижения.</div>'
+  }<p class="sub" style="margin-top:14px">Если оплата прошла, а продвижение не включилось, напиши боту /paysupport, и мы вернём звёзды.</p>`;
 }
 
 // ---------- старт ----------

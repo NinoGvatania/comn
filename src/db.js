@@ -21,7 +21,8 @@ export function openDb(file) {
       last_seen_at INTEGER NOT NULL
     );
 
-    -- Анкета исполнителя. В каталоге видна, пока published_until > now.
+    -- Анкета исполнителя. Размещение бесплатное: видна в каталоге сразу.
+    -- published_until и trial_used остались от платного размещения и больше не используются.
     CREATE TABLE IF NOT EXISTS executor_profiles (
       user_id INTEGER PRIMARY KEY REFERENCES users(id),
       university TEXT NOT NULL,
@@ -50,6 +51,7 @@ export function openDb(file) {
       deadline TEXT NOT NULL DEFAULT '',
       budget INTEGER,
       status TEXT NOT NULL DEFAULT 'open',   -- open | closed
+      bumped_until INTEGER NOT NULL DEFAULT 0,
       chosen_executor_id INTEGER REFERENCES users(id),
       created_at INTEGER NOT NULL,
       closed_at INTEGER
@@ -94,7 +96,8 @@ export function openDb(file) {
     CREATE TABLE IF NOT EXISTS payments (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       user_id INTEGER NOT NULL REFERENCES users(id),
-      product TEXT NOT NULL,                -- placement | bump
+      product TEXT NOT NULL,                -- bump | request_bump (placement: старые платежи)
+      request_id INTEGER,
       stars INTEGER NOT NULL,
       charge_id TEXT UNIQUE,
       status TEXT NOT NULL DEFAULT 'paid',  -- paid | refunded
@@ -110,5 +113,9 @@ export function openDb(file) {
       created_at INTEGER NOT NULL
     );
   `);
+  // Миграции для баз, созданных до этих колонок
+  const cols = (t) => db.prepare(`PRAGMA table_info(${t})`).all().map((c) => c.name);
+  if (!cols('requests').includes('bumped_until')) db.exec('ALTER TABLE requests ADD COLUMN bumped_until INTEGER NOT NULL DEFAULT 0');
+  if (!cols('payments').includes('request_id')) db.exec('ALTER TABLE payments ADD COLUMN request_id INTEGER');
   return db;
 }

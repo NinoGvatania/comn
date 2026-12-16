@@ -22,11 +22,11 @@ export const config = {
   botApiBase: process.env.BOT_API_BASE || 'https://api.telegram.org',
   devAuth: process.env.DEV_AUTH === '1' && process.env.NODE_ENV !== 'production',
   prices: {
-    placementStars: int(process.env.PLACEMENT_STARS, 50),
-    placementDays: int(process.env.PLACEMENT_DAYS, 30),
+    // Всё бесплатно. Платное только продвижение: поднять анкету или запрос в топ
     bumpStars: int(process.env.BUMP_STARS, 25),
     bumpHours: int(process.env.BUMP_HOURS, 24),
-    freeTrialDays: int(process.env.FREE_TRIAL_DAYS, 14),
+    requestBumpStars: int(process.env.REQUEST_BUMP_STARS, 25),
+    requestBumpHours: int(process.env.REQUEST_BUMP_HOURS, 24),
   },
   reviewAskAfterHours: int(process.env.REVIEW_ASK_AFTER_HOURS, 48),
 };
