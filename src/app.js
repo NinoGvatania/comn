@@ -77,6 +77,7 @@ export function createApp({ db, bot, config, log = console }) {
     price_from: p.price_from,
     notify_new: !!p.notify_new,
     bumped_until: p.bumped_until,
+    bump_stars: p.bumped_until > t ? p.bump_stars : 0,
     is_published: true, // размещение бесплатное
     is_bumped: p.bumped_until > t,
   };
@@ -199,7 +200,7 @@ export function createApp({ db, bot, config, log = console }) {
         (SELECT COUNT(*) FROM reviews r WHERE r.target_id = p.user_id AND r.role = 'executor') AS reviews_count
       FROM executor_profiles p JOIN users u ON u.id = p.user_id
       WHERE ${where.join(' AND ')}
-      ORDER BY (p.bumped_until > ${t}) DESC, ${query.university ? '' : `(p.university = ${user.university ? '?' : "''"}) DESC,`}
+      ORDER BY (CASE WHEN p.bumped_until > ${t} THEN p.bump_stars ELSE 0 END) DESC, (p.bumped_until > ${t}) DESC, ${query.university ? '' : `(p.university = ${user.university ? '?' : "''"}) DESC,`}
         COALESCE(avg_rating, 0) DESC, reviews_count DESC, p.updated_at DESC
       LIMIT 100`).all(...args, ...(query.university || !user.university ? [] : [user.university]));
     return {
@@ -258,6 +259,7 @@ export function createApp({ db, bot, config, log = console }) {
     created_at: r.created_at,
     updated_at: r.updated_at || null,
     bumped_until: r.bumped_until,
+    bump_stars: r.bumped_until > now() ? r.bump_stars : 0,
     is_bumped: r.bumped_until > now(),
     responses_count: r.responses_count ?? undefined,
     customer: r.c_id ? { ...publicUser({ id: r.c_id, first_name: r.c_first, last_name: r.c_last, username: r.c_username, photo_url: r.c_photo }), rating: ratingOf(r.c_id, 'customer') } : undefined,
@@ -287,7 +289,7 @@ export function createApp({ db, bot, config, log = console }) {
       where.push('(lower(rq.title) LIKE ? OR lower(rq.description) LIKE ? OR lower(rq.subject) LIKE ?)');
       args.push(like, like, like);
     }
-    const rows = q(`${REQ_SELECT} WHERE ${where.join(' AND ')} ORDER BY (rq.bumped_until > ${now()}) DESC, rq.created_at DESC, rq.id DESC LIMIT 100`).all(...args);
+    const rows = q(`${REQ_SELECT} WHERE ${where.join(' AND ')} ORDER BY (CASE WHEN rq.bumped_until > ${now()} THEN rq.bump_stars ELSE 0 END) DESC, (rq.bumped_until > ${now()}) DESC, rq.created_at DESC, rq.id DESC LIMIT 100`).all(...args);
     const mineResp = new Set(q('SELECT request_id FROM responses WHERE executor_id = ?').all(user.id).map((r) => r.request_id));
     const favs = favSet(user.id, 'request');
     return { items: rows.map((r) => (r.customer_id === user.id ? { ...requestRow(r), is_mine: true } : { ...requestRow(r), i_responded: mineResp.has(r.id), is_favorite: favs.has(r.id) })) };
@@ -322,7 +324,7 @@ export function createApp({ db, bot, config, log = console }) {
        WHERE p.notify_new = 1 AND u.is_banned = 0 AND p.user_id != ?
          AND EXISTS (SELECT 1 FROM json_each(p.subjects) WHERE value = ?)
          AND (? = '' OR p.university = ?)
-       ORDER BY p.bumped_until DESC LIMIT 50`).all(user.id, subject, university, university);
+       ORDER BY (CASE WHEN p.bumped_until > CAST(strftime('%s','now') AS INTEGER) THEN p.bump_stars ELSE 0 END) DESC, p.bumped_until DESC LIMIT 50`).all(user.id, subject, university, university);
     const text = `🆕 Новый запрос${university ? ' из ' + escapeHtml(university) : ''}\n<b>${escapeHtml(title)}</b>\n${escapeHtml(subject)}${workType ? ' · ' + escapeHtml(workType) : ''}${budget ? ` · до ${budget} ₽` : ''}`;
     for (const tgt of targets) notify(tgt.user_id, text, `request/${id}`, 'Посмотреть и откликнуться');
     return { id: Number(id) };
@@ -526,24 +528,34 @@ export function createApp({ db, bot, config, log = console }) {
 
   // ---------- оплата звёздами ----------
   // Платформа бесплатная. За звёзды можно только поднять в топ свою анкету или свой запрос.
+  // Продвижение работает как аукцион: ставка от минимума, среди поднятых выше тот, чья ставка больше.
+  // Ставка действует bumpHours часов. Доплата, пока продвижение идёт, прибавляется к ставке
+  // и снова отсчитывает bumpHours от момента оплаты.
   const PRODUCTS = {
-    bump: () => ({
-      stars: config.prices.bumpStars,
-      hours: config.prices.bumpHours,
-      title: `Поднять анкету в топ на ${config.prices.bumpHours} ч`,
-      description: 'Анкета показывается первой в каталоге исполнителей и первой получает пуш о новых запросах.',
-    }),
-    request_bump: () => ({
-      stars: config.prices.requestBumpStars,
-      hours: config.prices.requestBumpHours,
-      title: `Поднять запрос в топ на ${config.prices.requestBumpHours} ч`,
-      description: 'Запрос показывается первым в ленте, его увидит больше исполнителей.',
-    }),
+    bump: {
+      title: (s) => `Анкета в топе: ставка ${s} ⭐`,
+      description: () => `Анкета ${config.prices.bumpHours} ч стоит в каталоге выше всех, кто поставил меньше, и первой получает пуш о новых запросах.`,
+    },
+    request_bump: {
+      title: (s) => `Запрос в топе: ставка ${s} ⭐`,
+      description: () => `Запрос ${config.prices.bumpHours} ч стоит в ленте выше всех, кто поставил меньше. Его увидит больше исполнителей.`,
+    },
   };
 
-  // Можно ли купить продвижение. Возвращает текст ошибки или null. Нужна и боту в pre_checkout_query.
-  const checkPromotion = (userId, product, requestId) => {
+  const parseStars = (v) => {
+    const n = Number(v);
+    return Number.isInteger(n) ? n : NaN;
+  };
+
+  // Можно ли сделать ставку. Возвращает текст ошибки или null. Нужна и боту в pre_checkout_query.
+  const checkPromotion = (userId, product, requestId, stars) => {
     if (!PRODUCTS[product]) return 'Неизвестная услуга';
+    const { bumpMinStars: min, bumpMaxStars: max } = config.prices;
+    if (stars !== undefined) {
+      const n = parseStars(stars);
+      if (!(n >= min)) return `Минимальная ставка ${min} ⭐`;
+      if (n > max) return `Максимальная ставка за один раз ${max} ⭐`;
+    }
     if (product === 'bump' && !getExecutor(userId)) return 'Сначала заполни анкету исполнителя';
     if (product === 'request_bump') {
       const r = q('SELECT customer_id, status FROM requests WHERE id = ?').get(Number(requestId) || 0);
@@ -553,25 +565,48 @@ export function createApp({ db, bot, config, log = console }) {
     return null;
   };
 
-  route('POST', '/api/invoice', async ({ user, body }) => {
-    const err = checkPromotion(user.id, body.product, body.request_id);
+  // Состояние аукциона для окна ставки: своя ставка, лучшая чужая, сколько доплатить до первого места
+  route('GET', '/api/promo', ({ user, query }) => {
+    const product = query.product;
+    const err = checkPromotion(user.id, product, query.request_id);
     if (err) throw bad(err);
-    const p = PRODUCTS[body.product]();
-    if (p.stars <= 0) throw bad('Эта услуга сейчас бесплатна');
-    const payload = JSON.stringify({ u: user.id, p: body.product, ...(body.product === 'request_bump' ? { r: Number(body.request_id) } : {}), n: crypto.randomBytes(4).toString('hex') });
+    const t = now();
+    let mine, top;
+    if (product === 'bump') {
+      const ex = getExecutor(user.id);
+      mine = ex.bumped_until > t ? { stars: ex.bump_stars, until: ex.bumped_until } : null;
+      top = q('SELECT MAX(bump_stars) AS m FROM executor_profiles WHERE bumped_until > ? AND user_id != ?').get(t, user.id).m || 0;
+    } else {
+      const r = q('SELECT * FROM requests WHERE id = ?').get(Number(query.request_id));
+      mine = r.bumped_until > t ? { stars: r.bump_stars, until: r.bumped_until } : null;
+      top = q("SELECT MAX(bump_stars) AS m FROM requests WHERE bumped_until > ? AND status = 'open' AND id != ?").get(t, r.id).m || 0;
+    }
+    const { bumpMinStars: min, bumpMaxStars: max, bumpHours: hours, bumpPresets } = config.prices;
+    // Сколько доплатить, чтобы встать первым (строго выше лучшей чужой ставки)
+    const toFirst = Math.min(max, Math.max(min, top + 1 - (mine?.stars || 0)));
+    const presets = [...new Set(bumpPresets.filter((n) => n >= min && n <= max))].sort((a, b) => a - b);
+    return { min, max, hours, presets, mine, top, to_first: toFirst };
+  });
+
+  route('POST', '/api/invoice', async ({ user, body }) => {
+    const stars = parseStars(body.stars ?? config.prices.bumpMinStars);
+    const err = checkPromotion(user.id, body.product, body.request_id, stars);
+    if (err) throw bad(err);
+    const p = PRODUCTS[body.product];
+    const payload = JSON.stringify({ u: user.id, p: body.product, s: stars, ...(body.product === 'request_bump' ? { r: Number(body.request_id) } : {}), n: crypto.randomBytes(4).toString('hex') });
     const link = await bot.call('createInvoiceLink', {
-      title: p.title,
-      description: p.description,
+      title: p.title(stars),
+      description: p.description(),
       payload,
       currency: 'XTR',
-      prices: [{ label: p.title, amount: p.stars }],
+      prices: [{ label: p.title(stars), amount: stars }],
     });
     if (!link) throw new HttpError(503, 'Оплата недоступна: бот не настроен');
     return { link };
   });
 
   // Применение успешного платежа (вызывается из обработчика апдейтов бота).
-  // Возвращает { product, until } или null, если платёж уже учтён.
+  // Возвращает { product, until, stars } или null, если платёж уже учтён.
   const applyPayment = (fromId, sp) => {
     let payload;
     try {
@@ -581,26 +616,26 @@ export function createApp({ db, bot, config, log = console }) {
     }
     if (q('SELECT 1 FROM payments WHERE charge_id = ?').get(sp.telegram_payment_charge_id)) return null; // уже учтён
     const t = now();
+    const paid = sp.total_amount;
     const requestId = payload.p === 'request_bump' ? Number(payload.r) || null : null;
-    q('INSERT INTO payments (user_id, product, request_id, stars, charge_id, created_at) VALUES (?, ?, ?, ?, ?, ?)').run(fromId, payload.p, requestId, sp.total_amount, sp.telegram_payment_charge_id, t);
-    const make = PRODUCTS[payload.p];
-    if (!make) return { product: payload.p, until: 0 };
-    const add = make().hours * 3600;
-    let until = 0;
+    q('INSERT INTO payments (user_id, product, request_id, stars, charge_id, created_at) VALUES (?, ?, ?, ?, ?, ?)').run(fromId, payload.p, requestId, paid, sp.telegram_payment_charge_id, t);
+    if (!PRODUCTS[payload.p]) return { product: payload.p, until: 0 };
+    const until = t + config.prices.bumpHours * 3600;
+    let stars = 0;
     if (payload.p === 'bump') {
       const ex = getExecutor(fromId);
       if (ex) {
-        until = Math.max(ex.bumped_until, t) + add;
-        q('UPDATE executor_profiles SET bumped_until = ? WHERE user_id = ?').run(until, fromId);
+        stars = (ex.bumped_until > t ? ex.bump_stars : 0) + paid;
+        q('UPDATE executor_profiles SET bumped_until = ?, bump_stars = ? WHERE user_id = ?').run(until, stars, fromId);
       }
     } else if (payload.p === 'request_bump') {
-      const r = q('SELECT bumped_until FROM requests WHERE id = ? AND customer_id = ?').get(requestId, fromId);
+      const r = q('SELECT bumped_until, bump_stars FROM requests WHERE id = ? AND customer_id = ?').get(requestId, fromId);
       if (r) {
-        until = Math.max(r.bumped_until, t) + add;
-        q('UPDATE requests SET bumped_until = ? WHERE id = ?').run(until, requestId);
+        stars = (r.bumped_until > t ? r.bump_stars : 0) + paid;
+        q('UPDATE requests SET bumped_until = ?, bump_stars = ? WHERE id = ?').run(until, stars, requestId);
       }
     }
-    return { product: payload.p, until, request_id: requestId };
+    return { product: payload.p, until: stars ? until : 0, stars, request_id: requestId };
   };
 
   route('GET', '/api/payments', ({ user }) => ({

@@ -334,6 +334,59 @@ async function buy(product, extra = {}) {
   }
 }
 
+// Ставка на продвижение: аукцион, кто поставил больше, тот выше
+async function bidSheet(product, extra = {}) {
+  let info;
+  try {
+    const qs = new URLSearchParams({ product, ...extra }).toString();
+    info = await api('/api/promo?' + qs);
+  } catch (e) {
+    return toast(e.message);
+  }
+  const { min, max, hours, presets, mine, top, to_first: toFirst } = info;
+  const what = product === 'bump' ? 'анкету' : 'запрос';
+  let amount = Math.max(min, toFirst);
+  const status = mine
+    ? `Твоя ставка ${mine.stars} ⭐, в топе до ${fmtDateTime(mine.until)}. Доплата прибавится к ставке и продлит топ на ${hours} ч с момента оплаты.`
+    : `Ставка действует ${hours} ч. Среди поднятых выше тот, кто поставил больше.`;
+  const lead = top
+    ? mine && mine.stars > top
+      ? `Ты сейчас первый. Ближайшая ставка ${top} ⭐.`
+      : `Сейчас первое место: ${top} ⭐. Чтобы встать первым, ${mine ? 'доплати' : 'поставь'} от ${toFirst} ⭐.`
+    : mine
+      ? 'Ты сейчас первый, других ставок нет.'
+      : 'Ставок пока нет, любая ставка поставит тебя первым.';
+  openSheet(
+    `Поднять ${what} в топ`,
+    `<p class="sub" style="margin:0 0 6px">${status}</p>
+     <div class="warn" style="margin:8px 0 12px">${lead}</div>
+     <div class="chips" data-presets style="margin-bottom:12px">${[...new Set([...(toFirst > min && !presets.includes(toFirst) ? [toFirst] : []), ...presets])]
+       .sort((a, b) => a - b)
+       .map((n) => `<button class="chip" data-v="${n}">${n} ⭐${n === toFirst && top && !(mine && mine.stars > top) ? ' · первое место' : ''}</button>`)
+       .join('')}</div>
+     <label class="field"><span>Своя сумма, от ${min} до ${max} ⭐</span><input type="number" inputmode="numeric" min="${min}" max="${max}" step="1" data-amount value="${amount}" /></label>
+     <button class="btn block" data-pay></button>`,
+    (s) => {
+      const input = s.querySelector('[data-amount]');
+      const pay = s.querySelector('[data-pay]');
+      const sync = () => {
+        const n = Number(input.value);
+        s.querySelectorAll('[data-v]').forEach((b) => b.classList.toggle('on', Number(b.dataset.v) === n));
+        const ok = Number.isInteger(n) && n >= min && n <= max;
+        pay.disabled = !ok;
+        pay.textContent = ok ? `🔥 Поставить ${n} ⭐` : n < min ? `Минимум ${min} ⭐` : `Максимум ${max} ⭐ за раз`;
+      };
+      s.querySelectorAll('[data-v]').forEach((b) => b.addEventListener('click', () => ((input.value = b.dataset.v), sync())));
+      input.addEventListener('input', sync);
+      pay.addEventListener('click', () => {
+        closeSheet();
+        buy(product, { ...extra, stars: Number(input.value) });
+      });
+      sync();
+    },
+  );
+}
+
 // Выбор даты: быстрые варианты и календарь
 const MONTHS = ['январь', 'февраль', 'март', 'апрель', 'май', 'июнь', 'июль', 'август', 'сентябрь', 'октябрь', 'ноябрь', 'декабрь'];
 const dayStart = (dt) => new Date(dt.getFullYear(), dt.getMonth(), dt.getDate());
@@ -629,17 +682,17 @@ async function renderRequest([, id], alive) {
               .join('')
           : '<div class="empty"><div class="em">⏳</div>Откликов пока нет. Пришлём уведомление в чат с ботом, как только кто-то откликнется.</div>'
       }</div>
-      ${r.status === 'open' && state.me.config.prices.requestBumpStars > 0 ? `<div class="card" style="margin-top:16px">
+      ${r.status === 'open' ? `<div class="card" style="margin-top:16px">
         <b>${r.is_bumped ? '🔥 Запрос в топе' : 'Нужно быстрее?'}</b>
-        <p class="sub" style="margin:6px 0 10px">${r.is_bumped ? `Показывается первым в ленте до ${fmtDateTime(r.bumped_until)}. Можно продлить.` : 'Подними запрос в топ ленты, и его увидит больше исполнителей. Публикация остаётся бесплатной.'}</p>
-        <button class="btn block ${r.is_bumped ? 'soft' : ''}" data-bump-req>🔥 ${r.is_bumped ? 'Продлить' : 'Поднять'} на ${state.me.config.prices.requestBumpHours} ч · ${state.me.config.prices.requestBumpStars} ⭐</button>
+        <p class="sub" style="margin:6px 0 10px">${r.is_bumped ? `Твоя ставка ${r.bump_stars} ⭐, в топе до ${fmtDateTime(r.bumped_until)}. Можно поднять ставку, чтобы стоять выше.` : `Подними запрос в топ ленты, и его увидит больше исполнителей. Это аукцион: ставка от ${state.me.config.prices.bumpMinStars} ⭐, кто поставил больше, тот выше. Публикация остаётся бесплатной.`}</p>
+        <button class="btn block ${r.is_bumped ? 'soft' : ''}" data-bump-req>🔥 ${r.is_bumped ? 'Поднять ставку' : 'Поднять в топ'}</button>
       </div>` : ''}
       <div class="stack" style="margin-top:16px">
         <button class="btn block soft" data-href="request/${r.id}/edit">Редактировать запрос</button>
         ${r.status === 'open' ? `<button class="btn block outline" data-close-req>Закрыть запрос</button>` : `<button class="btn block soft" data-reopen>Открыть снова</button>`}
       </div>`;
     $app.querySelectorAll('[data-contact]').forEach((b) => b.addEventListener('click', () => contact(Number(b.dataset.contact), r.id)));
-    $app.querySelector('[data-bump-req]')?.addEventListener('click', () => buy('request_bump', { request_id: r.id }));
+    $app.querySelector('[data-bump-req]')?.addEventListener('click', () => bidSheet('request_bump', { request_id: r.id }));
     $app.querySelector('[data-reopen]')?.addEventListener('click', async () => {
       await api(`/api/requests/${r.id}/reopen`, { method: 'POST' });
       router();
@@ -856,10 +909,10 @@ async function renderProfile(_, alive) {
   } else {
     execBlock = `<div class="card">
       <div class="row between"><b>Анкета исполнителя</b><span class="badge ok">В каталоге</span></div>
-      <div class="sub" style="margin:6px 0 10px">${ex.is_bumped ? `🔥 В топе до ${until(ex.bumped_until)}` : 'Анкета видна заказчикам бесплатно. Подними её в топ, чтобы показываться первым.'}</div>
+      <div class="sub" style="margin:6px 0 10px">${ex.is_bumped ? `🔥 В топе до ${until(ex.bumped_until)}, твоя ставка ${ex.bump_stars} ⭐` : `Анкета видна заказчикам бесплатно. Подними её в топ, чтобы показываться выше. Это аукцион: ставка от ${p.bumpMinStars} ⭐, кто поставил больше, тот выше.`}</div>
       <div class="chips" style="margin-bottom:12px">${ex.subjects.map((s) => `<span class="chip">${esc(s)}</span>`).join('')}</div>
       <div class="stack">
-        ${p.bumpStars > 0 ? `<button class="btn block ${ex.is_bumped ? 'soft' : ''}" data-buy="bump">🔥 ${ex.is_bumped ? 'Продлить топ' : 'Поднять в топ'} на ${p.bumpHours} ч · ${p.bumpStars} ⭐</button>` : ''}
+        <button class="btn block ${ex.is_bumped ? 'soft' : ''}" data-buy="bump">🔥 ${ex.is_bumped ? 'Поднять ставку' : 'Поднять в топ'}</button>
         <button class="btn block outline" data-href="executor/edit">Редактировать анкету</button>
       </div></div>`;
   }
@@ -881,7 +934,7 @@ async function renderProfile(_, alive) {
       <button class="chev" data-cmd="terms">Правила</button>
     </div>
     <p class="sub" style="text-align:center;margin-top:16px">Comn Course · студенты для студентов</p>`;
-  $app.querySelectorAll('[data-buy]').forEach((b) => b.addEventListener('click', () => buy(b.dataset.buy)));
+  $app.querySelectorAll('[data-buy]').forEach((b) => b.addEventListener('click', () => bidSheet(b.dataset.buy)));
   $app.querySelectorAll('[data-cmd]').forEach((b) =>
     b.addEventListener('click', () => {
       toast(b.dataset.cmd === 'terms' ? 'Отправь боту /terms' : 'Напиши боту /support и свой вопрос');
