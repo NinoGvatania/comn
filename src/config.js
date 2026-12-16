@@ -11,6 +11,7 @@ if (fs.existsSync(envPath)) {
 }
 
 const int = (v, d) => (v === undefined || v === '' ? d : Number.parseInt(v, 10));
+const num = (v, d) => (v === undefined || v === '' ? d : Number.parseFloat(String(v).replace(',', '.')));
 
 export const config = {
   botToken: process.env.BOT_TOKEN || '',
@@ -31,4 +32,14 @@ export const config = {
     bumpPresets: (process.env.BUMP_PRESETS || '50,100,250,500,1000').split(',').map((s) => Number.parseInt(s, 10)).filter((n) => n > 0),
   },
   reviewAskAfterHours: int(process.env.REVIEW_ASK_AFTER_HOURS, 48),
+  // Юзернейм бота без @. Если не задан, бот узнаёт его сам через getMe при запуске.
+  botUsername: (process.env.BOT_USERNAME || '').trim().replace(/^@/, ''),
+  // Партнёрская программа Telegram: её запускает владелец бота в профиле бота
+  // («Изменить» → «Партнёрская программа»), звёзды партнёрам платит Telegram.
+  // Здесь те же процент и срок, чтобы бот и приложение показывали верные условия.
+  // AFFILIATE_PERCENT=0 скрывает раздел, если программа не запущена.
+  affiliate: {
+    percent: num(process.env.AFFILIATE_PERCENT, 20),
+    months: int(process.env.AFFILIATE_MONTHS, 12), // 0 = бессрочно
+  },
 };
