@@ -2,9 +2,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
-import { validateInitData, escapeHtml, displayName, mention } from './telegram.js';
+import { validateInitData, escapeHtml, displayName, mention, chatUrl } from './telegram.js';
 import { CATEGORIES, UNIVERSITIES, UNIVERSITY_GROUPS, SUBJECTS, SUBJECT_GROUPS, WORK_TYPES } from './catalog.js';
 import { POINTS, LEGEND, DIAMOND, LEGEND_TOP, LEAGUES, seasonAt, prevSeason, rankByPoints, leagueInfo } from './leagues.js';
+import { AFF_PREFIX, isAffiliateParam, findAffiliateLinks, affiliateTerms, toNano, fromNano, fmtNum, SHARE_TEXT } from './affiliate.js';
 
 const PUBLIC_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../public');
 const MIME = { '.woff2': 'font/woff2', '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon' };
@@ -43,6 +44,30 @@ const strList = (v, maxItems, name) => {
 export function createApp({ db, bot, config, log = console }) {
   const q = (sql) => db.prepare(sql);
 
+  // Поднятия, купленные до аукциона, остались со ставкой 0. Считаем их ставкой реально
+  // оплаченную сумму за последнюю неделю, но не меньше минимальной ставки.
+  {
+    const t = now();
+    const min = config.prices.bumpMinStars;
+    const paid = (sql, ...a) => q(sql).get(...a).s || 0;
+    for (const ex of q('SELECT user_id FROM executor_profiles WHERE bumped_until > ? AND bump_stars < ?').all(t, min)) {
+      const s = paid("SELECT SUM(stars) AS s FROM payments WHERE user_id = ? AND product = 'bump' AND status = 'paid' AND created_at > ?", ex.user_id, t - 7 * DAY);
+      q('UPDATE executor_profiles SET bump_stars = ? WHERE user_id = ?').run(Math.max(min, s), ex.user_id);
+    }
+    for (const r of q('SELECT id FROM requests WHERE bumped_until > ? AND bump_stars < ?').all(t, min)) {
+      const s = paid("SELECT SUM(stars) AS s FROM payments WHERE request_id = ? AND product = 'request_bump' AND status = 'paid' AND created_at > ?", r.id, t - 7 * DAY);
+      q('UPDATE requests SET bump_stars = ? WHERE id = ?').run(Math.max(min, s), r.id);
+    }
+  }
+
+  // Место в топе: 1 + сколько активных ставок больше твоей
+  const bumpPlace = (table, idCol, id, stars, t = now()) => {
+    const extra = table === 'requests' ? " AND status = 'open'" : '';
+    const above = q(`SELECT COUNT(*) AS c FROM ${table} WHERE bumped_until > ? AND bump_stars > ? AND ${idCol} != ?${extra}`).get(t, stars, id).c;
+    const total = q(`SELECT COUNT(*) AS c FROM ${table} WHERE bumped_until > ?${extra}`).get(t).c;
+    return { place: above + 1, total };
+  };
+
   // ---------- пользователи ----------
   const upsertUser = (u) => {
     const t = now();
@@ -55,6 +80,18 @@ export function createApp({ db, bot, config, log = console }) {
     return q('SELECT * FROM users WHERE id = ?').get(u.id);
   };
   const getUser = (id) => q('SELECT * FROM users WHERE id = ?').get(id);
+
+  // Проверяем через getChat, закрыта ли у человека ссылка на аккаунт, и заодно обновляем юзернейм
+  const setPrivate = (id, pf) => q('UPDATE users SET private_forwards = ?, privacy_checked_at = ? WHERE id = ?').run(pf, now(), id);
+  const refreshPrivacy = async (u) => {
+    const chat = await bot.safe('getChat', { chat_id: u.id });
+    if (!chat || typeof chat !== 'object') return u;
+    const pf = chat.has_private_forwards ? 1 : 0;
+    const username = chat.username || null;
+    q('UPDATE users SET private_forwards = ?, privacy_checked_at = ?, username = ? WHERE id = ?').run(pf, now(), username, u.id);
+    return { ...u, private_forwards: pf, username };
+  };
+  const PRIVACY_TTL = 12 * 3600;
 
   const ratingOf = (userId, role) => {
     const r = q('SELECT COUNT(*) AS count, AVG(rating) AS avg FROM reviews WHERE target_id = ? AND role = ?').get(userId, role);
@@ -126,6 +163,7 @@ export function createApp({ db, bot, config, log = console }) {
     username: u.username,
     photo_url: u.photo_url,
     has_username: !!u.username,
+    can_open_chat: !!chatUrl(u),
   };
 
   const executorRow = (p, t = now()) => p && {
@@ -137,7 +175,8 @@ export function createApp({ db, bot, config, log = console }) {
     notify_new: !!p.notify_new,
     bumped_until: p.bumped_until,
     bump_stars: p.bumped_until > t ? p.bump_stars : 0,
-    is_published: true, // размещение бесплатное
+    is_published: !p.is_hidden, // размещение бесплатное; исполнитель может сам скрыть анкету
+    is_hidden: !!p.is_hidden,
     is_bumped: p.bumped_until > t,
   };
   const getExecutor = (userId) => q('SELECT * FROM executor_profiles WHERE user_id = ?').get(userId);
@@ -166,29 +205,145 @@ export function createApp({ db, bot, config, log = console }) {
     inline_keyboard: [[{ text, web_app: { url: `${config.webappUrl}/${hash ? '#' + hash : ''}` } }]],
   });
 
-  const notify = (chatId, text, hash, buttonText = 'Открыть') =>
-    bot.safe('sendMessage', {
+  const notify = (chatId, text, hash, buttonText = 'Открыть', topRow = null) => {
+    const rows = [...(topRow ? [topRow] : []), ...(config.webappUrl ? webAppButton(buttonText, hash).inline_keyboard : [])];
+    return bot.safe('sendMessage', {
       chat_id: chatId,
       text,
       parse_mode: 'HTML',
       link_preview_options: { is_disabled: true },
-      ...(config.webappUrl ? { reply_markup: webAppButton(buttonText, hash) } : {}),
+      ...(rows.length ? { reply_markup: { inline_keyboard: rows } } : {}),
     });
+  };
+
+  // Уведомление с кнопкой «Написать» человеку person. Если Telegram всё же отклонил кнопку по id
+  // (BUTTON_USER_PRIVACY_RESTRICTED: приватность поменяли после проверки), запоминаем это и шлём fallback.
+  // Возвращает true, если чат с person можно открыть.
+  const notifyWithChat = async (chatId, person, text, fallback, hash, buttonText) => {
+    const url = chatUrl(person);
+    if (url && await notify(chatId, text, hash, buttonText, [{ text: '✉️ Написать', url }])) return true;
+    if (url && !url.startsWith('tg:')) return true; // t.me-ссылка рабочая, сообщение не дошло по другой причине
+    if (url) setPrivate(person.id, 1);
+    if (url && person.username) return notifyWithChat(chatId, { ...person, private_forwards: 1 }, text, fallback, hash, buttonText);
+    await notify(chatId, fallback, hash, buttonText);
+    return false;
+  };
 
   // ---------- аутентификация ----------
   const auth = (req) => {
     const header = req.headers['authorization'] || '';
     const initData = header.startsWith('tma ') ? header.slice(4) : '';
-    let tgUser = null;
-    if (initData) tgUser = validateInitData(initData, config.botToken)?.user;
+    const valid = initData ? validateInitData(initData, config.botToken) : null;
+    let tgUser = valid?.user || null;
     if (!tgUser && config.devAuth) {
       const devId = Number(req.headers['x-dev-user'] || 1);
       tgUser = { id: devId, first_name: `Тест ${devId}`, username: `test${devId}` };
     }
     if (!tgUser) throw new HttpError(401, 'Открой приложение из Telegram');
+    const isNew = !getUser(tgUser.id);
     const user = upsertUser(tgUser);
     if (user.is_banned) throw new HttpError(403, 'Аккаунт заблокирован');
+    if (!user.privacy_checked_at || user.privacy_checked_at < now() - PRIVACY_TTL) refreshPrivacy(user).catch(() => {});
+    if (isNew && valid?.startParam) trackStart(user.id, valid.startParam);
     return user;
+  };
+
+  // ---------- партнёрская программа Telegram (см. affiliate.js) ----------
+  // Откуда пришёл новый пользователь: параметр первого /start в боте или startapp в мини-приложении.
+  // Если это известная нам партнёрская ссылка, сразу запоминаем пригласившего и радуем его.
+  const trackStart = (userId, raw) => {
+    const param = String(raw ?? '').trim();
+    if (!/^[A-Za-z0-9_-]{1,64}$/.test(param)) return;
+    if (!q('UPDATE users SET start_param = ? WHERE id = ? AND start_param IS NULL').run(param, userId).changes) return;
+    if (!isAffiliateParam(param)) return;
+    const owner = q('SELECT owner_id FROM affiliate_codes WHERE code = ?').get(param)?.owner_id;
+    if (!owner || owner === userId) return;
+    q('UPDATE users SET referrer_id = ? WHERE id = ? AND referrer_id IS NULL').run(owner, userId);
+    const terms = affiliateTerms(config);
+    if (owner > 0 && terms.enabled) {
+      notify(owner, `🎉 По твоей партнёрской ссылке в Comn Course пришёл новый человек. Когда он поднимет анкету или запрос в топ, Telegram переведёт тебе ${fmtNum(terms.percent)}% его ставки.`, 'earn', 'Мои приглашения');
+    }
+  };
+
+  // Привязать код партнёрской ссылки к владельцу. Ссылку, которую уже сохранил другой,
+  // вставка не перебивает; подтверждение от Telegram (начисление комиссии) перебивает всё.
+  const setAffiliateCode = (code, ownerId, verified = false) => {
+    const cur = q('SELECT owner_id, verified FROM affiliate_codes WHERE code = ?').get(code);
+    if (cur && cur.owner_id !== ownerId && !verified) return false;
+    if (cur && cur.owner_id === ownerId && (cur.verified || !verified)) return true;
+    // Telegram показал, что ссылка не того, кто её сохранил: убираем её у него, чтобы не раздавал чужую
+    if (cur && cur.owner_id !== ownerId && getUser(cur.owner_id)?.affiliate_link?.endsWith(`?start=${code}`)) {
+      q('UPDATE users SET affiliate_link = NULL WHERE id = ?').run(cur.owner_id);
+    }
+    q(`INSERT INTO affiliate_codes (code, owner_id, verified, created_at) VALUES (?, ?, ?, ?)
+       ON CONFLICT(code) DO UPDATE SET owner_id = excluded.owner_id, verified = excluded.verified`).run(code, ownerId, verified ? 1 : 0, now());
+    // Все, кто пришёл по этой ссылке, приглашены её владельцем
+    q('UPDATE users SET referrer_id = ? WHERE start_param = ? AND id != ?').run(ownerId, code, ownerId);
+    return true;
+  };
+
+  // Сколько человек пригласил пользователь и сколько звёзд ему начислил Telegram
+  const affiliateStats = (userId) => {
+    const inv = q(`SELECT COUNT(*) AS invited, COALESCE(SUM(EXISTS (SELECT 1 FROM executor_profiles p WHERE p.user_id = u.id)), 0) AS executors
+                   FROM users u WHERE u.referrer_id = ? AND u.id != ?`).get(userId, userId);
+    const earn = q(`SELECT COALESCE(SUM(affiliate_nanostars), 0) AS nano, COUNT(DISTINCT user_id) AS payers
+                    FROM payments WHERE affiliate_user_id = ? AND status = 'paid'`).get(userId);
+    return { invited: inv.invited, executors: inv.executors, payers: earn.payers, earned: fromNano(earn.nano) };
+  };
+
+  // Карточка в профиле: условия и итоги (null, если программа не запущена)
+  const affiliateCard = (userId) => {
+    const t = affiliateTerms(config);
+    if (!t.enabled) return null;
+    const s = affiliateStats(userId);
+    return { percent: t.percent, months: t.months, earned: s.earned, invited: s.invited };
+  };
+
+  // Ссылку партнёра можно узнать и без него: первое же начисление от Telegram подтверждает,
+  // чей код у приглашённого (см. applyStarTransaction). Если человек ещё не сохранил ссылку сам,
+  // сохраняем подтверждённую. Пустая строка в affiliate_link значит «удалил сам», её не трогаем.
+  const adoptAffiliateLink = (userId) => {
+    if (!config.botUsername) return null;
+    const code = q('SELECT code FROM affiliate_codes WHERE owner_id = ? AND verified = 1 ORDER BY created_at DESC LIMIT 1').get(userId)?.code;
+    if (!code) return null;
+    const url = `https://t.me/${config.botUsername}?start=${code}`;
+    return q('UPDATE users SET affiliate_link = ? WHERE id = ? AND affiliate_link IS NULL').run(url, userId).changes ? url : null;
+  };
+  const affiliateLinkOf = (userId) => getUser(userId)?.affiliate_link || adoptAffiliateLink(userId) || null;
+
+  // Ссылка на нашего бота? У бота может быть несколько юзернеймов (основной и купленные на Fragment)
+  const isOurBot = (name) => {
+    const ours = [config.botUsername, ...(config.botAliases || [])].filter(Boolean).map((n) => n.toLowerCase());
+    return !ours.length || ours.includes(String(name).toLowerCase());
+  };
+
+  // Сохранить партнёрскую ссылку из текста: из поля в приложении или из сообщения боту.
+  // Возвращает { url, fresh }, при ошибке бросает HttpError с текстом для человека.
+  const saveAffiliateLink = (userId, raw) => {
+    if (!affiliateTerms(config).enabled) throw bad('Партнёрская программа сейчас не работает');
+    const botName = config.botUsername;
+    const links = findAffiliateLinks(raw);
+    if (!links.length) throw bad(`Это не похоже на партнёрскую ссылку. Она выглядит так: t.me/${botName || 'бот'}?start=${AFF_PREFIX}…`);
+    const link = links.find((l) => isOurBot(l.bot));
+    if (!link) throw bad(`Это ссылка на другого бота. Нужна ссылка на @${botName}: открой его профиль и нажми «Партнёрская программа»`);
+    const url = `https://t.me/${botName || link.bot}?start=${link.param}`;
+    const fresh = getUser(userId)?.affiliate_link !== url;
+    // Не даём собирать чужие ссылки из публичных постов: неподтверждённых ссылок у одного человека не больше пяти
+    const claimed = q('SELECT COUNT(*) AS c FROM affiliate_codes WHERE owner_id = ? AND verified = 0 AND code != ?').get(userId, link.param).c;
+    if (claimed >= 5) throw new HttpError(429, 'Ты сохранил уже много разных ссылок. Если нужна ещё одна, напиши нам: /support');
+    if (!setAffiliateCode(link.param, userId)) throw new HttpError(409, 'Эту ссылку уже сохранил другой человек. Возьми свою в профиле бота: «Партнёрская программа»');
+    q('UPDATE users SET affiliate_link = ? WHERE id = ?').run(url, userId);
+    return { url, fresh };
+  };
+
+  // Экран «Зарабатывай звёзды»
+  const affiliateInfo = (user) => {
+    const t = affiliateTerms(config);
+    if (!t.enabled) return { enabled: false };
+    const recent = q(`SELECT product, affiliate_nanostars AS nano, status, created_at FROM payments
+                      WHERE affiliate_user_id = ? ORDER BY created_at DESC LIMIT 30`).all(user.id)
+      .map((p) => ({ product: p.product, stars: fromNano(p.nano), refunded: p.status === 'refunded', created_at: p.created_at }));
+    return { ...t, link: affiliateLinkOf(user.id), share_text: SHARE_TEXT, stats: affiliateStats(user.id), recent };
   };
 
   // ---------- API ----------
@@ -203,12 +358,13 @@ export function createApp({ db, bot, config, log = console }) {
     const ex = getExecutor(user.id);
     return {
       user: { ...publicUser(user), university: user.university },
-      executor: executorRow(ex),
+      executor: ex && { ...executorRow(ex), ...(ex.bumped_until > now() ? { bump_rank: bumpPlace('executor_profiles', 'user_id', user.id, ex.bump_stars) } : {}) },
       ratings: { executor: ratingOf(user.id, 'executor'), customer: ratingOf(user.id, 'customer') },
       stats: { contacts: contactsCount(user.id) },
       league: leagueOf(user.id, ex),
       // Лестница лиг и правила очков: экран «Как работают лиги» рисуется по ним
       leagues: { list: LEAGUES.map(({ key, title, points }) => ({ key, title, points })), top: LEGEND_TOP, points: POINTS },
+      affiliate: affiliateCard(user.id),
       config: {
         prices: config.prices,
         is_admin: config.adminIds.includes(user.id),
@@ -248,10 +404,17 @@ export function createApp({ db, bot, config, log = console }) {
     return { executor: executorRow(getExecutor(user.id)) };
   });
 
+  // Скрыть анкету из каталога или вернуть. Скрытая не видна в каталоге и избранном, пуши о новых запросах не приходят
+  route('PUT', '/api/executor/visibility', ({ user, body }) => {
+    if (!getExecutor(user.id)) throw new HttpError(404, 'Анкеты пока нет');
+    q('UPDATE executor_profiles SET is_hidden = ? WHERE user_id = ?').run(body.hidden ? 1 : 0, user.id);
+    return { executor: executorRow(getExecutor(user.id)) };
+  });
+
   // Каталог исполнителей
   route('GET', '/api/executors', ({ user, query }) => {
     const t = now();
-    const where = ['u.is_banned = 0'];
+    const where = ['u.is_banned = 0', 'p.is_hidden = 0'];
     const args = [];
     if (query.university) (where.push('p.university = ?'), args.push(query.university));
     if (query.subject) (where.push('EXISTS (SELECT 1 FROM json_each(p.subjects) WHERE value = ?)'), args.push(query.subject));
@@ -408,7 +571,7 @@ export function createApp({ db, bot, config, log = console }) {
 
     // Пуш исполнителям того же вуза с этим предметом
     const targets = q(`SELECT p.user_id FROM executor_profiles p JOIN users u ON u.id = p.user_id
-       WHERE p.notify_new = 1 AND u.is_banned = 0 AND p.user_id != ?
+       WHERE p.notify_new = 1 AND p.is_hidden = 0 AND u.is_banned = 0 AND p.user_id != ?
          AND EXISTS (SELECT 1 FROM json_each(p.subjects) WHERE value = ?)
          AND (? = '' OR p.university = ?)
        ORDER BY (CASE WHEN p.bumped_until > CAST(strftime('%s','now') AS INTEGER) THEN p.bump_stars ELSE 0 END) DESC, p.bumped_until DESC LIMIT 50`).all(user.id, subject, university, university);
@@ -423,6 +586,7 @@ export function createApp({ db, bot, config, log = console }) {
     const isOwner = r.customer_id === user.id;
     const out = { request: requestRow(r), is_owner: isOwner, chosen_executor_id: r.chosen_executor_id, is_favorite: isFav(user.id, 'request', r.id) };
     if (isOwner) {
+      if (r.bumped_until > now() && r.status === 'open') out.request.bump_rank = bumpPlace('requests', 'id', r.id, r.bump_stars);
       out.responses = q(`SELECT r.*, u.id AS uid, u.first_name, u.last_name, u.username, u.photo_url FROM responses r
           JOIN users u ON u.id = r.executor_id WHERE r.request_id = ? ORDER BY r.created_at ASC`)
         .all(r.id)
@@ -521,7 +685,7 @@ export function createApp({ db, bot, config, log = console }) {
         (SELECT AVG(rating) FROM reviews r WHERE r.target_id = p.user_id AND r.role = 'executor') AS avg_rating,
         (SELECT COUNT(*) FROM reviews r WHERE r.target_id = p.user_id AND r.role = 'executor') AS reviews_count
       FROM favorites f JOIN executor_profiles p ON p.user_id = f.target_id JOIN users u ON u.id = p.user_id
-      WHERE f.user_id = ? AND f.kind = 'executor' AND u.is_banned = 0
+      WHERE f.user_id = ? AND f.kind = 'executor' AND u.is_banned = 0 AND p.is_hidden = 0
       ORDER BY f.created_at DESC LIMIT 200`).all(user.id).map((r) => ({
       user: publicUser({ ...r, id: r.uid }),
       executor: executorRow(r, t),
@@ -555,8 +719,8 @@ export function createApp({ db, bot, config, log = console }) {
   });
 
   // ---------- связь ----------
-  route('POST', '/api/contact', ({ user, body }) => {
-    const target = getUser(Number(body.user_id));
+  route('POST', '/api/contact', async ({ user, body }) => {
+    let target = getUser(Number(body.user_id));
     if (!target || target.id === user.id) throw bad('Некому писать');
     const requestId = body.request_id ? Number(body.request_id) : null;
     const reqRow = requestId ? q('SELECT * FROM requests WHERE id = ?').get(requestId) : null;
@@ -564,14 +728,30 @@ export function createApp({ db, bot, config, log = console }) {
     const before = recent ? null : leagueOf(target.id);
     if (!recent) q('INSERT INTO contacts (from_user, to_user, request_id, created_at) VALUES (?, ?, ?, ?)').run(user.id, target.id, reqRow ? reqRow.id : null, now());
     if (before) (resetBoards(), notifyLeagueUp(target.id, before, leagueOf(target.id)));
+
+    // Свежие настройки приватности обоих: от них зависит, какую ссылку можно дать
+    [target, user] = await Promise.all([refreshPrivacy(target), refreshPrivacy(user)]);
+    const name = (u) => `<b>${escapeHtml(displayName(u))}</b>`;
+
+    // В мини-приложении чат открывается только по t.me-ссылке (она работает при любой приватности).
+    // Без юзернейма шлём кнопку по id в бота, а если профиль скрыт, предупреждаем, что он напишет первым.
+    let reachable = true;
+    if (!target.username) {
+      reachable = await notifyWithChat(user.id, target, `Нажми «Написать», чтобы открыть чат с ${mention(target)}.`,
+        `У ${name(target)} скрыт профиль в настройках приватности Telegram и нет юзернейма, поэтому открыть с ним чат отсюда нельзя. Мы передали, что ты хочешь связаться: он напишет тебе первым.`,
+        `user/${target.id}`, 'Профиль');
+    }
     if (!recent) {
       const about = reqRow ? ` по запросу «${escapeHtml(reqRow.title)}»` : '';
-      notify(target.id, `👋 ${mention(user)} хочет связаться с тобой${about}. Скорее всего, он уже пишет тебе в личку.${user.username ? '' : ' Нажми на имя, чтобы открыть чат.'}`, `user/${user.id}`, 'Профиль');
+      const head = `👋 ${mention(user)} хочет связаться с тобой${about}.`;
+      const text = reachable ? `${head} Скорее всего, он уже пишет тебе в личку.` : `${head} У тебя скрыт профиль в Telegram, поэтому он не может открыть с тобой чат. Напиши ему первым: нажми «Написать».`;
+      const fallback = `👋 ${name(user)} хочет связаться с тобой${about}. ` + (reachable
+        ? 'У него скрыт профиль в Telegram, поэтому ссылки на чат нет: он напишет тебе сам.'
+        : 'Но у вас обоих скрыт профиль в Telegram, поэтому открыть чат отсюда не получится.');
+      await notifyWithChat(target.id, user, text, fallback, `user/${user.id}`, 'Профиль');
     }
     if (target.username) return { link: `https://t.me/${target.username}` };
-    // Без юзернейма t.me-ссылки нет, присылаем упоминание в чат с ботом
-    bot.safe('sendMessage', { chat_id: user.id, parse_mode: 'HTML', text: `Нажми на имя, чтобы открыть чат: ${mention(target)}` });
-    return { sent_to_bot: true };
+    return reachable ? { sent_to_bot: true } : { unreachable: true };
   });
 
   route('POST', '/api/reviews', ({ user, body }) => {
@@ -646,6 +826,7 @@ export function createApp({ db, bot, config, log = console }) {
       if (n > max) return `Максимальная ставка за один раз ${max} ⭐`;
     }
     if (product === 'bump' && !getExecutor(userId)) return 'Сначала заполни анкету исполнителя';
+    if (product === 'bump' && getExecutor(userId).is_hidden) return 'Анкета скрыта из каталога. Сначала верни её';
     if (product === 'request_bump') {
       const r = q('SELECT customer_id, status FROM requests WHERE id = ?').get(Number(requestId) || 0);
       if (!r || r.customer_id !== userId) return 'Запрос не найден';
@@ -731,6 +912,130 @@ export function createApp({ db, bot, config, log = console }) {
     items: q('SELECT product, request_id, stars, status, created_at FROM payments WHERE user_id = ? ORDER BY created_at DESC LIMIT 100').all(user.id),
   }));
 
+  // ---------- партнёрская программа: экран и сверка начислений ----------
+  route('GET', '/api/affiliate', ({ user }) => affiliateInfo(user));
+
+  // Сохранить свою партнёрскую ссылку (из профиля бота), чтобы делиться ей в одно нажатие
+  // и видеть, кто по ней пришёл. То же самое бот делает со ссылкой, присланной ему в чат.
+  // Пустая ссылка удаляет сохранённую (пустая строка: подтверждённую от Telegram обратно не подставляем).
+  route('PUT', '/api/affiliate', ({ user, body }) => {
+    if (!affiliateTerms(config).enabled) throw bad('Партнёрская программа сейчас не работает');
+    const raw = str(body.link, 500, 'Ссылка');
+    if (raw) saveAffiliateLink(user.id, raw);
+    else q("UPDATE users SET affiliate_link = '' WHERE id = ?").run(user.id);
+    return affiliateInfo(getUser(user.id));
+  });
+
+  // Сверка наших платежей с транзакциями бота в Telegram. У оплаты от приглашённого
+  // в source.affiliate написано, какой партнёр получил комиссию и сколько. Отсюда узнаём,
+  // кто кого пригласил, и сообщаем партнёру о начислении.
+  const metaGet = (key) => q('SELECT value FROM meta WHERE key = ?').get(key)?.value;
+  const metaSet = (key, value) => q('INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run(key, String(value));
+
+  // Процент в текстах берём из настроек. Если Telegram по факту платит партнёрам другой,
+  // показываем фактический и один раз предупреждаем админов, чтобы поправили .env.
+  const checkAffiliateRate = (permille) => {
+    const a = config.affiliate;
+    if (!a || !(Number(a.percent) > 0) || !(permille > 0)) return;
+    const pct = permille / 10;
+    if (Math.abs(pct - Number(a.percent)) < 0.05) return;
+    const was = a.percent;
+    a.percent = pct;
+    if (metaGet('affiliate_rate_warned') === String(permille)) return;
+    metaSet('affiliate_rate_warned', permille);
+    for (const admin of config.adminIds) {
+      bot.safe('sendMessage', {
+        chat_id: admin,
+        text: `⚠️ Telegram начисляет партнёрам ${fmtNum(pct)}%, а в настройках бота было ${fmtNum(was)}%. Бот и приложение уже показывают ${fmtNum(pct)}%. Чтобы так осталось после перезапуска, поставь AFFILIATE_PERCENT=${pct} в .env.`,
+      });
+    }
+  };
+
+  const applyStarTransaction = (p, tx, t) => {
+    const aff = tx.source?.affiliate;
+    const affUser = aff?.affiliate_user || null;
+    const affChat = aff?.affiliate_chat || null;
+    const nano = aff ? toNano(aff.amount, aff.nanostar_amount) : null;
+    q(`UPDATE payments SET tx_checked_at = ?, affiliate_user_id = ?, affiliate_chat_id = ?, affiliate_nanostars = ?, affiliate_permille = ? WHERE id = ?`)
+      .run(t, affUser?.id ?? null, affChat?.id ?? null, nano, aff?.commission_per_mille ?? null, p.id);
+    const ownerId = affUser?.id ?? affChat?.id;
+    if (!ownerId) return;
+    checkAffiliateRate(aff.commission_per_mille);
+    // Плательщик пришёл по ссылке этого партнёра: запоминаем и подтверждаем код его ссылки
+    q('UPDATE users SET referrer_id = ? WHERE id = ?').run(ownerId, p.user_id);
+    const payer = getUser(p.user_id);
+    if (isAffiliateParam(payer?.start_param)) setAffiliateCode(payer.start_param, ownerId, true);
+    // Теперь мы знаем ссылку партнёра: сохраняем её за него, если он ещё не вставил свою
+    const adopted = affUser && !affUser.is_bot ? adoptAffiliateLink(affUser.id) : null;
+    // Сообщаем партнёру-человеку о свежем начислении (боту и каналу писать некуда)
+    if (affUser && !affUser.is_bot && p.status === 'paid' && nano > 0 && p.created_at > t - 2 * DAY) {
+      const what = p.product === 'request_bump' ? 'поднял запрос в топ' : 'поднял анкету в топ';
+      const pct = aff.commission_per_mille ? ` ${fmtNum(aff.commission_per_mille / 10)}%` : '';
+      notify(
+        affUser.id,
+        `💫 <b>+${fmtNum(fromNano(nano))} ⭐</b> по партнёрской программе Comn Course\nПриглашённый тобой человек ${what}, и Telegram начислил тебе${pct} его ставки. Звёзды на твоём балансе: Настройки → Мои звёзды. Потратить их можно через 21 день.` +
+          (adopted ? `\n\nТвоя партнёрская ссылка теперь сохранена в приложении: делись ей в одно нажатие и смотри, кто по ней пришёл.` : ''),
+        'earn',
+        'Мои приглашения',
+      );
+    }
+  };
+
+  let syncing = null;
+  async function runStarSync() {
+    const t = now();
+    const pending = q("SELECT * FROM payments WHERE tx_checked_at IS NULL AND charge_id IS NOT NULL AND created_at > ? ORDER BY id").all(t - 30 * DAY);
+    if (!pending.length) return 0;
+    const want = new Map(pending.map((p) => [p.charge_id, p]));
+    const oldest = Math.min(...pending.map((p) => p.created_at));
+    // Порядок выдачи getStarTransactions документация не уточняет: определяем по датам.
+    // Если старые идут первыми, запоминаем, докуда дочитали, чтобы не листать всё заново.
+    const PAGE = 100;
+    let order = metaGet('star_tx_order');
+    let offset = order === 'asc' ? Math.max(0, Number(metaGet('star_tx_offset') || 0) - PAGE) : 0;
+    let matched = 0;
+    for (let page = 0; page < 50 && want.size; page++) {
+      const res = await bot.call('getStarTransactions', { offset, limit: PAGE });
+      const txs = Array.isArray(res?.transactions) ? res.transactions : [];
+      if (!order && txs.length > 1 && txs[0].date !== txs.at(-1).date) {
+        order = txs[0].date < txs.at(-1).date ? 'asc' : 'desc';
+        metaSet('star_tx_order', order);
+      }
+      for (const tx of txs) {
+        // Возврат имеет тот же id, что и платёж, но у него receiver вместо source
+        const p = tx?.source?.type === 'user' ? want.get(tx.id) : null;
+        if (!p) continue;
+        want.delete(tx.id);
+        applyStarTransaction(p, tx, t);
+        matched++;
+      }
+      if (order === 'asc') metaSet('star_tx_offset', offset + txs.length);
+      if (txs.length < PAGE) break;
+      if (order === 'desc' && txs.at(-1).date < oldest - DAY) break;
+      offset += txs.length;
+    }
+    // Что не нашлось за трое суток, больше не ищем
+    for (const p of want.values()) if (p.created_at < t - 3 * DAY) q('UPDATE payments SET tx_checked_at = ? WHERE id = ?').run(t, p.id);
+    return matched;
+  }
+  // Один запуск за раз. После ошибки API ждём дольше (2, 4, 8… до 60 минут), чтобы не шуметь в логах
+  let syncFails = 0;
+  let syncPauseUntil = 0;
+  const syncStarTransactions = () => {
+    if (syncing) return syncing;
+    if (Date.now() < syncPauseUntil) return Promise.resolve(0);
+    syncing = runStarSync()
+      .then((n) => ((syncFails = 0), n))
+      .catch((e) => {
+        syncFails++;
+        syncPauseUntil = Date.now() + Math.min(60, 2 ** syncFails) * 60_000;
+        log.warn?.(`[stars] сверка транзакций: ${e.message}`);
+        return 0;
+      })
+      .finally(() => (syncing = null));
+    return syncing;
+  };
+
   // ---------- HTTP ----------
   const readBody = (req) =>
     new Promise((resolve, reject) => {
@@ -812,5 +1117,5 @@ export function createApp({ db, bot, config, log = console }) {
     return due.length;
   }
 
-  return { handleHttp, applyPayment, checkPromotion, tick, webhookSecret, upsertUser, getUser, notify, webAppButton };
+  return { handleHttp, applyPayment, checkPromotion, tick, webhookSecret, upsertUser, getUser, notify, webAppButton, trackStart, syncStarTransactions, saveAffiliateLink, affiliateLinkOf };
 }

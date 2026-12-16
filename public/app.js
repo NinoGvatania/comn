@@ -12,6 +12,8 @@ const plural = (n, one, few, many) => {
   return m10 === 1 && m100 !== 11 ? one : m10 >= 2 && m10 <= 4 && (m100 < 10 || m100 >= 20) ? few : many;
 };
 const fmtDate = (ts) => new Date(ts * 1000).toLocaleDateString('ru-RU', { day: 'numeric', month: 'long' });
+// 20 → «20», 12.5 → «12,5», 1500 → «1 500»
+const fmtNum = (n) => (Math.round((Number(n) || 0) * 100) / 100).toLocaleString('ru-RU', { maximumFractionDigits: 2 });
 const fmtDateTime = (ts) => new Date(ts * 1000).toLocaleString('ru-RU', { day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' });
 const ago = (ts) => {
   const s = Date.now() / 1000 - ts;
@@ -28,7 +30,6 @@ const avatar = (u, cls = '') => {
   return `<div class="avatar ${cls}" style="background:${COLORS[Math.abs(u?.id || 0) % COLORS.length]}">${esc(letter)}</div>`;
 };
 const stars = (n) => `<span class="stars">${'★'.repeat(Math.round(n))}${'☆'.repeat(5 - Math.round(n))}</span>`;
-const fmtNum = (n) => Number(n).toLocaleString('ru-RU');
 const fmtRating = (v) => String(v).replace('.', ',');
 // Линейные иконки интерфейса (сетка 24×24, обводка)
 const ICON = {
@@ -233,6 +234,27 @@ function leagueSheet(currentKey, { mine = false, season = null } = {}) {
 const ratingLine = (r, empty = 'нет отзывов') =>
   r?.count ? `<span class="rating"><span class="st">★</span><b>${fmtRating(r.avg)}</b> · ${r.count} ${plural(r.count, 'отзыв', 'отзыва', 'отзывов')}</span>` : empty ? `<span class="rating">${empty}</span>` : '';
 const haptic = (t = 'light') => tg?.HapticFeedback?.impactOccurred?.(t);
+// Похоже на партнёрскую ссылку Telegram (t.me/бот?start=_tgr_…, ?ref=…). Точно проверяет сервер
+const looksLikeAffLink = (s) => /(?:t\.me|telegram\.(?:me|dog))\/\w{4,}\S*?[?&](?:start(?:app)?=_tgr_|ref=)[\w-]+|tg:\/\/resolve\?\S*?(?:start=_tgr_|ref=)[\w-]+/i.test(String(s || ''));
+// Ссылки t.me открываем внутри Telegram, мини-приложение при этом не закрывается
+const openTg = (url) => (tg?.openTelegramLink ? tg.openTelegramLink(url) : window.open(url, '_blank'));
+async function copyText(text) {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    const ta = Object.assign(document.createElement('textarea'), { value: text });
+    ta.style.cssText = 'position:fixed;opacity:0';
+    document.body.appendChild(ta);
+    ta.select();
+    let ok = false;
+    try {
+      ok = document.execCommand('copy');
+    } catch {}
+    ta.remove();
+    return ok;
+  }
+}
 let toastTimer;
 const toast = (text) => {
   $toast.textContent = text;
@@ -303,6 +325,7 @@ const routes = [
   [/^user\/(\d+)(\/review)?$/, renderUser],
   [/^executor\/edit$/, renderExecutorForm],
   [/^payments$/, renderPayments],
+  [/^earn$/, renderEarn],
 ];
 const TABS = { requests: 'requests', '': 'requests', executors: 'executors', my: 'my', profile: 'profile' };
 const go = (hash) => (location.hash = hash);
@@ -393,7 +416,8 @@ function pickFrom({ title, options, selected, multi = false, allowCustom = true,
   let filter = '';
   // Для больших справочников (предметы, вузы) показываем группы, как на Автор24
   const cat = state.me?.catalog;
-  const groups = cat && options === cat.subjects ? cat.subject_groups : cat && options === cat.universities ? cat.university_groups : null;
+  const same = (a) => a && a.length === options.length && a.every((x, i) => x === options[i]);
+  const groups = !cat ? null : same(cat.subjects) ? cat.subject_groups : same(cat.universities) ? cat.university_groups : null;
   const all = () => [...new Set([...options, ...sel])];
   const big = options.length > 30;
   openSheet(
@@ -402,6 +426,8 @@ function pickFrom({ title, options, selected, multi = false, allowCustom = true,
      <div data-list></div>
      ${allowNone || multi ? `<div class="row pick-foot">${allowNone ? '<button class="btn soft grow" data-none>Любой</button>' : ''}${multi ? '<button class="btn grow" data-done>Готово</button>' : ''}</div>` : ''}`,
     (sheet) => {
+      // Шапка, поиск и кнопки стоят на месте, прокручивается только список
+      sheet.classList.add('pick');
       const list = sheet.querySelector('[data-list]');
       const btn = (o) => `<button data-v="${esc(o)}" class="${sel.has(o) ? 'on' : ''}"><span>${esc(o)}</span><span class="check"></span></button>`;
       const block = (head, items) => (items.length ? `${head ? `<div class="opt-head">${esc(head)}</div>` : ''}<div class="opt-list">${items.map(btn).join('')}</div>` : '');
@@ -425,7 +451,7 @@ function pickFrom({ title, options, selected, multi = false, allowCustom = true,
         list.innerHTML = block('', hits) + custom || '<div class="empty">Ничего не найдено</div>';
       };
       draw();
-      sheet.querySelector('[data-q]').addEventListener('input', (e) => ((filter = e.target.value.trim()), draw(), (sheet.scrollTop = 0)));
+      sheet.querySelector('[data-q]').addEventListener('input', (e) => ((filter = e.target.value.trim()), draw(), (list.scrollTop = 0)));
       list.addEventListener('click', (e) => {
         const b = e.target.closest('button[data-v]');
         if (!b) return;
@@ -458,6 +484,12 @@ async function contact(userId, requestId) {
       } else if (r.sent_to_bot) {
         toast('У пользователя нет юзернейма. Мы прислали ссылку на него в чат с ботом');
         setTimeout(() => tg?.close?.(), 1800);
+      } else if (r.unreachable) {
+        openSheet('Он напишет первым',
+          `<p class="sub">У этого человека скрыт профиль в настройках приватности Telegram и нет юзернейма, поэтому открыть с ним чат отсюда нельзя.</p>
+           <p class="sub">Мы отправили ему уведомление, что ты хочешь связаться. Он напишет тебе первым в личку.</p>
+           <button class="btn block" data-ok>Понятно</button>`,
+          (s) => s.querySelector('[data-ok]').addEventListener('click', closeSheet));
       }
     } catch (e) {
       toast(e.message);
@@ -544,6 +576,20 @@ async function buy(product, extra = {}) {
     toast(e.message);
   }
 }
+
+// Плашка активного продвижения: ставка, место, сколько осталось
+const leftText = (until) => {
+  const m = Math.max(0, Math.round((until - Date.now() / 1000) / 60));
+  if (m < 60) return `${m} мин`;
+  const h = Math.floor(m / 60);
+  return h < 24 ? `${h} ч${h < 10 && m % 60 ? ` ${m % 60} мин` : ''}` : `${Math.floor(h / 24)} д ${h % 24} ч`;
+};
+const promoPlate = (stars, until, rank) => `
+  <div class="promo-plate">
+    <div><div class="num">${stars} ⭐</div><div class="lbl">ставка</div></div>
+    <div><div class="num">${rank ? `${rank.place}<small> из ${rank.total}</small>` : '—'}</div><div class="lbl">место в топе</div></div>
+    <div><div class="num">${leftText(until)}</div><div class="lbl">до ${new Date(until * 1000).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' })}</div></div>
+  </div>`;
 
 // Ставка на продвижение: аукцион, кто поставил больше, тот выше
 async function bidSheet(product, extra = {}) {
@@ -898,7 +944,7 @@ async function renderRequest([, id], alive) {
       }</div>
       ${r.status === 'open' ? `<div class="card" style="margin-top:16px">
         <b>${r.is_bumped ? 'Запрос в топе' : 'Нужно быстрее?'}</b>
-        <p class="sub" style="margin:6px 0 10px">${r.is_bumped ? `Твоя ставка ${r.bump_stars} ⭐, в топе до ${fmtDateTime(r.bumped_until)}. Можно поднять ставку, чтобы стоять выше.` : `Подними запрос в топ ленты, и его увидит больше исполнителей. Это аукцион: ставка от ${state.me.config.prices.bumpMinStars} ⭐, кто поставил больше, тот выше. Публикация остаётся бесплатной.`}</p>
+        ${r.is_bumped ? promoPlate(r.bump_stars, r.bumped_until, r.bump_rank) : `<p class="sub" style="margin:6px 0 10px">Подними запрос в топ ленты, и его увидит больше исполнителей. Это аукцион: ставка от ${state.me.config.prices.bumpMinStars} ⭐, кто поставил больше, тот выше. Публикация остаётся бесплатной.</p>`}
         <button class="btn block ${r.is_bumped ? 'soft' : ''}" data-bump-req>${ICON.flame}${r.is_bumped ? 'Поднять ставку' : 'Поднять в топ'}</button>
       </div>` : ''}
       <div class="stack" style="margin-top:16px">
@@ -1074,7 +1120,8 @@ async function renderExecutors(_, alive) {
       list.innerHTML = `<div class="empty center">${sticker('search', 'var(--c-sky)')}Никого не нашли${active || state.execQuery ? ' по этим фильтрам' : ''}.
         ${uni ? `<br><br>Стань первым исполнителем из «${esc(uni)}»!` : ''}
         ${me.executor ? '' : '<br><br><button class="btn small" data-href="executor/edit">Стать исполнителем</button>'}
-        <br><br><button class="btn small soft" data-href="request/new">Оставить запрос</button></div>`;
+        <br><br><button class="btn small soft" data-href="request/new">Оставить запрос</button>
+        ${me.affiliate ? `<br><br><button class="btn small soft" data-href="earn">${ICON.star}Позвать однокурсников</button><br><span class="sub">и получать ${fmtNum(me.affiliate.percent)}% их звёзд</span>` : ''}</div>`;
     } else list.innerHTML = items.map(executorCard).join('');
     list.querySelectorAll('[data-contact]').forEach((b) => b.addEventListener('click', () => contact(Number(b.dataset.contact))));
     bindHrefs(list);
@@ -1132,7 +1179,9 @@ async function renderUser([, id, review], alive) {
         <div class="k">Цена</div><div class="v">${ex.price_from ? `от ${fmtNum(ex.price_from)} ₽` : 'по договорённости'}</div>
         <div class="foot">В Comn Course с ${fmtDate(u.created_at)}</div>
       </div>` : ''}
-    ${!d.is_me ? `<button class="btn block" style="margin-top:12px" data-contact>${ICON.send}Написать в Telegram</button>` : ex ? '<button class="btn block soft" style="margin-top:12px" data-href="executor/edit">Редактировать анкету</button>' : ''}
+    ${d.is_me ? `<p class="sub" style="text-align:center;margin-top:14px">Так твою анкету видят другие. У них здесь кнопка «${u.can_open_chat ? 'Написать в Telegram' : 'Попросить написать мне'}».</p>` : ''}
+    ${!d.is_me ? `<button class="btn block" style="margin-top:12px" data-contact>${ICON.send}${u.can_open_chat ? 'Написать в Telegram' : 'Попросить написать мне'}</button>
+      ${u.can_open_chat ? '' : '<p class="sub" style="text-align:center;margin-top:8px">У этого человека скрыт профиль в Telegram, поэтому чат отсюда не открыть. Мы сообщим ему, и он напишет тебе первым.</p>'}` : ex ? '<button class="btn block soft" style="margin-top:10px" data-href="executor/edit">Редактировать анкету</button>' : ''}
     ${ex ? section('executor', 'Отзывы об исполнителе', d.reviews.executor) : ''}
     ${showCustomer ? section('customer', 'Отзывы о заказчике', d.reviews.customer, 'Отзывы о заказчике видят только исполнители. Твой отзыв увидят они и сам заказчик.') : ''}
     ${!d.is_me ? '<button class="btn danger block" style="margin-top:18px" data-complain>Пожаловаться</button>' : ''}`;
@@ -1157,22 +1206,32 @@ async function renderProfile(_, alive) {
     execBlock = `<div class="card"><b>Стань исполнителем</b><p class="sub">Помогай студентам своего вуза с предметами, которые уже сдал. Заказчики пишут тебе напрямую в Telegram. Анкета бесплатная, комиссии нет.</p><button class="btn block" data-href="executor/edit">Заполнить анкету</button></div>`;
   } else {
     execBlock = `<div class="card">
-      <div class="row between"><b>Анкета исполнителя</b>${ex.is_bumped ? `<span class="badge top">${ICON.flame}В топе</span>` : '<span class="badge ok">В каталоге</span>'}</div>
-      <div class="sub" style="margin:6px 0 10px">${ex.is_bumped ? `В топе до ${until(ex.bumped_until)}, твоя ставка ${ex.bump_stars} ⭐` : `Анкета видна заказчикам бесплатно. Подними её в топ, чтобы показываться выше. Это аукцион: ставка от ${p.bumpMinStars} ⭐, кто поставил больше, тот выше.`}</div>
+      <div class="row between"><b>Анкета исполнителя</b>${ex.is_hidden ? '<span class="badge grey">Скрыта</span>' : ex.is_bumped ? `<span class="badge top">${ICON.flame}В топе</span>` : '<span class="badge ok">В каталоге</span>'}</div>
+      ${!ex.is_hidden && ex.is_bumped ? promoPlate(ex.bump_stars, ex.bumped_until, ex.bump_rank) : `<div class="sub" style="margin:6px 0 10px">${ex.is_hidden ? 'Анкета скрыта: её нет в каталоге, и новые запросы не приходят. Откликаться на запросы можно.' : `Анкета видна заказчикам бесплатно. Подними её в топ, чтобы показываться выше. Это аукцион: ставка от ${p.bumpMinStars} ⭐, кто поставил больше, тот выше.`}</div>`}
       <div class="chips" style="margin-bottom:12px">${ex.subjects.map((s) => `<span class="chip">${esc(s)}</span>`).join('')}</div>
       <div class="stack">
-        <button class="btn block ${ex.is_bumped ? 'soft' : ''}" data-buy="bump">${ICON.flame}${ex.is_bumped ? 'Поднять ставку' : 'Поднять в топ'}</button>
+        ${ex.is_hidden ? '' : `<button class="btn block ${ex.is_bumped ? 'soft' : ''}" data-buy="bump">${ICON.flame}${ex.is_bumped ? 'Поднять ставку' : 'Поднять в топ'}</button>`}
         <button class="btn block outline" data-href="executor/edit">Редактировать анкету</button>
+        <button class="btn block ${ex.is_hidden ? '' : 'soft'}" data-hide="${ex.is_hidden ? '0' : '1'}">${ex.is_hidden ? 'Вернуть в каталог' : 'Скрыть из каталога'}</button>
       </div></div>`;
   }
+  const aff = me.affiliate;
+  const affBlock = aff
+    ? `<div class="card tap earn-card" data-href="earn">
+        <div class="row between"><b>Звёзды за друзей</b><span class="badge top">${fmtNum(aff.percent)}%</span></div>
+        <div class="sub" style="margin-top:6px">Зови однокурсников по своей ссылке: Telegram переведёт тебе ${fmtNum(aff.percent)}% звёзд, которые они потратят на продвижение.</div>
+        ${aff.earned || aff.invited ? `<div class="row" style="gap:18px;margin-top:10px"><span><b>${fmtNum(aff.earned)} ⭐</b> <span class="sub">начислено</span></span><span><b>${aff.invited}</b> <span class="sub">${plural(aff.invited, 'приглашённый', 'приглашённых', 'приглашённых')}</span></span></div>` : ''}
+      </div>`
+    : '';
   $app.innerHTML = `
     <div class="profile-head">${leagueAvatar(u, me.league)}<div class="name">${esc(u.name)}</div><div class="sub meta">${[u.username ? '@' + esc(u.username) : '', u.university ? esc(u.university) : ''].filter(Boolean).join(' · ')}</div></div>
-    ${!u.has_username ? '<div class="warn" style="margin:10px 0">У тебя нет юзернейма в Telegram, поэтому тебе неудобно писать. Задай его: Настройки → Имя пользователя.</div>' : ''}
+    ${!u.can_open_chat ? '<div class="warn" style="margin:10px 0">У тебя скрыт профиль в настройках приватности Telegram и нет юзернейма, поэтому написать тебе первым не смогут. Когда кто-то захочет связаться, бот пришлёт тебе кнопку, чтобы ты написал сам.</div>' : ''}
     <div class="stat-row ${ex ? 'three' : ''}" style="margin:16px 0 10px">
       ${ex ? ratingTile(me.ratings.executor, 'исполнитель', `user/${u.id}`) : ''}${ratingTile(me.ratings.customer, 'заказчик', `user/${u.id}`)}${ex ? contactsTile(me.stats.contacts) : ''}
     </div>
     ${me.league ? `<div style="margin-bottom:10px">${leagueCard(me.league)}</div>` : ''}
     ${execBlock}
+    ${affBlock}
     <h2>Ещё</h2>
     <div class="menu">
       <button class="chev" data-href="favorites">Избранное</button>
@@ -1189,6 +1248,19 @@ async function renderProfile(_, alive) {
       setTimeout(() => tg?.close?.(), 1200);
     }),
   );
+  $app.querySelector('[data-hide]')?.addEventListener('click', async (e) => {
+    const btn = e.currentTarget;
+    const hidden = btn.dataset.hide === '1';
+    btn.disabled = true;
+    try {
+      await api('/api/executor/visibility', { method: 'PUT', body: { hidden } });
+      toast(hidden ? 'Анкета скрыта из каталога' : 'Анкета снова в каталоге');
+      router();
+    } catch (err) {
+      btn.disabled = false;
+      toast(err.message);
+    }
+  });
   bindHrefs();
 }
 
@@ -1274,6 +1346,191 @@ async function renderPayments(_, alive) {
   }<p class="sub" style="margin-top:14px">Если оплата прошла, а продвижение не включилось, напиши боту /paysupport, и мы вернём звёзды.</p>`;
 }
 
+// Партнёрская программа Telegram: звёзды за приглашённых друзей
+async function renderEarn(_, alive) {
+  const d = await api('/api/affiliate');
+  if (!alive()) return;
+  if (!d.enabled) {
+    $app.innerHTML = `<h1>Звёзды за друзей</h1>${emptyBlock('star', 'Партнёрская программа пока не запущена.<br>Мы напишем в боте, когда она заработает.')}`;
+    return;
+  }
+  const pct = fmtNum(d.percent);
+  const s = d.stats;
+  const names = { bump: 'Анкета в топе', request_bump: 'Запрос в топе' };
+  const term = d.months ? `${d.months} ${plural(d.months, 'месяц', 'месяца', 'месяцев')} после того, как друг пришёл` : 'без ограничения по сроку';
+  $app.innerHTML = `
+    <h1>Звёзды за друзей</h1>
+    <div class="earn-hero">
+      <div class="earn-big">${pct}%</div>
+      <div class="earn-lead">со ставок приглашённых друзей на продвижение, ${term}</div>
+      <div class="earn-ex">Ставка друга ${d.example.bid} ⭐, тебе ${fmtNum(d.example.reward)} ⭐</div>
+    </div>
+    <div class="stat-row" style="margin:12px 0">
+      <div class="stat"><div class="num">${fmtNum(s.earned)} ⭐</div><div class="lbl">начислил Telegram</div></div>
+      <div class="stat"><div class="num">${s.invited}</div><div class="lbl">${plural(s.invited, 'приглашённый', 'приглашённых', 'приглашённых')}${s.executors ? `, из них ${s.executors} ${plural(s.executors, 'исполнитель', 'исполнителя', 'исполнителей')}` : ''}</div></div>
+    </div>
+    <h2>Как начать</h2>
+    <div class="card steps">
+      <div class="step"><span class="step-n${d.link ? ' done' : ''}">${d.link ? '✓' : '1'}</span><div class="grow">
+        <b>Вступи в партнёрскую программу</b>
+        ${d.link ? '' : `<div class="sub">В профиле бота нажми «Партнёрская программа», затем «Участвовать». Telegram выдаст личную ссылку. Если пункта нет, обнови Telegram.</div>
+        ${d.join_url ? '<button class="btn small" data-join>Открыть профиль бота</button>' : ''}`}
+      </div></div>
+      <div class="step"><span class="step-n${d.link ? ' done' : ''}">${d.link ? '✓' : '2'}</span><div class="grow">
+        <div class="row between"><b data-title>${d.link ? 'Ссылка сохранена' : 'Вставь ссылку сюда'}</b>${d.link ? '<button class="btn ghost small" data-replace>Заменить</button>' : ''}</div>
+        ${d.link
+          ? `<div class="link-pill" data-pill>${esc(d.link.replace(/^https?:\/\//, ''))}</div>`
+          : '<div class="sub">Скопируй ссылку в профиле бота, вернись и нажми «Вставить»: она сохранится сама. Или просто перешли её боту в чат.</div>'}
+        <div class="link-box" data-linkbox ${d.link ? 'hidden' : ''}>
+          <div class="link-field">
+            <input type="text" data-link inputmode="url" enterkeyhint="done" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="t.me/${esc(d.bot || 'bot')}?start=_tgr_…" aria-label="Партнёрская ссылка" />
+            <button class="btn small" data-paste>Вставить</button>
+          </div>
+          <div class="field-hint" data-hint></div>
+        </div>
+      </div></div>
+      <div class="step"><span class="step-n">3</span><div class="grow">
+        <b>Позови однокурсников</b>
+        <div class="sub">Отправь ссылку в чат группы или потока, друзьям или в свой канал.${d.link ? '' : ' Кнопки заработают, когда сохранишь ссылку.'}</div>
+        <div class="row" style="flex-wrap:wrap;gap:8px">
+          <button class="btn small" data-share ${d.link ? '' : 'disabled'}>Поделиться</button>
+          <button class="btn small soft" data-copy ${d.link ? '' : 'disabled'}>Скопировать</button>
+        </div>
+      </div></div>
+    </div>
+    ${d.recent.length ? `<h2>Начисления</h2><div class="menu">${d.recent.map((p) => `<div class="row between" style="padding:12px 14px"><div><div>${names[p.product] || 'Оплата звёздами'}</div><div class="sub">${fmtDateTime(p.created_at)}${p.refunded ? ' · платёж вернули' : ''}</div></div><b class="${p.refunded ? 'muted' : ''}">${p.refunded ? '<s>' : ''}+${fmtNum(p.stars)} ⭐${p.refunded ? '</s>' : ''}</b></div>`).join('')}</div>` : ''}
+    <h2>Важно знать</h2>
+    <div class="card sub earn-rules">
+      <p>Засчитываются только те, кто впервые открыл Comn Course по твоей ссылке.</p>
+      <p>Звёзды начисляет сам Telegram на твой баланс: Настройки → Мои звёзды. Потратить их можно через 21 день. Если платёж вернут, Telegram может списать начисление.</p>
+      <p>Ведёшь канал? При вступлении выбери его получателем, и звёзды пойдут на баланс канала.</p>
+      <p>Не рассылай ссылку незнакомым и не спамь в чужих чатах: за это Telegram ограничивает аккаунт.</p>
+    </div>`;
+  state.earnLink = d.link || null;
+  $app.querySelector('[data-join]')?.addEventListener('click', () => {
+    haptic();
+    state.earnJoinOpened = true; // когда вернётся в приложение, подсветим «Вставить»
+    openTg(d.join_url);
+  });
+  // Ссылку сохраняем сами, как только она оказалась в поле: кнопкой «Вставить», вставкой или вводом
+  const input = $app.querySelector('[data-link]');
+  const $hint = $app.querySelector('[data-hint]');
+  const hint = (text, bad = false) => {
+    $hint.textContent = text || '';
+    $hint.classList.toggle('bad', bad);
+  };
+  let saving = false;
+  let typingTimer;
+  const save = async (raw) => {
+    clearTimeout(typingTimer);
+    if (saving || !input.isConnected) return;
+    saving = true;
+    hint('Сохраняю…');
+    try {
+      await api('/api/affiliate', { method: 'PUT', body: { link: raw } });
+      tg?.HapticFeedback?.notificationOccurred?.('success');
+      toast('Ссылка сохранена');
+      input.blur();
+      router();
+    } catch (err) {
+      tg?.HapticFeedback?.notificationOccurred?.('error');
+      hint(err.message, true);
+    } finally {
+      saving = false;
+    }
+  };
+  const NOT_LINK = 'Это не партнёрская ссылка. Скопируй её в профиле бота: «Партнёрская программа».';
+  input.addEventListener('paste', () =>
+    setTimeout(() => {
+      const v = input.value.trim();
+      if (looksLikeAffLink(v)) save(v);
+      else if (v) hint(NOT_LINK, true);
+    }),
+  );
+  input.addEventListener('input', () => {
+    hint('');
+    clearTimeout(typingTimer);
+    typingTimer = setTimeout(() => looksLikeAffLink(input.value) && save(input.value.trim()), 600);
+  });
+  input.addEventListener('keydown', (e) => {
+    if (e.key !== 'Enter') return;
+    e.preventDefault();
+    if (input.value.trim()) save(input.value.trim());
+  });
+  // «Вставить»: читаем буфер (на iOS появится пузырёк «Вставить», его нужно нажать).
+  // Где буфер недоступен (Android, часть компьютеров), ставим курсор в поле и подсказываем
+  $app.querySelector('[data-paste]').addEventListener('click', async () => {
+    haptic();
+    const manual = () => {
+      input.focus();
+      hint('Нажми на поле, подержи палец и выбери «Вставить»');
+    };
+    if (!navigator.clipboard?.readText) return manual();
+    let done = false;
+    // На Android чтение буфера иногда просто не отвечает: не ждём дольше секунды
+    const slow = /android/i.test(tg?.platform || navigator.userAgent) ? setTimeout(() => done || manual(), 1000) : 0;
+    let text = '';
+    try {
+      text = ((await navigator.clipboard.readText()) || '').trim();
+    } catch {}
+    done = true;
+    clearTimeout(slow);
+    if (!input.isConnected) return;
+    if (!text) return manual();
+    if (!looksLikeAffLink(text)) return hint(NOT_LINK, true);
+    input.value = text;
+    save(text);
+  });
+  $app.querySelector('[data-replace]')?.addEventListener('click', (e) => {
+    e.currentTarget.hidden = true;
+    $app.querySelector('[data-pill]').hidden = true;
+    $app.querySelector('[data-title]').textContent = 'Вставь новую ссылку';
+    $app.querySelector('[data-linkbox]').hidden = false;
+    input.focus();
+  });
+  $app.querySelector('[data-share]').addEventListener('click', () => {
+    haptic();
+    openTg(`https://t.me/share/url?url=${encodeURIComponent(d.link)}&text=${encodeURIComponent(d.share_text)}`);
+  });
+  $app.querySelector('[data-copy]').addEventListener('click', async () => toast((await copyText(d.link)) ? 'Ссылка скопирована' : 'Не получилось скопировать, выдели ссылку в поле выше'));
+}
+
+// Вернулись в приложение (свернули его ради профиля бота или чата с ботом).
+// На экране партнёрки проверяем, не сохранилась ли ссылка (например, её переслали боту),
+// а если человек ходил за ссылкой, подсвечиваем кнопку «Вставить».
+let lastReturn = 0;
+async function onAppReturn() {
+  if (document.hidden || location.hash !== '#earn' || Date.now() - lastReturn < 1500) return;
+  lastReturn = Date.now();
+  let d;
+  try {
+    d = await api('/api/affiliate', { fresh: true });
+  } catch {
+    return;
+  }
+  if (location.hash !== '#earn' || !d.enabled) return;
+  if ((d.link || null) !== state.earnLink) {
+    if (d.link) toast('Ссылка сохранена');
+    return router();
+  }
+  const b = !d.link && state.earnJoinOpened && $app.querySelector('[data-paste]');
+  if (!b) return;
+  b.classList.remove('pulse');
+  void b.offsetWidth; // перезапуск анимации
+  b.classList.add('pulse');
+  b.scrollIntoView({ block: 'center', behavior: 'smooth' });
+}
+tg?.onEvent?.('activated', onAppReturn);
+document.addEventListener('visibilitychange', onAppReturn);
+
+// На телефоне, пока открыта клавиатура, прячем таббар и плавающую кнопку: иначе они висят над клавиатурой
+if (matchMedia('(pointer: coarse)').matches) {
+  const isField = (el) => !!el?.matches?.('input:not([type=checkbox]):not([type=radio]):not([type=range]), textarea');
+  const sync = () => document.documentElement.classList.toggle('typing', isField(document.activeElement));
+  document.addEventListener('focusin', sync);
+  document.addEventListener('focusout', () => setTimeout(sync, 60));
+}
+
 // ---------- старт ----------
 async function boot() {
   // вне Telegram (браузер, ?dev=1) берём тему системы
@@ -1308,6 +1565,7 @@ async function boot() {
   const sp = tg?.initDataUnsafe?.start_param || '';
   const m = sp.match(/^(user|request)_(\d+)$/);
   if (m && !location.hash) history.replaceState(null, '', `#${m[1]}/${m[2]}`);
+  else if (sp === 'earn' && !location.hash) history.replaceState(null, '', '#earn');
   else if (!location.hash && !localStorage.getItem('onboarded') && !state.me.executor) history.replaceState(null, '', '#welcome');
   window.addEventListener('hashchange', router);
   router();

@@ -122,6 +122,23 @@ export function openDb(file) {
       PRIMARY KEY (user_id, season)
     );
 
+    -- Партнёрская программа Telegram: чей код в ссылке t.me/бот?start=_tgr_<код>.
+    -- code хранится вместе с префиксом, как приходит в /start. owner_id: Telegram id партнёра
+    -- (пользователь или канал, у канала id отрицательный), поэтому без внешнего ключа.
+    -- verified = 1: Telegram подтвердил владельца начислением, иначе ссылку просто вставил пользователь.
+    CREATE TABLE IF NOT EXISTS affiliate_codes (
+      code TEXT PRIMARY KEY,
+      owner_id INTEGER NOT NULL,
+      verified INTEGER NOT NULL DEFAULT 0,
+      created_at INTEGER NOT NULL
+    );
+
+    -- Служебные значения (курсор сверки транзакций со звёздами и т. п.)
+    CREATE TABLE IF NOT EXISTS meta (
+      key TEXT PRIMARY KEY,
+      value TEXT
+    );
+
     CREATE TABLE IF NOT EXISTS complaints (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       author_id INTEGER NOT NULL REFERENCES users(id),
@@ -137,7 +154,31 @@ export function openDb(file) {
   if (!cols('requests').includes('updated_at')) db.exec('ALTER TABLE requests ADD COLUMN updated_at INTEGER');
   if (!cols('responses').includes('updated_at')) db.exec('ALTER TABLE responses ADD COLUMN updated_at INTEGER');
   if (!cols('requests').includes('bump_stars')) db.exec('ALTER TABLE requests ADD COLUMN bump_stars INTEGER NOT NULL DEFAULT 0');
+  if (!cols('executor_profiles').includes('is_hidden')) db.exec('ALTER TABLE executor_profiles ADD COLUMN is_hidden INTEGER NOT NULL DEFAULT 0');
   if (!cols('executor_profiles').includes('bump_stars')) db.exec('ALTER TABLE executor_profiles ADD COLUMN bump_stars INTEGER NOT NULL DEFAULT 0');
   if (!cols('payments').includes('request_id')) db.exec('ALTER TABLE payments ADD COLUMN request_id INTEGER');
+  // Партнёрская программа
+  const userCols = cols('users');
+  // Параметр первого /start (или startapp): партнёрская ссылка _tgr_…, метка рекламы, ссылка на профиль
+  if (!userCols.includes('start_param')) db.exec('ALTER TABLE users ADD COLUMN start_param TEXT');
+  // Кто пригласил: Telegram id партнёра (пользователь или канал)
+  if (!userCols.includes('referrer_id')) db.exec('ALTER TABLE users ADD COLUMN referrer_id INTEGER');
+  // Своя партнёрская ссылка, которую пользователь сохранил, чтобы делиться ей из приложения
+  if (!userCols.includes('affiliate_link')) db.exec('ALTER TABLE users ADD COLUMN affiliate_link TEXT');
+  // Закрыта ли ссылка на аккаунт в приватности Telegram (getChat → has_private_forwards): 1/0, NULL — не проверяли
+  if (!userCols.includes('private_forwards')) db.exec('ALTER TABLE users ADD COLUMN private_forwards INTEGER');
+  if (!userCols.includes('privacy_checked_at')) db.exec('ALTER TABLE users ADD COLUMN privacy_checked_at INTEGER');
+  const payCols = cols('payments');
+  // Когда платёж сверен с транзакциями бота в Telegram (getStarTransactions)
+  if (!payCols.includes('tx_checked_at')) db.exec('ALTER TABLE payments ADD COLUMN tx_checked_at INTEGER');
+  // Кто из партнёров получил комиссию с этого платежа и сколько (в нанозвёздах, 1e-9)
+  if (!payCols.includes('affiliate_user_id')) db.exec('ALTER TABLE payments ADD COLUMN affiliate_user_id INTEGER');
+  if (!payCols.includes('affiliate_chat_id')) db.exec('ALTER TABLE payments ADD COLUMN affiliate_chat_id INTEGER');
+  if (!payCols.includes('affiliate_nanostars')) db.exec('ALTER TABLE payments ADD COLUMN affiliate_nanostars INTEGER');
+  if (!payCols.includes('affiliate_permille')) db.exec('ALTER TABLE payments ADD COLUMN affiliate_permille INTEGER');
+  db.exec('CREATE INDEX IF NOT EXISTS users_referrer ON users(referrer_id)');
+  db.exec('CREATE INDEX IF NOT EXISTS users_start_param ON users(start_param)');
+  db.exec('CREATE INDEX IF NOT EXISTS payments_affiliate ON payments(affiliate_user_id)');
+  db.exec('CREATE INDEX IF NOT EXISTS affiliate_codes_owner ON affiliate_codes(owner_id)');
   return db;
 }

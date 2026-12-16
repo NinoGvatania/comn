@@ -241,8 +241,11 @@ html.dark .warn { background: rgba(255, 154, 26, .1); border-color: rgba(255, 15
 .opt-list + .opt-list { margin-top: 8px; }
 .opt-head { font-size: 12px; font-weight: 600; color: var(--hint); text-transform: uppercase; letter-spacing: .06em; margin: 20px 4px 8px; }
 .opt-head:first-child { margin-top: 4px; }
-.pick-foot { position: sticky; bottom: calc(-18px - var(--safe-bottom)); z-index: 2; margin: 12px -16px calc(-18px - var(--safe-bottom)); padding: 10px 16px calc(18px + var(--safe-bottom)); background: var(--bg); border-top: 1px solid var(--line); }
-.pick-search { position: sticky; top: -10px; z-index: 2; margin: 0 -16px 6px; padding: 6px 16px; background: var(--bg); }
+.sheet.pick { display: flex; flex-direction: column; overflow: hidden; }
+.sheet.pick > * { flex: none; }
+.sheet.pick > [data-list] { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; margin: 0 -16px; padding: 8px 16px; -webkit-mask-image: linear-gradient(transparent, #000 14px, #000 calc(100% - 14px), transparent); mask-image: linear-gradient(transparent, #000 14px, #000 calc(100% - 14px), transparent); }
+.pick-search { margin-bottom: 2px; }
+.pick-foot { margin-top: 10px; }
 .opt-list button { display: flex; width: 100%; justify-content: space-between; align-items: center; border: 0; background: transparent; padding: 14px 16px; text-align: left; }
 .opt-list button:active { background: var(--surface-2); }
 .opt-list button + button { border-top: 1px solid var(--line); }
@@ -462,3 +465,42 @@ html.dark .lc-bar { background: rgba(255, 255, 255, .1); }
 .info-card .v { margin-bottom: 14px; }
 .info-card .v:last-child { margin-bottom: 0; }
 .info-card .foot { font-size: 12.5px; color: var(--hint); padding-top: 12px; border-top: 1px solid var(--line); }
+
+/* Звёзды за друзей (партнёрская программа Telegram) */
+.earn-hero { position: relative; overflow: hidden; border-radius: 24px; padding: 20px 20px 18px; color: var(--c-ink); background: var(--c-orange); border: 2px solid var(--c-ink); }
+.earn-big { font: 400 58px/1 var(--display); letter-spacing: -.01em; }
+.earn-lead { font-size: 16px; font-weight: 600; line-height: 1.3; margin-top: 8px; max-width: 300px; }
+.earn-ex { display: inline-block; margin-top: 16px; font: 400 12.5px/1.2 var(--display); padding: 9px 14px; border-radius: 999px; background: var(--c-ink); color: #fff; }
+.steps { padding: 4px 16px; }
+.step { display: flex; gap: 12px; padding: 14px 0; }
+.step + .step { border-top: 1px solid var(--line); }
+.step-n { flex: none; width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center; font: 400 13px/1 var(--display); background: var(--c-ink); color: #fff; }
+html.dark .step-n { background: #fff; color: var(--c-ink); }
+.step .sub { margin: 4px 0 10px; }
+.step input { margin-bottom: 8px; font-size: 14px; }
+.step-n.done, html.dark .step-n.done { background: var(--ok); color: #fff; }
+.link-field { position: relative; }
+.step .link-field input { margin: 0; padding-right: 104px; text-overflow: ellipsis; }
+.link-field [data-paste] { position: absolute; right: 5px; top: 50%; transform: translateY(-50%); }
+.link-field [data-paste]:active { transform: translateY(-50%) scale(.97); }
+.field-hint { font-size: 13px; line-height: 1.35; color: var(--hint); margin-top: 7px; }
+.field-hint:empty { display: none; }
+.field-hint.bad { color: var(--danger); }
+.step [data-replace] { margin: -8px -10px -8px 0; }
+.step .link-box { margin-top: 10px; }
+.step .sub + .link-box { margin-top: 0; }
+.link-pill { margin-top: 8px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; padding: 9px 14px; border-radius: 999px; background: var(--surface-2); box-shadow: inset 0 0 0 1px var(--line); user-select: all; -webkit-user-select: all; }
+.btn.pulse { animation: pulse-ring 1.1s ease-out 3; }
+@keyframes pulse-ring { from { box-shadow: 0 0 0 0 color-mix(in srgb, var(--c-orange) 70%, transparent); } to { box-shadow: 0 0 0 14px transparent; } }
+/* Пока на телефоне открыта клавиатура, таббар и плавающая кнопка не нужны */
+html.typing .tabbar, html.typing .fab { display: none; }
+.earn-rules p { margin: 0; }
+.earn-rules p + p { margin-top: 8px; }
+.earn-card .badge { font-size: 12px; }
+
+/* Плашка активного продвижения в топ */
+.promo-plate { display: grid; grid-template-columns: repeat(3, 1fr); gap: 1px; margin: 10px 0 12px; border-radius: 16px; overflow: hidden; background: color-mix(in srgb, var(--c-orange) 35%, transparent); }
+.promo-plate > div { padding: 10px 8px; text-align: center; background: color-mix(in srgb, var(--c-orange) 12%, var(--bg)); }
+.promo-plate .num { font: 400 17px/1.15 var(--display); white-space: nowrap; }
+.promo-plate .num small { font: 600 12px/1 var(--font, inherit); color: var(--hint); }
+.promo-plate .lbl { font-size: 11.5px; color: var(--hint); margin-top: 3px; }

@@ -40,3 +40,7 @@ setInterval(() => {
     console.error('tick', e);
   }
 }, 10 * 60 * 1000).unref();
+
+// Партнёрская программа: кто из партнёров получил комиссию с новых платежей (getStarTransactions).
+// Работает, только пока есть несверенные платежи, иначе запрос к Telegram не делается.
+if (config.botToken) setInterval(() => app.syncStarTransactions(), 60 * 1000).unref();
