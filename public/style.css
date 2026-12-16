@@ -134,6 +134,10 @@ html.dark .btn { background: #fff; color: var(--c-ink); }
 
 /* плашки как на обложках: «советы», «common course» */
 .chips { display: flex; flex-wrap: wrap; gap: 6px; }
+/* выбранные фильтры: одна строка с горизонтальной прокруткой до краёв экрана */
+.chips.scroll { flex-wrap: nowrap; overflow-x: auto; margin-left: -16px; margin-right: -16px; padding: 2px 16px; scrollbar-width: none; -webkit-overflow-scrolling: touch; }
+.chips.scroll::-webkit-scrollbar { display: none; }
+.chips.scroll > * { flex: none; white-space: nowrap; }
 .chip { border: 1px solid var(--line); border-radius: 999px; padding: 4px 11px; font-size: 13px; background: var(--glass-strong); }
 .chip.accent { border-color: var(--accent); color: var(--accent); }
 .chip.on { background: var(--c-ink); border-color: var(--c-ink); color: #fff; }
