@@ -87,6 +87,10 @@ test('полный сценарий: запрос → отклик → конт�
     assert.equal(r.data.items.length, 1);
     r = await customer('GET', '/api/requests?scope=feed');
     assert.equal(r.data.items.length, 0, 'свой запрос не в ленте');
+    r = await exec('GET', '/api/requests?scope=feed&q=' + encodeURIComponent('билеты'));
+    assert.equal(r.data.items.length, 1, 'поиск по запросам находит по названию');
+    r = await exec('GET', '/api/requests?scope=feed&q=' + encodeURIComponent('химия'));
+    assert.equal(r.data.items.length, 0, 'поиск по запросам без совпадений');
 
     // Отзыв без связи запрещён
     assert.equal((await customer('POST', '/api/reviews', { target_id: 20, role: 'executor', rating: 5 })).status, 403);

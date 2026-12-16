@@ -228,6 +228,19 @@ textarea { resize: vertical; min-height: 110px; }
 
 .toast { position: fixed; left: 50%; bottom: calc(100px + var(--safe-bottom)); transform: translateX(-50%); background: rgba(14, 14, 19, .82); -webkit-backdrop-filter: blur(16px); backdrop-filter: blur(16px); color: #fff; padding: 12px 18px; border-radius: 999px; z-index: 30; font-size: 14px; font-weight: 500; max-width: 90vw; text-align: center; animation: toast-in .3s cubic-bezier(.2, .8, .2, 1); }
 
+/* карточка запроса: спокойная, без цветных плашек */
+.req-card { padding: 14px 16px; }
+.req-top { font-size: 12.5px; color: var(--hint); gap: 10px; }
+.req-top .badge { padding: 4px 8px; font-size: 10px; }
+.req-card .title { margin: 6px 0 4px; }
+.req-meta { font-size: 13.5px; color: var(--hint); }
+.req-bottom { margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--line); min-height: 38px; }
+.req-bottom .price { font-weight: 650; font-size: 14.5px; white-space: nowrap; }
+.avatar.sm { width: 26px; height: 26px; font-size: 11px; }
+
+/* пустое состояние всегда посередине экрана */
+.empty.center { min-height: calc(100vh - 220px - var(--safe-top) - var(--safe-bottom)); min-height: calc(100dvh - 220px - var(--safe-top) - var(--safe-bottom)); display: flex; flex-direction: column; align-items: center; justify-content: center; padding-top: 0; padding-bottom: 0; }
+
 /* календарь */
 .picker .cal-ic { width: 20px; height: 20px; flex: none; fill: none; stroke: var(--hint); stroke-width: 1.8; stroke-linecap: round; }
 .cal { padding: 12px; }
