@@ -28,7 +28,7 @@ const avatar = (u, cls = '') => {
   return `<div class="avatar ${cls}" style="background:${COLORS[Math.abs(u?.id || 0) % COLORS.length]}">${esc(letter)}</div>`;
 };
 const stars = (n) => `<span class="stars">${'★'.repeat(Math.round(n))}${'☆'.repeat(5 - Math.round(n))}</span>`;
-// Лига исполнителя. Бронзу (стартовую) в списках не показываем, чтобы не шуметь
+// Лига исполнителя. Абитуриента (стартовую) в списках не показываем, чтобы не шуметь
 const leagueBadge = (l, all = false) => (l && (all || l.rank > 0) ? `<span class="badge lvl lvl-${l.key}">${l.emoji} ${esc(l.title)}</span>` : '');
 const leagueCard = (l) => {
   if (!l) return '';
@@ -47,7 +47,7 @@ const leagueCard = (l) => {
     <div style="margin-top:10px">${next}</div>
     <details style="margin-top:8px"><summary class="sub">Как это работает</summary><div class="sub" style="margin-top:6px">
       +3 очка за каждого нового человека, который нажал «Написать» в этом сезоне.<br>+5 за отзыв на 5★, −5 за отзыв на 1–2★.<br>
-      Лиги: 🥉 Бронза, 🥈 Серебро (15), 🥇 Золото (40), 💠 Платина (80), 💎 Алмаз (150). 👑 Легенда: топ-10 вуза среди Алмазов.<br>
+      Лиги: 🎒 Абитуриент, 📚 Студент (15), 📋 Староста (40), 🔬 Аспирант (80), 🎓 Профессор (150). 👑 Ректор: топ-10 вуза среди Профессоров.<br>
       Сезон: ${esc(l.season.title)}, до ${fmtDate(l.season.ends_at - 1)}. В новом сезоне очки обнуляются, а лига опускается на одну.
     </div></details>
   </div>`;

@@ -8,17 +8,17 @@
 //   −5 за отзыв на 1–2★.
 // Контакты и отзывы от заблокированных аккаунтов не считаются.
 // Лига = максимум из «лиги по очкам» и «прошлый сезон минус одна лига».
-// Легенда: топ-10 вуза за сезон среди тех, кто набрал очки Алмаза.
+// Ректор: топ-10 вуза за сезон среди тех, кто набрал очки Профессора.
 
 export const POINTS = { contact: 3, review5: 5, reviewLow: -5 };
 
 export const LEAGUES = [
-  { key: 'bronze', title: 'Бронза', emoji: '🥉', points: 0 },
-  { key: 'silver', title: 'Серебро', emoji: '🥈', points: 15 },
-  { key: 'gold', title: 'Золото', emoji: '🥇', points: 40 },
-  { key: 'platinum', title: 'Платина', emoji: '💠', points: 80 },
-  { key: 'diamond', title: 'Алмаз', emoji: '💎', points: 150 },
-  { key: 'legend', title: 'Легенда', emoji: '👑', points: 150 }, // + топ-10 вуза
+  { key: 'applicant', title: 'Абитуриент', emoji: '🎒', points: 0 },
+  { key: 'student', title: 'Студент', emoji: '📚', points: 15 },
+  { key: 'headman', title: 'Староста', emoji: '📋', points: 40 },
+  { key: 'postgrad', title: 'Аспирант', emoji: '🔬', points: 80 },
+  { key: 'professor', title: 'Профессор', emoji: '🎓', points: 150 },
+  { key: 'rector', title: 'Ректор', emoji: '👑', points: 150 }, // + топ-10 вуза
 ];
 export const LEGEND = LEAGUES.length - 1;
 export const DIAMOND = LEGEND - 1;
@@ -46,7 +46,7 @@ function makeSeason(y, kind) {
 
 export const prevSeason = (s) => seasonAt(s.start - 1);
 
-// Лига по очкам без учёта Легенды
+// Лига по очкам без учёта Ректора
 export function rankByPoints(points) {
   let r = 0;
   for (let i = 1; i < LEGEND; i++) if (points >= LEAGUES[i].points) r = i;

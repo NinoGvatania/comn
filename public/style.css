@@ -150,12 +150,12 @@ button.chip { cursor: pointer; padding: 7px 13px; }
 .badge.ok { background: var(--c-lime); color: var(--c-ink); }
 .badge.mine { background: var(--c-orange); color: var(--c-ink); }
 .badge.lvl { background: var(--line); color: var(--text); text-transform: none; }
-.badge.lvl-bronze { background: #e9c9a6; color: var(--c-ink); }
-.badge.lvl-silver { background: #dfe3ea; color: var(--c-ink); }
-.badge.lvl-gold { background: #ffd84d; color: var(--c-ink); }
-.badge.lvl-platinum { background: #b9e6e0; color: var(--c-ink); }
-.badge.lvl-diamond { background: #9fd3ff; color: var(--c-ink); }
-.badge.lvl-legend { background: var(--c-indigo); color: #fff; }
+.badge.lvl-applicant { background: #e9c9a6; color: var(--c-ink); }
+.badge.lvl-student { background: #dfe3ea; color: var(--c-ink); }
+.badge.lvl-headman { background: #ffd84d; color: var(--c-ink); }
+.badge.lvl-postgrad { background: #b9e6e0; color: var(--c-ink); }
+.badge.lvl-professor { background: #9fd3ff; color: var(--c-ink); }
+.badge.lvl-rector { background: var(--c-indigo); color: #fff; }
 .level-card details summary { cursor: pointer; }
 .badge.grey { background: var(--line); color: var(--hint); }
 

@@ -383,13 +383,13 @@ test('сезоны: границы по сессиям', async () => {
   assert.equal(seasonAt(msk('2026-12-16T12:00:00')).end, msk('2027-02-01T00:00:00'));
 });
 
-test('лиги: очки за уникальные контакты и отзывы на 5★, откат на одну лигу, Легенда = топ-10 вуза', async () => {
+test('лиги: очки за уникальные контакты и отзывы на 5★, откат на одну лигу, Ректор = топ-10 вуза', async () => {
   const { db, sent, server, port } = await setup();
   try {
     const exec = client(port, { id: 20, first_name: 'Петя', username: 'petya' });
     await exec('PUT', '/api/executor', { university: 'НИУ ВШЭ', subjects: ['Физика'] });
     let r = await exec('GET', '/api/me');
-    assert.equal(r.data.league.key, 'bronze');
+    assert.equal(r.data.league.key, 'applicant');
     assert.equal(r.data.league.points, 0);
     assert.equal(r.data.league.next.need_points, 15);
 
@@ -411,14 +411,14 @@ test('лиги: очки за уникальные контакты и отзы�
     await c3('POST', '/api/reviews', { target_id: 20, role: 'executor', rating: 5 });
     r = await exec('GET', '/api/me');
     assert.equal(r.data.league.points, 19);
-    assert.equal(r.data.league.key, 'silver');
+    assert.equal(r.data.league.key, 'student');
     assert.ok(sent.some((s) => s.body?.chat_id === 20 && /Новая лига/.test(s.body.text)), 'поздравили с новой лигой');
 
     // Лига видна в каталоге и в профиле; у заказчиков лиг нет
     r = await c1('GET', '/api/executors');
-    assert.equal(r.data.items[0].league.key, 'silver');
+    assert.equal(r.data.items[0].league.key, 'student');
     r = await c1('GET', '/api/users/20');
-    assert.equal(r.data.league.key, 'silver');
+    assert.equal(r.data.league.key, 'student');
     r = await c1('GET', '/api/me');
     assert.equal(r.data.league, null);
 
@@ -428,7 +428,7 @@ test('лиги: очки за уникальные контакты и отзы�
     r = await exec('GET', '/api/me');
     assert.equal(r.data.league.points, 6, '19 − 5 (плохой отзыв) − 3 − 5 (заблокированный)');
 
-    // Новый сезон: всё сдвигаем на полгода назад. Прошлый сезон закончился Золотом → сейчас Серебро
+    // Новый сезон: всё сдвигаем на полгода назад. Прошлый сезон закончился Старостой → сейчас Студент
     const half = 200 * 86400;
     db.prepare('UPDATE users SET is_banned = 0').run();
     for (let i = 14; i < 24; i++) await client(port, { id: i, first_name: 'Г' + i })('POST', '/api/contact', { user_id: 20 });
@@ -437,10 +437,10 @@ test('лиги: очки за уникальные контакты и отзы�
     db.prepare('UPDATE executor_profiles SET created_at = created_at - ?').run(half);
     r = await exec('GET', '/api/me');
     assert.equal(r.data.league.points, 0);
-    assert.equal(r.data.league.key, 'silver', 'было Золото (44 очка), в новом сезоне на одну ниже');
+    assert.equal(r.data.league.key, 'student', 'было Староста (44 очка), в новом сезоне на одну ниже');
     assert.equal(r.data.league.carried, true);
 
-    // Легенда: топ-10 вуза среди набравших очки Алмаза
+    // Ректор: топ-10 вуза среди набравших очки Профессора
     const ins = db.prepare(`INSERT INTO reviews (author_id, target_id, role, rating, text, created_at, updated_at) VALUES (?, 20, ?, 5, '', ?, ?)`);
     const t = Math.floor(Date.now() / 1000);
     for (let i = 100; i < 130; i++) {
@@ -449,7 +449,7 @@ test('лиги: очки за уникальные контакты и отзы�
     }
     r = await exec('GET', '/api/me');
     assert.equal(r.data.league.points, 150);
-    assert.equal(r.data.league.key, 'legend');
+    assert.equal(r.data.league.key, 'rector');
     assert.equal(r.data.league.place, 1);
   } finally {
     server.close();
