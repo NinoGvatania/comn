@@ -8,19 +8,19 @@
 <meta name="description" content="Опиши, с чем нужна помощь: подготовка к экзамену, разбор темы, репетитор. Откликнутся студенты и выпускники твоего вуза. Без комиссий.">
 <meta property="og:title" content="Comn Course — студенты твоего вуза помогут с учёбой">
 <meta property="og:description" content="Подготовка к экзаменам и разбор сложных тем со старшекурсниками твоего вуза. Без комиссий.">
-<link rel="preload" href="fonts/unbounded-cyrillic.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="fonts/delagothic-cyrillic.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="fonts/onest-cyrillic.woff2" as="font" type="font/woff2" crossorigin>
 <meta name="theme-color" content="#eef0f6">
 <style>
-  @font-face{font-family:"Unbounded";font-weight:400 900;font-display:swap;src:url(fonts/unbounded-cyrillic.woff2) format("woff2");unicode-range:U+0301,U+0400-045F,U+0490-0491,U+04B0-04B1,U+2116}
-  @font-face{font-family:"Unbounded";font-weight:400 900;font-display:swap;src:url(fonts/unbounded-latin.woff2) format("woff2");unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+2000-206F,U+20AC,U+2122,U+2212,U+FEFF,U+FFFD}
+  @font-face{font-family:"Dela Gothic One";font-weight:400 900;font-display:swap;src:url(fonts/delagothic-cyrillic.woff2) format("woff2");unicode-range:U+0301,U+0400-045F,U+0490-0491,U+04B0-04B1,U+2116}
+  @font-face{font-family:"Dela Gothic One";font-weight:400 900;font-display:swap;src:url(fonts/delagothic-latin.woff2) format("woff2");unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+2000-206F,U+20AC,U+2122,U+2212,U+FEFF,U+FFFD}
   @font-face{font-family:"Onest";font-weight:300 800;font-display:swap;src:url(fonts/onest-cyrillic.woff2) format("woff2");unicode-range:U+0301,U+0400-045F,U+0490-0491,U+04B0-04B1,U+2116}
   @font-face{font-family:"Onest";font-weight:300 800;font-display:swap;src:url(fonts/onest-latin.woff2) format("woff2");unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+2000-206F,U+20AC,U+2122,U+2212,U+FEFF,U+FFFD}
   :root{
     --orange:#ff9a1a; --red:#ff5220; --indigo:#5d5cf2; --sky:#a9cde4; --pink:#f7b9b2; --lime:#d4f05a;
     --bg:#eef0f6; --ink:#0e0e13; --muted:#5f6270; --line:rgba(14,14,19,.1);
     --glass:rgba(255,255,255,.6); --glass-edge:rgba(255,255,255,.85);
-    --display:"Unbounded","Onest",system-ui,sans-serif;
+    --display:"Dela Gothic One","Onest",system-ui,sans-serif;
     --grain:url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='180' height='180'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='3' stitchTiles='stitch'/><feColorMatrix values='0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 .6 0'/></filter><rect width='100%' height='100%' filter='url(%23n)'/></svg>");
     --r:28px;
   }
@@ -34,7 +34,7 @@
   .wrap{max-width:1120px;margin:0 auto;padding:0 20px}
   .glass{background:var(--glass);-webkit-backdrop-filter:blur(22px) saturate(170%);backdrop-filter:blur(22px) saturate(170%);border:1px solid var(--glass-edge);box-shadow:inset 0 1px 0 rgba(255,255,255,.6),0 14px 40px -20px rgba(30,30,80,.3)}
   header{position:sticky;top:12px;z-index:20;margin:12px 0 0;display:flex;align-items:center;justify-content:space-between;padding:10px 10px 10px 20px;border-radius:999px}
-  .logo{font:700 18px/1 var(--display);letter-spacing:-.03em;text-decoration:none;display:flex;align-items:center;gap:10px}
+  .logo{font:700 18px/1 var(--display);letter-spacing:-.005em;text-decoration:none;display:flex;align-items:center;gap:10px}
   .logo i{width:28px;height:28px;border-radius:9px;background:var(--grain),linear-gradient(135deg,var(--orange),var(--red) 55%,var(--indigo));background-blend-mode:soft-light,normal}
   .nav{display:flex;align-items:center;gap:4px}
   .nav a{font-size:15px;font-weight:500;color:var(--muted);text-decoration:none;padding:9px 14px;border-radius:999px}
@@ -43,7 +43,7 @@
   .hero{padding:40px 0 30px;display:grid;grid-template-columns:1.05fr .95fr;gap:28px;align-items:stretch}
   .hero-copy{padding:20px 0;display:flex;flex-direction:column;justify-content:center}
   .pill{align-self:flex-start;display:inline-block;font:600 12px/1 var(--display);padding:10px 14px;border-radius:999px;background:var(--ink);color:#fff;margin-bottom:22px;text-transform:lowercase}
-  h1{font:800 clamp(34px,5.4vw,64px)/1.02 var(--display);letter-spacing:-.045em;margin:0 0 20px}
+  h1{font:800 clamp(34px,5.4vw,64px)/1.02 var(--display);letter-spacing:-.005em;margin:0 0 20px}
   h1 em{font-style:normal;color:var(--indigo)}
   .lead{font-size:19px;color:var(--muted);max-width:540px;margin:0 0 28px}
   .ctas{display:flex;flex-wrap:wrap;gap:10px}
@@ -71,14 +71,14 @@
   .reply:nth-of-type(2n) .ava{background:var(--red)}
 
   section{padding:56px 0}
-  h2{font:800 clamp(26px,3.6vw,42px)/1.05 var(--display);letter-spacing:-.04em;margin:0 0 28px}
+  h2{font:800 clamp(26px,3.6vw,42px)/1.05 var(--display);letter-spacing:-.005em;margin:0 0 28px}
   .grid3{display:grid;grid-template-columns:repeat(3,1fr);gap:14px}
   .card{border-radius:var(--r);padding:24px}
   .card .n{display:inline-grid;place-items:center;width:48px;height:48px;border-radius:50%;font:700 15px/1 var(--display);color:#fff;margin-bottom:16px;background:var(--grain),var(--g,var(--indigo));background-blend-mode:soft-light,normal}
   .card:nth-child(1) .n{--g:linear-gradient(135deg,var(--orange),var(--red))}
   .card:nth-child(2) .n{--g:linear-gradient(135deg,var(--sky),var(--indigo))}
   .card:nth-child(3) .n{--g:linear-gradient(135deg,var(--pink),var(--red))}
-  .card h3{margin:0 0 8px;font:700 18px/1.2 var(--display);letter-spacing:-.03em}
+  .card h3{margin:0 0 8px;font:700 18px/1.2 var(--display);letter-spacing:-.005em}
   .card p{margin:0;color:var(--muted);font-size:15.5px}
 
   .split{display:grid;grid-template-columns:1fr 1fr;gap:14px}
@@ -86,7 +86,7 @@
   .side.c{color:#fff;background:var(--grain),radial-gradient(70% 70% at 100% 0%,var(--indigo),transparent 70%),var(--ink)}
   .side.c p,.side.c li{color:#c9c9d6}
   .side.e{background:var(--grain),radial-gradient(70% 70% at 100% 100%,var(--sky),transparent 70%),linear-gradient(160deg,var(--lime),#b9e26a)}
-  .side h3{font:800 28px/1.05 var(--display);letter-spacing:-.04em;margin:0 0 12px}
+  .side h3{font:800 28px/1.05 var(--display);letter-spacing:-.005em;margin:0 0 12px}
   .side ul{padding-left:20px;margin:16px 0 26px}
   .side li{margin:7px 0}
   .side.c .btn-primary{background:#fff;color:var(--ink);box-shadow:none}
@@ -107,7 +107,7 @@
   .sheet{background:rgba(246,247,251,.9);-webkit-backdrop-filter:blur(30px) saturate(180%);backdrop-filter:blur(30px) saturate(180%);width:100%;max-width:640px;max-height:92vh;border-radius:32px 32px 0 0;display:flex;flex-direction:column;overflow:hidden;border:1px solid var(--glass-edge)}
   @media(min-width:700px){.modal{align-items:center;padding:20px}.sheet{border-radius:32px}}
   .sheet-h{display:flex;justify-content:space-between;align-items:center;padding:18px 22px 8px}
-  .sheet-h b{font:700 20px/1.2 var(--display);letter-spacing:-.03em}
+  .sheet-h b{font:700 20px/1.2 var(--display);letter-spacing:-.005em}
   .x{border:0;background:rgba(14,14,19,.07);width:38px;height:38px;border-radius:50%;font-size:22px;cursor:pointer}
   .sheet-b{overflow:auto;padding:14px 22px 24px}
   .sheet-b iframe{width:100%;border:0;min-height:70vh}
@@ -124,7 +124,7 @@
   .hint{font-size:13px;color:var(--muted);margin:6px 4px 0}
   .done{text-align:center;padding:30px 10px}
   .done .big{font-size:44px}
-  .done h3{font:700 22px/1.2 var(--display);letter-spacing:-.03em}
+  .done h3{font:700 22px/1.2 var(--display);letter-spacing:-.005em}
   .err{color:#c0392b;font-size:14px;margin-top:8px;display:none}
 
   @media(max-width:860px){

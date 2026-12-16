@@ -1,9 +1,9 @@
 /* Comn Course: Telegram Mini App
    Стиль: стекло (Liquid Glass) поверх зернистых градиентов из иллюстраций Common Course.
-   Шрифты: Unbounded (заголовки, плашки) и Onest (текст), оба OFL, лежат в fonts/. */
+   Шрифты: Dela Gothic One (заголовки, плашки) и Onest (текст), оба OFL, лежат в fonts/. */
 
-@font-face { font-family: "Unbounded"; font-weight: 400 900; font-display: swap; src: url(fonts/unbounded-cyrillic.woff2) format("woff2"); unicode-range: U+0301, U+0400-045F, U+0490-0491, U+04B0-04B1, U+2116; }
-@font-face { font-family: "Unbounded"; font-weight: 400 900; font-display: swap; src: url(fonts/unbounded-latin.woff2) format("woff2"); unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD; }
+@font-face { font-family: "Dela Gothic One"; font-weight: 400 900; font-display: swap; src: url(fonts/delagothic-cyrillic.woff2) format("woff2"); unicode-range: U+0301, U+0400-045F, U+0490-0491, U+04B0-04B1, U+2116; }
+@font-face { font-family: "Dela Gothic One"; font-weight: 400 900; font-display: swap; src: url(fonts/delagothic-latin.woff2) format("woff2"); unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD; }
 @font-face { font-family: "Onest"; font-weight: 300 800; font-display: swap; src: url(fonts/onest-cyrillic.woff2) format("woff2"); unicode-range: U+0301, U+0400-045F, U+0490-0491, U+04B0-04B1, U+2116; }
 @font-face { font-family: "Onest"; font-weight: 300 800; font-display: swap; src: url(fonts/onest-latin.woff2) format("woff2"); unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD; }
 
@@ -40,7 +40,7 @@
   --b3: var(--c-sky);
 
   --radius: 24px;
-  --display: "Unbounded", "Onest", system-ui, sans-serif;
+  --display: "Dela Gothic One", "Onest", system-ui, sans-serif;
   --body: "Onest", -apple-system, "SF Pro Text", system-ui, "Segoe UI", Roboto, sans-serif;
   --safe-bottom: env(safe-area-inset-bottom, 0px);
   --grain: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='180' height='180'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='3' stitchTiles='stitch'/><feColorMatrix values='0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 .6 0'/></filter><rect width='100%' height='100%' filter='url(%23n)'/></svg>");
@@ -87,10 +87,10 @@ html.dark body::after { mix-blend-mode: overlay; opacity: .35; }
 
 #app { padding: 14px 16px calc(104px + var(--safe-bottom)); max-width: 640px; margin: 0 auto; }
 .splash { min-height: 80vh; display: grid; place-content: center; justify-items: center; gap: 14px; }
-.splash-title { font: 700 24px/1 var(--display); letter-spacing: -.02em; }
+.splash-title { font: 700 24px/1 var(--display); letter-spacing: -.005em; }
 
-h1 { font: 700 30px/1.05 var(--display); margin: 10px 2px 16px; letter-spacing: -.035em; }
-h2 { font: 700 17px/1.2 var(--display); margin: 26px 4px 10px; letter-spacing: -.02em; }
+h1 { font: 700 30px/1.05 var(--display); margin: 10px 2px 16px; letter-spacing: -.005em; }
+h2 { font: 700 17px/1.2 var(--display); margin: 26px 4px 10px; letter-spacing: -.005em; }
 .sub { color: var(--hint); font-size: 13.5px; }
 .muted { color: var(--hint); }
 .row { display: flex; align-items: center; gap: 10px; }
@@ -187,12 +187,12 @@ textarea { resize: vertical; min-height: 110px; }
 
 .stat-row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 .stat { border-radius: var(--radius); padding: 14px 16px; }
-.stat .num { font: 700 26px/1.1 var(--display); letter-spacing: -.03em; }
+.stat .num { font: 700 26px/1.1 var(--display); letter-spacing: -.005em; }
 .stat .lbl { font-size: 12.5px; color: var(--hint); margin-top: 4px; }
 
 .profile-head { text-align: center; padding: 14px 0 6px; }
 .profile-head .avatar { margin: 0 auto 14px; }
-.profile-head .name { font: 700 22px/1.15 var(--display); letter-spacing: -.03em; }
+.profile-head .name { font: 700 22px/1.15 var(--display); letter-spacing: -.005em; }
 
 .empty { text-align: center; color: var(--hint); padding: 40px 16px; }
 .empty .em { width: 84px; height: 84px; margin: 0 auto 14px; border-radius: 50%; display: grid; place-items: center; font-size: 36px;
@@ -212,7 +212,7 @@ textarea { resize: vertical; min-height: 110px; }
 .sheet { background: color-mix(in srgb, var(--bg) 82%, transparent); -webkit-backdrop-filter: blur(30px) saturate(180%); backdrop-filter: blur(30px) saturate(180%); border-top: 1px solid var(--glass-edge); width: 100%; max-width: 640px; max-height: 88vh; overflow: auto; border-radius: 30px 30px 0 0; padding: 10px 16px calc(18px + var(--safe-bottom)); animation: up .32s cubic-bezier(.2, .8, .2, 1); }
 .sheet::before { content: ""; display: block; width: 40px; height: 5px; border-radius: 9px; background: var(--line); margin: 0 auto 10px; }
 .sheet-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 14px; }
-.sheet-head b { font: 700 18px/1.2 var(--display); letter-spacing: -.02em; }
+.sheet-head b { font: 700 18px/1.2 var(--display); letter-spacing: -.005em; }
 .opt-list { border-radius: 22px; overflow: hidden; }
 .opt-list button { display: flex; width: 100%; justify-content: space-between; align-items: center; border: 0; background: transparent; padding: 14px 16px; text-align: left; }
 .opt-list button + button { border-top: 1px solid var(--line); }
@@ -229,7 +229,7 @@ textarea { resize: vertical; min-height: 110px; }
 .picker .cal-ic { width: 20px; height: 20px; flex: none; fill: none; stroke: var(--hint); stroke-width: 1.8; stroke-linecap: round; }
 .cal { padding: 12px; }
 .cal-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; }
-.cal-head b { font: 700 16px/1 var(--display); letter-spacing: -.02em; text-transform: capitalize; }
+.cal-head b { font: 700 16px/1 var(--display); letter-spacing: -.005em; text-transform: capitalize; }
 .cal-head .icon-btn { width: 40px; height: 40px; box-shadow: none; }
 .cal-head .icon-btn:disabled { opacity: .3; }
 .cal-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; text-align: center; }
