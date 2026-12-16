@@ -207,6 +207,8 @@ export function createApp({ db, bot, config, log = console }) {
       ratings: { executor: ratingOf(user.id, 'executor'), customer: ratingOf(user.id, 'customer') },
       stats: { contacts: contactsCount(user.id) },
       league: leagueOf(user.id, ex),
+      // Лестница лиг и правила очков: экран «Как работают лиги» рисуется по ним
+      leagues: { list: LEAGUES.map(({ key, title, points }) => ({ key, title, points })), top: LEGEND_TOP, points: POINTS },
       config: {
         prices: config.prices,
         is_admin: config.adminIds.includes(user.id),
@@ -347,12 +349,14 @@ export function createApp({ db, bot, config, log = console }) {
     FROM requests rq JOIN users u ON u.id = rq.customer_id`;
 
   route('GET', '/api/requests', ({ user, query }) => {
+    const favs = favSet(user.id, 'request');
+    const withFav = (r) => ({ ...requestRow(r), is_favorite: favs.has(r.id) });
     if (query.scope === 'mine') {
-      return { items: q(`${REQ_SELECT} WHERE rq.customer_id = ? ORDER BY rq.status = 'open' DESC, rq.created_at DESC LIMIT 100`).all(user.id).map(requestRow) };
+      return { items: q(`${REQ_SELECT} WHERE rq.customer_id = ? ORDER BY rq.status = 'open' DESC, rq.created_at DESC LIMIT 100`).all(user.id).map(withFav) };
     }
     if (query.scope === 'responded') {
       return {
-        items: q(`${REQ_SELECT} JOIN responses me ON me.request_id = rq.id AND me.executor_id = ? ORDER BY me.created_at DESC LIMIT 100`).all(user.id).map(requestRow),
+        items: q(`${REQ_SELECT} JOIN responses me ON me.request_id = rq.id AND me.executor_id = ? ORDER BY me.created_at DESC LIMIT 100`).all(user.id).map(withFav),
       };
     }
     // Свои запросы тоже видны в ленте, с пометкой is_mine
@@ -375,8 +379,7 @@ export function createApp({ db, bot, config, log = console }) {
       ORDER BY (CASE WHEN rq.bumped_until > ${now()} THEN rq.bump_stars ELSE 0 END) DESC, (rq.bumped_until > ${now()}) DESC,
         rq.created_at + ${CUSTOMER_BOOST_SQL} DESC, rq.id DESC LIMIT 100`).all(...args);
     const mineResp = new Set(q('SELECT request_id FROM responses WHERE executor_id = ?').all(user.id).map((r) => r.request_id));
-    const favs = favSet(user.id, 'request');
-    return { items: rows.map((r) => (r.customer_id === user.id ? { ...requestRow(r), is_mine: true } : { ...requestRow(r), i_responded: mineResp.has(r.id), is_favorite: favs.has(r.id) })) };
+    return { items: rows.map((r) => (r.customer_id === user.id ? { ...withFav(r), is_mine: true } : { ...withFav(r), i_responded: mineResp.has(r.id) })) };
   });
 
   const requestFields = (body) => {
@@ -418,7 +421,7 @@ export function createApp({ db, bot, config, log = console }) {
     const r = q(`${REQ_SELECT} WHERE rq.id = ?`).get(params.id);
     if (!r) throw new HttpError(404, 'Запрос не найден');
     const isOwner = r.customer_id === user.id;
-    const out = { request: requestRow(r), is_owner: isOwner, chosen_executor_id: r.chosen_executor_id };
+    const out = { request: requestRow(r), is_owner: isOwner, chosen_executor_id: r.chosen_executor_id, is_favorite: isFav(user.id, 'request', r.id) };
     if (isOwner) {
       out.responses = q(`SELECT r.*, u.id AS uid, u.first_name, u.last_name, u.username, u.photo_url FROM responses r
           JOIN users u ON u.id = r.executor_id WHERE r.request_id = ? ORDER BY r.created_at ASC`)
@@ -429,7 +432,6 @@ export function createApp({ db, bot, config, log = console }) {
         }));
     } else {
       out.my_response = q('SELECT message, price, created_at, updated_at FROM responses WHERE request_id = ? AND executor_id = ?').get(r.id, user.id) || null;
-      out.is_favorite = isFav(user.id, 'request', r.id);
       out.has_executor_profile = !!getExecutor(user.id);
     }
     return out;
@@ -544,14 +546,12 @@ export function createApp({ db, bot, config, log = console }) {
       return { ok: true, is_favorite: false };
     });
   };
+  // Себя и свои запросы тоже можно добавить в избранное: всё как с чужими
   favRoute('executor', (user, id) => {
-    if (id === user.id) throw bad('Нельзя добавить себя в избранное');
     if (!getExecutor(id)) throw new HttpError(404, 'Исполнитель не найден');
   });
   favRoute('request', (user, id) => {
-    const r = q('SELECT customer_id FROM requests WHERE id = ?').get(id);
-    if (!r) throw new HttpError(404, 'Запрос не найден');
-    if (r.customer_id === user.id) throw bad('Это твой запрос');
+    if (!q('SELECT 1 FROM requests WHERE id = ?').get(id)) throw new HttpError(404, 'Запрос не найден');
   });
 
   // ---------- связь ----------

@@ -13,10 +13,10 @@
 export const POINTS = { contact: 3, review5: 5, reviewLow: -5 };
 
 export const LEAGUES = [
-  { key: 'applicant', title: 'Абитуриент', emoji: '🎒', points: 0 },
+  { key: 'applicant', title: 'Абитуриент', emoji: '✏️', points: 0 },
   { key: 'student', title: 'Студент', emoji: '📚', points: 15 },
-  { key: 'headman', title: 'Староста', emoji: '📋', points: 40 },
-  { key: 'postgrad', title: 'Аспирант', emoji: '🔬', points: 80 },
+  { key: 'headman', title: 'Староста', emoji: '🏅', points: 40 },
+  { key: 'postgrad', title: 'Аспирант', emoji: '⚛️', points: 80 },
   { key: 'professor', title: 'Профессор', emoji: '🎓', points: 150 },
   { key: 'rector', title: 'Ректор', emoji: '👑', points: 150 }, // + топ-10 вуза
 ];
@@ -58,10 +58,10 @@ export function leagueInfo(rank, points, season, extra = {}) {
   let next = null;
   if (rank < DIAMOND) {
     const n = LEAGUES[rank + 1];
-    next = { title: n.title, emoji: n.emoji, need_points: Math.max(0, n.points - points) };
+    next = { key: n.key, title: n.title, emoji: n.emoji, need_points: Math.max(0, n.points - points) };
   } else if (rank === DIAMOND) {
     const n = LEAGUES[LEGEND];
-    next = { title: n.title, emoji: n.emoji, need_points: Math.max(0, n.points - points), need_top: LEGEND_TOP };
+    next = { key: n.key, title: n.title, emoji: n.emoji, need_points: Math.max(0, n.points - points), need_top: LEGEND_TOP };
   }
   return { key: l.key, title: l.title, emoji: l.emoji, rank, points, season: { id: season.id, title: season.title, ends_at: season.end }, next, ...extra };
 }

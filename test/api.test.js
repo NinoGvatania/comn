@@ -342,10 +342,16 @@ test('редактирование запроса и отклика, избра�
     // Избранное
     assert.equal((await customer('POST', '/api/favorites/executor/20')).status, 200);
     assert.equal((await customer('POST', '/api/favorites/executor/20')).status, 200, 'повтор не ломает');
-    assert.equal((await customer('POST', '/api/favorites/executor/10')).status, 400, 'себя нельзя');
+    assert.equal((await customer('POST', '/api/favorites/executor/10')).status, 404, 'у заказчика нет анкеты');
     assert.equal((await customer('POST', '/api/favorites/executor/999')).status, 404);
     assert.equal((await exec('POST', `/api/favorites/request/${id}`)).status, 200);
-    assert.equal((await customer('POST', `/api/favorites/request/${id}`)).status, 400, 'свой запрос нельзя');
+    assert.equal((await customer('POST', `/api/favorites/request/${id}`)).status, 200, 'свой запрос тоже можно');
+    assert.equal((await exec('POST', '/api/favorites/executor/20')).status, 200, 'себя тоже можно');
+    assert.equal((await customer('GET', `/api/requests/${id}`)).data.is_favorite, true, 'владелец видит сердечко');
+    assert.equal((await customer('GET', '/api/requests?scope=mine')).data.items[0].is_favorite, true);
+    assert.equal((await customer('GET', '/api/requests?scope=feed')).data.items.find((x) => x.id === id).is_favorite, true);
+    assert.equal((await exec('GET', '/api/users/20')).data.is_favorite, true);
+    assert.equal((await exec('DELETE', '/api/favorites/executor/20')).status, 200);
 
     r = await customer('GET', '/api/executors');
     assert.deepEqual(r.data.items.map((x) => [x.user.id, x.is_favorite]).sort(), [[20, true], [30, false]]);
@@ -356,7 +362,7 @@ test('редактирование запроса и отклика, избра�
 
     r = await customer('GET', '/api/favorites');
     assert.deepEqual(r.data.executors.map((x) => x.user.id), [20]);
-    assert.equal(r.data.requests.length, 0);
+    assert.deepEqual(r.data.requests.map((x) => x.id), [id], 'свой запрос в избранном');
     r = await exec('GET', '/api/favorites');
     assert.deepEqual(r.data.requests.map((x) => x.id), [id]);
 
