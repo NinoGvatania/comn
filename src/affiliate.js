@@ -19,16 +19,14 @@ export const isAffiliateParam = (p) => typeof p === 'string' && p.startsWith(AFF
 const CODE_RE = /^[A-Za-z0-9_-]{1,64}$/;
 const TG_HOSTS = /^(www\.)?(t\.me|telegram\.me|telegram\.dog)$/i;
 
-// Разбор партнёрской ссылки, которую пользователь вставил в приложении.
+// Разбор партнёрских ссылок из текста: из поля в приложении или из сообщения боту.
 // Понимает t.me/<бот>?start=_tgr_<код>, t.me/<бот>?ref=<код>, tg://resolve?domain=<бот>&start=_tgr_<код>,
-// ссылку без https:// и ссылку внутри текста. Возвращает { bot, param, url } или null.
-export function parseAffiliateLink(raw) {
-  const text = String(raw ?? '').trim();
-  if (!text || text.length > 500) return null;
-  const found = text.match(/(?:https?:\/\/)?(?:www\.)?(?:t\.me|telegram\.me|telegram\.dog)\/[^\s"'<>]+|tg:\/\/resolve\?[^\s"'<>]+/i);
-  if (!found) return null;
+// ссылки без https:// и ссылки внутри текста. Возвращает все найденные: [{ bot, param, url }].
+const LINK_RE = /(?:https?:\/\/)?(?:www\.)?(?:t\.me|telegram\.me|telegram\.dog)\/[^\s"'<>]+|tg:\/\/resolve\?[^\s"'<>]+/gi;
+
+function parseOne(found) {
   // Точка или скобка после ссылки в предложении к ней не относится
-  let s = found[0].replace(/[.,;:!?)\]]+$/, '');
+  let s = found.replace(/[.,;:!?)\]]+$/, '');
   if (!/^[a-z]+:\/\//i.test(s)) s = 'https://' + s;
   let url;
   try {
@@ -45,6 +43,20 @@ export function parseAffiliateLink(raw) {
   if (!code || !CODE_RE.test(code)) return null;
   return { bot, param: AFF_PREFIX + code, url: `https://t.me/${bot}?start=${AFF_PREFIX}${code}` };
 }
+
+export function findAffiliateLinks(raw) {
+  const text = String(raw ?? '');
+  if (!text || text.length > 5000) return [];
+  const out = [];
+  for (const m of text.matchAll(LINK_RE)) {
+    const link = parseOne(m[0]);
+    if (link && !out.some((l) => l.param === link.param && l.bot.toLowerCase() === link.bot.toLowerCase())) out.push(link);
+  }
+  return out;
+}
+
+// Первая партнёрская ссылка в тексте или null
+export const parseAffiliateLink = (raw) => findAffiliateLinks(String(raw ?? '').trim())[0] || null;
 
 // Звёзды: целая часть и нано-доли (1e-9) из AffiliateInfo → одно целое число нанозвёзд
 export const toNano = (amount, nano = 0) => Math.round((Number(amount) || 0) * 1e9 + (Number(nano) || 0));

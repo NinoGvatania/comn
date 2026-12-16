@@ -14,7 +14,7 @@ const config = {
 };
 
 // stars: транзакции бота для getStarTransactions (массив в том порядке, в каком их отдаёт Telegram)
-function setup({ cfg = config, stars = null, rejectSafe, chats = {} } = {}) {
+function setup({ cfg = config, stars = null, rejectSafe, chats = {}, me = null } = {}) {
   const db = openDb(':memory:');
   const sent = [];
   const bot = {
@@ -27,6 +27,7 @@ function setup({ cfg = config, stars = null, rejectSafe, chats = {} } = {}) {
     async safe(method, body) {
       sent.push({ method, body });
       if (method === 'getChat') return chats[body.chat_id] || true;
+      if (method === 'getMe' && me) return me;
       return rejectSafe?.(method, body) ? null : true;
     },
   };
@@ -697,6 +698,7 @@ test('партнёрская программа: ссылка, приглашё�
     assert.deepEqual({ ...db.prepare("SELECT owner_id, verified FROM affiliate_codes WHERE code = '_tgr_ZZZ'").get() }, { owner_id: 100, verified: 1 });
     assert.equal(db.prepare('SELECT referrer_id FROM users WHERE id = 300').get().referrer_id, -1001);
     assert.equal((await other('PUT', '/api/affiliate', { link: 'https://t.me/ComnCourseBot?start=_tgr_ZZZ' })).status, 409, 'подтверждённую ссылку уже не присвоить');
+    assert.equal((await other('GET', '/api/affiliate')).data.link, null, 'чужую ссылку у Другого убрали, чтобы он её не раздавал');
 
     r = await aleks('GET', '/api/affiliate');
     assert.deepEqual(r.data.stats, { invited: 2, executors: 2, payers: 2, earned: 60.5 });
@@ -720,11 +722,17 @@ test('партнёрская программа: ссылка, приглашё�
     let m = sent.find((s) => s.method === 'sendMessage' && s.body.chat_id === 100);
     assert.match(m.body.text, /20%/);
     assert.match(m.body.text, /12 месяцев/);
-    assert.equal(m.body.reply_markup.inline_keyboard[0][0].url, 'https://t.me/ComnCourseBot?profile');
+    assert.match(m.body.text, /Твоя ссылка<\/b>\nhttps:\/\/t\.me\/ComnCourseBot\?start=_tgr_AAA/, 'ссылка сохранена: показываем её');
+    assert.ok(m.body.reply_markup.inline_keyboard[0][0].url.startsWith('https://t.me/share/url?url=' + encodeURIComponent('https://t.me/ComnCourseBot?start=_tgr_AAA')));
     assert.equal(m.body.reply_markup.inline_keyboard[1][0].web_app.url, 'https://app.example/#earn');
     sent.length = 0;
+    await botHandler.handleUpdate(msgFrom(400, '/earn'));
+    m = sent.find((s) => s.method === 'sendMessage' && s.body.chat_id === 400);
+    assert.match(m.body.text, /пришли её мне сюда/, 'ссылки нет: объясняем, как получить и прислать боту');
+    assert.equal(m.body.reply_markup.inline_keyboard[0][0].url, 'https://t.me/ComnCourseBot?profile');
+    sent.length = 0;
     await botHandler.handleUpdate(msgFrom(100, '/start earn'));
-    assert.match(sent.find((s) => s.method === 'sendMessage').body.text, /Партнёрская программа/);
+    assert.match(sent.find((s) => s.method === 'sendMessage').body.text, /Зарабатывай звёзды/);
     sent.length = 0;
     await botHandler.handleUpdate(msgFrom(100, '/terms'));
     assert.match(sent[0].body.text, /6\. Партнёрская программа/);
@@ -739,15 +747,97 @@ test('партнёрская программа: ссылка, приглашё�
     await botHandler.handleUpdate(msgFrom(999, '/payments'));
     assert.match(sent.find((s) => s.body?.chat_id === 999).body.text, /партнёру -1001: 20⭐/);
 
-    // Удалить сохранённую ссылку
+    // Удалить сохранённую ссылку: подтверждённую от Telegram обратно не подставляем
     r = await aleks('PUT', '/api/affiliate', { link: '' });
     assert.equal(r.data.link, null);
+    assert.equal((await aleks('GET', '/api/affiliate')).data.link, null);
 
     // Собрать много чужих ссылок нельзя
     const collector = client(port, { id: 700, first_name: 'Сборщик' });
     for (let i = 0; i < 5; i++) assert.equal((await collector('PUT', '/api/affiliate', { link: `t.me/ComnCourseBot?start=_tgr_c${i}` })).status, 200);
     assert.equal((await collector('PUT', '/api/affiliate', { link: 't.me/ComnCourseBot?start=_tgr_c9' })).status, 429);
     assert.equal((await collector('PUT', '/api/affiliate', { link: 't.me/ComnCourseBot?start=_tgr_c4' })).status, 200, 'свою же сохранить повторно можно');
+  } finally {
+    server.close();
+  }
+});
+
+test('партнёрская ссылка сохраняется сама: из чата с ботом и из первого начисления, юзернейм бота из getMe', async () => {
+  const now = Math.floor(Date.now() / 1000);
+  const stars = [];
+  const cfg = { ...affConfig, affiliate: { ...affConfig.affiliate } };
+  const me = { id: 42, is_bot: true, first_name: 'Comn Course', username: 'ComnCourseApp', active_usernames: ['ComnCourseApp', 'ComnCourseBot'] };
+  const env = await setup({ cfg, stars, me });
+  const { db, sent, app, botHandler, server, port } = env;
+  const lastText = (id) => sent.filter((s) => s.method === 'sendMessage' && s.body.chat_id === id).at(-1)?.body;
+  try {
+    // В .env старый юзернейм, Telegram знает настоящий: берём его, старый тоже понимаем
+    await botHandler.setup();
+    assert.equal(cfg.botUsername, 'ComnCourseApp');
+    assert.deepEqual(cfg.botAliases, ['ComnCourseApp', 'ComnCourseBot']);
+    assert.equal(sent.find((s) => s.method === 'setMyCommands').body.commands[1].command, 'earn');
+
+    // Прислал ссылку боту в чат: сохранена, в ответе кнопки «Поделиться» и «Мои приглашения»
+    sent.length = 0;
+    await botHandler.handleUpdate(msgFrom(100, 'Вот моя ссылка: https://t.me/ComnCourseBot?start=_tgr_OLD1'));
+    let m = lastText(100);
+    assert.match(m.text, /Сохранил твою партнёрскую ссылку/);
+    assert.ok(m.text.includes('https://t.me/ComnCourseApp?start=_tgr_OLD1'), 'ссылка на основной юзернейм');
+    assert.ok(m.reply_markup.inline_keyboard[0][0].url.startsWith('https://t.me/share/url?url='));
+    assert.equal(m.reply_markup.inline_keyboard[1][0].web_app.url, 'https://app.example/#earn');
+    const aleks = client(port, { id: 100, first_name: 'Алекс' });
+    assert.equal((await aleks('GET', '/api/affiliate')).data.link, 'https://t.me/ComnCourseApp?start=_tgr_OLD1');
+    await botHandler.handleUpdate(msgFrom(100, 't.me/ComnCourseApp?start=_tgr_OLD1', 2));
+    assert.match(lastText(100).text, /уже сохранена/);
+
+    // Ссылка под словом (text_link) и в подписи к картинке
+    await botHandler.handleUpdate({ update_id: 3, message: { message_id: 3, chat: { id: 101, type: 'private' }, from: { id: 101, first_name: 'Б' }, text: 'моя ссылка', entities: [{ type: 'text_link', offset: 0, length: 10, url: 'https://t.me/ComnCourseApp?start=_tgr_B2' }] } });
+    assert.match(lastText(101).text, /Сохранил/);
+    await botHandler.handleUpdate({ update_id: 4, message: { message_id: 4, chat: { id: 105, type: 'private' }, from: { id: 105, first_name: 'Е' }, photo: [{ file_id: 'x' }], caption: 'Заходи t.me/ComnCourseApp?ref=E5' } });
+    assert.equal(db.prepare('SELECT affiliate_link FROM users WHERE id = 105').get().affiliate_link, 'https://t.me/ComnCourseApp?start=_tgr_E5');
+
+    // Переслал чужое сообщение со ссылкой: не сохраняем. Ссылка на другого бота и чужая ссылка: объясняем
+    const fwd = { update_id: 5, message: { message_id: 5, chat: { id: 102, type: 'private' }, from: { id: 102, first_name: 'В' }, text: 'Заходи: t.me/ComnCourseApp?start=_tgr_OLD1', forward_origin: { type: 'user', date: now, sender_user: { id: 100, is_bot: false, first_name: 'Алекс' } } } };
+    await botHandler.handleUpdate(fwd);
+    assert.match(lastText(102).text, /из чужого сообщения/);
+    await botHandler.handleUpdate(msgFrom(102, 'https://t.me/OtherBot?start=_tgr_x1', 6));
+    assert.match(lastText(102).text, /другого бота.*@ComnCourseApp/s);
+    await botHandler.handleUpdate(msgFrom(102, 'https://t.me/ComnCourseApp?start=_tgr_OLD1', 7));
+    assert.match(lastText(102).text, /уже сохранил другой человек/);
+    assert.equal(db.prepare('SELECT affiliate_link FROM users WHERE id = 102').get().affiliate_link, null);
+    // Обычный текст без ссылки: приветствие, как раньше
+    await botHandler.handleUpdate(msgFrom(102, 'привет', 8));
+    assert.match(lastText(102).text, /Comn Course/);
+    assert.match(lastText(102).text, /\/earn/);
+
+    // Партнёр 103 ссылку не сохранял. По ней пришёл 200 и поднял анкету: Telegram показал партнёра,
+    // и бот сам сохранил 103 его ссылку. 104 ещё не открывал бота: ссылка появится, когда откроет
+    const p103 = client(port, { id: 103, first_name: 'Партнёр' });
+    await p103('GET', '/api/me');
+    await botHandler.handleUpdate(msgFrom(200, '/start _tgr_C3', 9));
+    await botHandler.handleUpdate(msgFrom(201, '/start _tgr_D4', 10));
+    const u200 = client(port, { id: 200, first_name: 'Друг' });
+    const u201 = client(port, { id: 201, first_name: 'Друг2' });
+    await u200('PUT', '/api/executor', { university: 'МГУ', subjects: ['Физика'] });
+    await u201('PUT', '/api/executor', { university: 'МГУ', subjects: ['Химия'] });
+    await payBump(env, u200, 200, 'ch_1', 50);
+    await payBump(env, u201, 201, 'ch_2', 100);
+    const tx = (id, uid, aff) => ({ id, amount: 40, date: now, source: { type: 'user', transaction_type: 'invoice_payment', user: { id: uid }, affiliate: { commission_per_mille: 200, ...aff } } });
+    stars.push(tx('ch_1', 200, { affiliate_user: { id: 103, is_bot: false, first_name: 'Партнёр' }, amount: 10 }), tx('ch_2', 201, { affiliate_user: { id: 104, is_bot: false, first_name: 'Новый' }, amount: 20 }));
+    sent.length = 0;
+    assert.equal(await app.syncStarTransactions(), 2);
+    assert.equal((await p103('GET', '/api/affiliate')).data.link, 'https://t.me/ComnCourseApp?start=_tgr_C3');
+    const note = lastText(103);
+    assert.match(note.text, /\+10 ⭐/);
+    assert.match(note.text, /ссылка теперь сохранена в приложении/);
+    const p104 = client(port, { id: 104, first_name: 'Новый' });
+    assert.equal((await p104('GET', '/api/affiliate')).data.link, 'https://t.me/ComnCourseApp?start=_tgr_D4');
+    sent.length = 0;
+    await botHandler.handleUpdate(msgFrom(104, '/earn', 11));
+    assert.match(lastText(104).text, /Твоя ссылка<\/b>\nhttps:\/\/t\.me\/ComnCourseApp\?start=_tgr_D4/);
+    // Свою сохранённую ссылку автоматическая не перебивает
+    stars.push(tx('ch_3', 200, { affiliate_user: { id: 100, is_bot: false, first_name: 'Алекс' }, amount: 5 }));
+    assert.equal((await aleks('GET', '/api/affiliate')).data.link, 'https://t.me/ComnCourseApp?start=_tgr_OLD1');
   } finally {
     server.close();
   }

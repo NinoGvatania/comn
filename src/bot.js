@@ -1,11 +1,20 @@
 import { escapeHtml, displayName } from './telegram.js';
-import { affiliateTerms, fmtNum, fromNano, monthsText, plural } from './affiliate.js';
+import { affiliateTerms, findAffiliateLinks, fmtNum, fromNano, monthsText, plural, SHARE_TEXT } from './affiliate.js';
 
 const PRODUCT_TITLES = { placement: 'размещение анкеты', bump: 'поднятие анкеты в топ', request_bump: 'поднятие запроса в топ' };
 
 export function createBotHandler({ db, bot, app, config, log = console }) {
   const isAdmin = (id) => config.adminIds.includes(id);
   const reply = (chatId, text, extra = {}) => bot.safe('sendMessage', { chat_id: chatId, text, parse_mode: 'HTML', link_preview_options: { is_disabled: true }, ...extra });
+  // Окно «Поделиться» в Telegram с партнёрской ссылкой и готовым текстом
+  const shareUrl = (link) => `https://t.me/share/url?url=${encodeURIComponent(link)}&text=${encodeURIComponent(SHARE_TEXT)}`;
+  const earnButton = () => (config.webappUrl ? [{ text: 'Мои приглашения', web_app: { url: `${config.webappUrl}/#earn` } }] : null);
+  // Текст сообщения с партнёрской ссылкой: в самом тексте, в подписи или под словом-ссылкой
+  const affiliateTextIn = (msg) => {
+    const hidden = [...(msg.entities || []), ...(msg.caption_entities || [])].filter((e) => e.type === 'text_link' && e.url).map((e) => e.url);
+    const all = [msg.text, msg.caption, ...hidden].filter(Boolean).join('\n');
+    return findAffiliateLinks(all).length ? all : null;
+  };
 
   async function handleUpdate(update) {
     try {
@@ -16,7 +25,11 @@ export function createBotHandler({ db, bot, app, config, log = console }) {
       app.upsertUser(msg.from);
       if (msg.successful_payment) return await onPaid(msg);
       if (typeof msg.text === 'string' && msg.text.startsWith('/')) return await onCommand(msg, { isNew });
-      if (msg.chat.type === 'private') return await onStart(msg);
+      if (msg.chat.type !== 'private') return;
+      // Прислали или переслали партнёрскую ссылку: запоминаем её как ссылку этого человека
+      const affText = affiliateTerms(config).enabled ? affiliateTextIn(msg) : null;
+      if (affText) return await onAffiliateLink(msg, affText);
+      return await onStart(msg);
     } catch (e) {
       log.error?.('[bot] update failed', e);
     }
@@ -47,25 +60,54 @@ export function createBotHandler({ db, bot, app, config, log = console }) {
     await reply(msg.chat.id, text, config.webappUrl ? { reply_markup: app.webAppButton('Открыть Comn Course') } : {});
   }
 
-  // Партнёрская программа Telegram: как получить ссылку и сколько платит Telegram
+  // Партнёрская программа Telegram: как получить ссылку и сколько платит Telegram.
+  // Если ссылка уже сохранена, показываем её и кнопку «Поделиться».
   async function onEarn(msg) {
     const t = affiliateTerms(config);
     if (!t.enabled) return reply(msg.chat.id, 'Партнёрская программа пока не запущена. Мы напишем, когда она заработает.');
     const botName = t.bot ? '@' + t.bot : 'бота';
+    const link = app.affiliateLinkOf(msg.from.id);
+    const how = link
+      ? `<b>Твоя ссылка</b>\n${escapeHtml(link)}\n\nОтправь её однокурсникам, в чат группы или в свой канал. Я напишу, когда по ней придёт новый человек и когда Telegram начислит звёзды.`
+      : `<b>Как получить ссылку</b>\n` +
+        `1. Открой профиль ${botName}: кнопка ниже или название бота вверху чата.\n` +
+        `2. Нажми «Партнёрская программа», затем «Участвовать». Если пункта нет, обнови Telegram.\n` +
+        `3. Скопируй ссылку и пришли её мне сюда, в чат. Я её запомню: в приложении ей можно будет поделиться в одно нажатие, и я буду писать о каждом приглашённом.\n` +
+        `4. Отправь ссылку однокурсникам, в чат группы или в свой канал.`;
     const text =
       `💫 <b>Зарабатывай звёзды с Comn Course</b>\n\n` +
       `Приглашай друзей по своей партнёрской ссылке. Когда приглашённый поднимает анкету или запрос в топ, Telegram сам переводит тебе <b>${fmtNum(t.percent)}%</b> его ставки. ` +
       `${t.months ? `Так ${monthsText(t.months)} с момента, как друг впервые открыл бота.` : 'Без ограничения по сроку.'} ` +
       `Например, друг поставил ${t.example.bid} ⭐, тебе придёт ${fmtNum(t.example.reward)} ⭐.\n\n` +
-      `<b>Как получить ссылку</b>\n` +
-      `1. Открой профиль ${botName}: кнопка ниже или название бота вверху чата.\n` +
-      `2. Нажми «Партнёрская программа», затем «Участвовать». Если пункта нет, обнови Telegram.\n` +
-      `3. Скопируй ссылку и отправь однокурсникам, в чат группы или в свой канал.\n\n` +
+      `${how}\n\n` +
       `Засчитываются только те, кто впервые открыл бота по твоей ссылке. Звёзды приходят на баланс Telegram (Настройки → Мои звёзды), потратить их можно через 21 день. Не рассылай ссылку незнакомым: за спам Telegram ограничивает аккаунт.`;
     const kb = [];
-    if (t.join_url) kb.push([{ text: '🔗 Получить ссылку', url: t.join_url }]);
-    if (config.webappUrl) kb.push([{ text: 'Мои приглашения', web_app: { url: `${config.webappUrl}/#earn` } }]);
+    if (link) kb.push([{ text: '📤 Поделиться ссылкой', url: shareUrl(link) }]);
+    else if (t.join_url) kb.push([{ text: '🔗 Получить ссылку', url: t.join_url }]);
+    if (earnButton()) kb.push(earnButton());
     return reply(msg.chat.id, text, kb.length ? { reply_markup: { inline_keyboard: kb } } : {});
+  }
+
+  // Человек прислал боту свою партнёрскую ссылку (вставил или переслал из профиля бота)
+  async function onAffiliateLink(msg, raw) {
+    // Пересланное сообщение другого человека: ссылка в нём, скорее всего, не его
+    const o = msg.forward_origin;
+    if (o?.type === 'user' && o.sender_user?.id !== msg.from.id) {
+      return reply(msg.chat.id, 'Это ссылка из чужого сообщения, сохранять её как твою не буду: звёзды по ней получает её владелец. Свою ссылку можно получить здесь: /earn');
+    }
+    let res;
+    try {
+      res = app.saveAffiliateLink(msg.from.id, raw);
+    } catch (e) {
+      if (!e.status) throw e;
+      return reply(msg.chat.id, escapeHtml(e.message));
+    }
+    const text = res.fresh
+      ? `✅ Сохранил твою партнёрскую ссылку:\n${escapeHtml(res.url)}\n\nТеперь в приложении ей можно поделиться в одно нажатие. Я напишу, когда по ней придёт новый человек и когда Telegram начислит звёзды.`
+      : `✅ Эта ссылка уже сохранена:\n${escapeHtml(res.url)}`;
+    const kb = [[{ text: '📤 Поделиться ссылкой', url: shareUrl(res.url) }]];
+    if (earnButton()) kb.push(earnButton());
+    return reply(msg.chat.id, text, { reply_markup: { inline_keyboard: kb } });
   }
 
   async function onCommand(msg, { isNew = false } = {}) {
@@ -166,11 +208,16 @@ export function createBotHandler({ db, bot, app, config, log = console }) {
 
   async function setup() {
     if (!config.botToken) return;
-    // Юзернейм нужен для ссылки на профиль бота (там вступают в партнёрскую программу)
-    if (!config.botUsername) {
-      const me = await bot.safe('getMe', {});
-      const username = me?.username || me?.active_usernames?.[0];
-      if (username) config.botUsername = username;
+    // Юзернейм бота берём у Telegram: по нему строятся ссылка на профиль (там вступают в партнёрскую
+    // программу) и проверка присланных партнёрских ссылок. BOT_USERNAME нужен, только если getMe недоступен.
+    const me = await bot.safe('getMe', {});
+    const names = [...new Set([me?.username, ...(me?.active_usernames || [])].filter((n) => typeof n === 'string' && n))];
+    if (names.length) {
+      if (config.botUsername && !names.some((n) => n.toLowerCase() === config.botUsername.toLowerCase())) {
+        log.warn?.(`[bot] BOT_USERNAME=${config.botUsername}, а Telegram отвечает @${names[0]}. Используем @${names[0]}`);
+      }
+      config.botUsername = names[0];
+      config.botAliases = names;
     }
     await bot.safe('setMyCommands', {
       commands: [

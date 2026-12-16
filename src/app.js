@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { validateInitData, escapeHtml, displayName, mention, chatUrl } from './telegram.js';
 import { CATEGORIES, UNIVERSITIES, UNIVERSITY_GROUPS, SUBJECTS, SUBJECT_GROUPS, WORK_TYPES } from './catalog.js';
 import { POINTS, LEGEND, DIAMOND, LEGEND_TOP, LEAGUES, seasonAt, prevSeason, rankByPoints, leagueInfo } from './leagues.js';
-import { AFF_PREFIX, isAffiliateParam, parseAffiliateLink, affiliateTerms, toNano, fromNano, fmtNum, SHARE_TEXT } from './affiliate.js';
+import { AFF_PREFIX, isAffiliateParam, findAffiliateLinks, affiliateTerms, toNano, fromNano, fmtNum, SHARE_TEXT } from './affiliate.js';
 
 const PUBLIC_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../public');
 const MIME = { '.woff2': 'font/woff2', '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon' };
@@ -271,6 +271,10 @@ export function createApp({ db, bot, config, log = console }) {
     const cur = q('SELECT owner_id, verified FROM affiliate_codes WHERE code = ?').get(code);
     if (cur && cur.owner_id !== ownerId && !verified) return false;
     if (cur && cur.owner_id === ownerId && (cur.verified || !verified)) return true;
+    // Telegram показал, что ссылка не того, кто её сохранил: убираем её у него, чтобы не раздавал чужую
+    if (cur && cur.owner_id !== ownerId && getUser(cur.owner_id)?.affiliate_link?.endsWith(`?start=${code}`)) {
+      q('UPDATE users SET affiliate_link = NULL WHERE id = ?').run(cur.owner_id);
+    }
     q(`INSERT INTO affiliate_codes (code, owner_id, verified, created_at) VALUES (?, ?, ?, ?)
        ON CONFLICT(code) DO UPDATE SET owner_id = excluded.owner_id, verified = excluded.verified`).run(code, ownerId, verified ? 1 : 0, now());
     // Все, кто пришёл по этой ссылке, приглашены её владельцем
@@ -295,6 +299,43 @@ export function createApp({ db, bot, config, log = console }) {
     return { percent: t.percent, months: t.months, earned: s.earned, invited: s.invited };
   };
 
+  // Ссылку партнёра можно узнать и без него: первое же начисление от Telegram подтверждает,
+  // чей код у приглашённого (см. applyStarTransaction). Если человек ещё не сохранил ссылку сам,
+  // сохраняем подтверждённую. Пустая строка в affiliate_link значит «удалил сам», её не трогаем.
+  const adoptAffiliateLink = (userId) => {
+    if (!config.botUsername) return null;
+    const code = q('SELECT code FROM affiliate_codes WHERE owner_id = ? AND verified = 1 ORDER BY created_at DESC LIMIT 1').get(userId)?.code;
+    if (!code) return null;
+    const url = `https://t.me/${config.botUsername}?start=${code}`;
+    return q('UPDATE users SET affiliate_link = ? WHERE id = ? AND affiliate_link IS NULL').run(url, userId).changes ? url : null;
+  };
+  const affiliateLinkOf = (userId) => getUser(userId)?.affiliate_link || adoptAffiliateLink(userId) || null;
+
+  // Ссылка на нашего бота? У бота может быть несколько юзернеймов (основной и купленные на Fragment)
+  const isOurBot = (name) => {
+    const ours = [config.botUsername, ...(config.botAliases || [])].filter(Boolean).map((n) => n.toLowerCase());
+    return !ours.length || ours.includes(String(name).toLowerCase());
+  };
+
+  // Сохранить партнёрскую ссылку из текста: из поля в приложении или из сообщения боту.
+  // Возвращает { url, fresh }, при ошибке бросает HttpError с текстом для человека.
+  const saveAffiliateLink = (userId, raw) => {
+    if (!affiliateTerms(config).enabled) throw bad('Партнёрская программа сейчас не работает');
+    const botName = config.botUsername;
+    const links = findAffiliateLinks(raw);
+    if (!links.length) throw bad(`Это не похоже на партнёрскую ссылку. Она выглядит так: t.me/${botName || 'бот'}?start=${AFF_PREFIX}…`);
+    const link = links.find((l) => isOurBot(l.bot));
+    if (!link) throw bad(`Это ссылка на другого бота. Нужна ссылка на @${botName}: открой его профиль и нажми «Партнёрская программа»`);
+    const url = `https://t.me/${botName || link.bot}?start=${link.param}`;
+    const fresh = getUser(userId)?.affiliate_link !== url;
+    // Не даём собирать чужие ссылки из публичных постов: неподтверждённых ссылок у одного человека не больше пяти
+    const claimed = q('SELECT COUNT(*) AS c FROM affiliate_codes WHERE owner_id = ? AND verified = 0 AND code != ?').get(userId, link.param).c;
+    if (claimed >= 5) throw new HttpError(429, 'Ты сохранил уже много разных ссылок. Если нужна ещё одна, напиши нам: /support');
+    if (!setAffiliateCode(link.param, userId)) throw new HttpError(409, 'Эту ссылку уже сохранил другой человек. Возьми свою в профиле бота: «Партнёрская программа»');
+    q('UPDATE users SET affiliate_link = ? WHERE id = ?').run(url, userId);
+    return { url, fresh };
+  };
+
   // Экран «Зарабатывай звёзды»
   const affiliateInfo = (user) => {
     const t = affiliateTerms(config);
@@ -302,7 +343,7 @@ export function createApp({ db, bot, config, log = console }) {
     const recent = q(`SELECT product, affiliate_nanostars AS nano, status, created_at FROM payments
                       WHERE affiliate_user_id = ? ORDER BY created_at DESC LIMIT 30`).all(user.id)
       .map((p) => ({ product: p.product, stars: fromNano(p.nano), refunded: p.status === 'refunded', created_at: p.created_at }));
-    return { ...t, link: user.affiliate_link || null, share_text: SHARE_TEXT, stats: affiliateStats(user.id), recent };
+    return { ...t, link: affiliateLinkOf(user.id), share_text: SHARE_TEXT, stats: affiliateStats(user.id), recent };
   };
 
   // ---------- API ----------
@@ -875,23 +916,13 @@ export function createApp({ db, bot, config, log = console }) {
   route('GET', '/api/affiliate', ({ user }) => affiliateInfo(user));
 
   // Сохранить свою партнёрскую ссылку (из профиля бота), чтобы делиться ей в одно нажатие
-  // и видеть, кто по ней пришёл. Пустая ссылка удаляет сохранённую.
+  // и видеть, кто по ней пришёл. То же самое бот делает со ссылкой, присланной ему в чат.
+  // Пустая ссылка удаляет сохранённую (пустая строка: подтверждённую от Telegram обратно не подставляем).
   route('PUT', '/api/affiliate', ({ user, body }) => {
     if (!affiliateTerms(config).enabled) throw bad('Партнёрская программа сейчас не работает');
     const raw = str(body.link, 500, 'Ссылка');
-    if (!raw) {
-      q('UPDATE users SET affiliate_link = NULL WHERE id = ?').run(user.id);
-      return affiliateInfo(getUser(user.id));
-    }
-    const botName = config.botUsername;
-    const link = parseAffiliateLink(raw);
-    if (!link) throw bad(`Это не похоже на партнёрскую ссылку. Она выглядит так: t.me/${botName || 'бот'}?start=${AFF_PREFIX}…`);
-    if (botName && link.bot.toLowerCase() !== botName.toLowerCase()) throw bad(`Это ссылка на другого бота. Нужна ссылка на @${botName}: открой его профиль и нажми «Партнёрская программа»`);
-    // Не даём собирать чужие ссылки из публичных постов: неподтверждённых ссылок у одного человека не больше пяти
-    const claimed = q('SELECT COUNT(*) AS c FROM affiliate_codes WHERE owner_id = ? AND verified = 0 AND code != ?').get(user.id, link.param).c;
-    if (claimed >= 5) throw new HttpError(429, 'Ты сохранил уже много разных ссылок. Если нужна ещё одна, напиши нам: /support');
-    if (!setAffiliateCode(link.param, user.id)) throw new HttpError(409, 'Эту ссылку уже сохранил другой человек. Возьми свою в профиле бота: «Партнёрская программа»');
-    q('UPDATE users SET affiliate_link = ? WHERE id = ?').run(`https://t.me/${botName || link.bot}?start=${link.param}`, user.id);
+    if (raw) saveAffiliateLink(user.id, raw);
+    else q("UPDATE users SET affiliate_link = '' WHERE id = ?").run(user.id);
     return affiliateInfo(getUser(user.id));
   });
 
@@ -934,13 +965,16 @@ export function createApp({ db, bot, config, log = console }) {
     q('UPDATE users SET referrer_id = ? WHERE id = ?').run(ownerId, p.user_id);
     const payer = getUser(p.user_id);
     if (isAffiliateParam(payer?.start_param)) setAffiliateCode(payer.start_param, ownerId, true);
+    // Теперь мы знаем ссылку партнёра: сохраняем её за него, если он ещё не вставил свою
+    const adopted = affUser && !affUser.is_bot ? adoptAffiliateLink(affUser.id) : null;
     // Сообщаем партнёру-человеку о свежем начислении (боту и каналу писать некуда)
     if (affUser && !affUser.is_bot && p.status === 'paid' && nano > 0 && p.created_at > t - 2 * DAY) {
       const what = p.product === 'request_bump' ? 'поднял запрос в топ' : 'поднял анкету в топ';
       const pct = aff.commission_per_mille ? ` ${fmtNum(aff.commission_per_mille / 10)}%` : '';
       notify(
         affUser.id,
-        `💫 <b>+${fmtNum(fromNano(nano))} ⭐</b> по партнёрской программе Comn Course\nПриглашённый тобой человек ${what}, и Telegram начислил тебе${pct} его ставки. Звёзды на твоём балансе: Настройки → Мои звёзды. Потратить их можно через 21 день.`,
+        `💫 <b>+${fmtNum(fromNano(nano))} ⭐</b> по партнёрской программе Comn Course\nПриглашённый тобой человек ${what}, и Telegram начислил тебе${pct} его ставки. Звёзды на твоём балансе: Настройки → Мои звёзды. Потратить их можно через 21 день.` +
+          (adopted ? `\n\nТвоя партнёрская ссылка теперь сохранена в приложении: делись ей в одно нажатие и смотри, кто по ней пришёл.` : ''),
         'earn',
         'Мои приглашения',
       );
@@ -1083,5 +1117,5 @@ export function createApp({ db, bot, config, log = console }) {
     return due.length;
   }
 
-  return { handleHttp, applyPayment, checkPromotion, tick, webhookSecret, upsertUser, getUser, notify, webAppButton, trackStart, syncStarTransactions };
+  return { handleHttp, applyPayment, checkPromotion, tick, webhookSecret, upsertUser, getUser, notify, webAppButton, trackStart, syncStarTransactions, saveAffiliateLink, affiliateLinkOf };
 }

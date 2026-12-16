@@ -32,8 +32,10 @@ export const config = {
     bumpPresets: (process.env.BUMP_PRESETS || '50,100,250,500,1000').split(',').map((s) => Number.parseInt(s, 10)).filter((n) => n > 0),
   },
   reviewAskAfterHours: int(process.env.REVIEW_ASK_AFTER_HOURS, 48),
-  // Юзернейм бота без @. Если не задан, бот узнаёт его сам через getMe при запуске.
+  // Юзернейм бота без @. При запуске бот всё равно спрашивает его у Telegram (getMe) и берёт оттуда,
+  // это значение нужно, только если getMe недоступен. botAliases: все активные юзернеймы бота.
   botUsername: (process.env.BOT_USERNAME || '').trim().replace(/^@/, ''),
+  botAliases: [],
   // Партнёрская программа Telegram: её запускает владелец бота в профиле бота
   // («Изменить» → «Партнёрская программа»), звёзды партнёрам платит Telegram.
   // Здесь те же процент и срок, чтобы бот и приложение показывали верные условия.
