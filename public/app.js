@@ -159,25 +159,47 @@ function closeSheet() {
 }
 
 // Выбор из списка: один или несколько вариантов, с поиском и своим значением
+// Поиск без учёта регистра и «ё»
+const norm = (t) => String(t).toLowerCase().replace(/ё/g, 'е');
+
 function pickFrom({ title, options, selected, multi = false, allowCustom = true, allowNone = false, onDone }) {
   let sel = new Set(multi ? selected || [] : selected ? [selected] : []);
   let filter = '';
+  // Для больших справочников (предметы, вузы) показываем группы, как на Автор24
+  const cat = state.me?.catalog;
+  const groups = cat && options === cat.subjects ? cat.subject_groups : cat && options === cat.universities ? cat.university_groups : null;
   const all = () => [...new Set([...options, ...sel])];
+  const big = options.length > 30;
   openSheet(
     title,
-    `<input type="search" placeholder="Поиск или своё значение" data-q style="margin-bottom:10px" />
-     <div class="opt-list" data-list></div>
-     <div style="margin-top:12px" class="row">${allowNone ? '<button class="btn soft grow" data-none>Любой</button>' : ''}${multi ? '<button class="btn grow" data-done>Готово</button>' : ''}</div>`,
+    `<div class="pick-search"><input type="search" placeholder="${allowCustom ? 'Поиск или своё значение' : 'Поиск'}" data-q /></div>
+     <div data-list></div>
+     ${allowNone || multi ? `<div class="row pick-foot">${allowNone ? '<button class="btn soft grow" data-none>Любой</button>' : ''}${multi ? '<button class="btn grow" data-done>Готово</button>' : ''}</div>` : ''}`,
     (sheet) => {
       const list = sheet.querySelector('[data-list]');
+      const btn = (o) => `<button data-v="${esc(o)}" class="${sel.has(o) ? 'on' : ''}"><span>${esc(o)}</span><span class="check"></span></button>`;
+      const block = (head, items) => (items.length ? `${head ? `<div class="opt-head">${esc(head)}</div>` : ''}<div class="opt-list">${items.map(btn).join('')}</div>` : '');
       const draw = () => {
-        const f = filter.toLowerCase();
-        const items = all().filter((o) => !f || o.toLowerCase().includes(f));
-        const custom = allowCustom && filter && !all().some((o) => o.toLowerCase() === f) ? `<button data-v="${esc(filter)}"><span>Добавить «${esc(filter)}»</span><span>＋</span></button>` : '';
-        list.innerHTML = items.map((o) => `<button data-v="${esc(o)}" class="${sel.has(o) ? 'on' : ''}"><span>${esc(o)}</span><span class="check"></span></button>`).join('') + custom || '<div class="empty">Ничего не найдено</div>';
+        const f = norm(filter);
+        if (!f) {
+          const picked = [...sel];
+          if (groups) {
+            list.innerHTML = (picked.length ? block('Выбрано', picked) : '') + groups.map((g) => block(g.title, g.items)).join('');
+          } else if (big && picked.length) {
+            list.innerHTML = block('Выбрано', picked) + block('Все', options.filter((o) => !sel.has(o)));
+          } else {
+            list.innerHTML = block('', all());
+          }
+          return;
+        }
+        // Сначала то, что начинается с запроса, потом совпадения в середине
+        const hits = all().filter((o) => norm(o).includes(f));
+        hits.sort((a, b) => Number(!norm(a).startsWith(f)) - Number(!norm(b).startsWith(f)));
+        const custom = allowCustom && !all().some((o) => norm(o) === f) ? `<div class="opt-list"><button data-v="${esc(filter)}"><span>Добавить «${esc(filter)}»</span><span>＋</span></button></div>` : '';
+        list.innerHTML = block('', hits) + custom || '<div class="empty">Ничего не найдено</div>';
       };
       draw();
-      sheet.querySelector('[data-q]').addEventListener('input', (e) => ((filter = e.target.value.trim()), draw()));
+      sheet.querySelector('[data-q]').addEventListener('input', (e) => ((filter = e.target.value.trim()), draw(), (sheet.scrollTop = 0)));
       list.addEventListener('click', (e) => {
         const b = e.target.closest('button[data-v]');
         if (!b) return;

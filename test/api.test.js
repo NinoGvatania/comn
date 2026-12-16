@@ -47,6 +47,17 @@ test('initData: подпись проверяется, подделка откл
   assert.equal(validateInitData(init.replace('first_name', 'first_namf'), TOKEN), null);
 });
 
+test('справочники: предметы и вузы по группам, без повторов', async () => {
+  const { SUBJECTS, SUBJECT_GROUPS, UNIVERSITIES, UNIVERSITY_GROUPS } = await import('../src/catalog.js');
+  for (const [flat, groups] of [[SUBJECTS, SUBJECT_GROUPS], [UNIVERSITIES, UNIVERSITY_GROUPS]]) {
+    assert.ok(flat.length > 100);
+    assert.equal(new Set(flat).size, flat.length);
+    assert.deepEqual(flat, groups.flatMap((g) => g.items));
+    for (const g of groups) assert.ok(g.title && g.items.length);
+  }
+  assert.deepEqual(SUBJECT_GROUPS.map((g) => g.title), ['Технические', 'Экономические', 'Естественные', 'Гуманитарные']);
+});
+
 test('полный сценарий: запрос → отклик → контакт → отзывы → оплата', async () => {
   const { db, sent, app, botHandler, server, port } = await setup();
   try {
