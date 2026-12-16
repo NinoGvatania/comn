@@ -28,19 +28,30 @@ const avatar = (u, cls = '') => {
   return `<div class="avatar ${cls}" style="background:${COLORS[Math.abs(u?.id || 0) % COLORS.length]}">${esc(letter)}</div>`;
 };
 const stars = (n) => `<span class="stars">${'★'.repeat(Math.round(n))}${'☆'.repeat(5 - Math.round(n))}</span>`;
-// Статус: «Новичка» в списках не показываем, чтобы не шуметь
-const levelBadge = (l) => (l && l.rank > 0 ? `<span class="badge lvl lvl-${l.key}">${l.emoji} ${esc(l.title)}</span>` : '');
-const levelNeed = (n) =>
-  [
-    n.need.contacts ? `ещё ${n.need.contacts} ${plural(n.need.contacts, 'человек нажмёт', 'человека нажмут', 'человек нажмут')} «Написать»` : '',
-    n.need.reviews ? `ещё ${n.need.reviews} ${plural(n.need.reviews, 'отзыв', 'отзыва', 'отзывов')}` : '',
-    n.need.avg ? `рейтинг от ${n.need.avg}` : '',
-  ].filter(Boolean).join(', ');
-const levelCard = (l, label) =>
-  l
-    ? `<div class="card level-card"><div class="row between"><span class="sub">${label}</span><span class="badge lvl lvl-${l.key}">${l.emoji} ${esc(l.title)}</span></div>
-      <div class="sub" style="margin-top:8px">${l.next ? `До ${l.next.emoji} «${esc(l.next.title)}»: ${levelNeed(l.next)}.` : 'Высший статус. Так держать!'}</div></div>`
-    : '';
+// Лига исполнителя. Бронзу (стартовую) в списках не показываем, чтобы не шуметь
+const leagueBadge = (l, all = false) => (l && (all || l.rank > 0) ? `<span class="badge lvl lvl-${l.key}">${l.emoji} ${esc(l.title)}</span>` : '');
+const leagueCard = (l) => {
+  if (!l) return '';
+  const pts = (n) => `${n} ${plural(n, 'очко', 'очка', 'очков')}`;
+  const next = !l.next
+    ? `Ты в топ-10 своего вуза. Удержи место до конца сезона.`
+    : l.next.need_top
+      ? `До ${l.next.emoji} ${esc(l.next.title)}: ${l.next.need_points ? `ещё ${pts(l.next.need_points)} и ` : ''}войти в топ-${l.next.need_top} вуза.`
+      : `До ${l.next.emoji} ${esc(l.next.title)}: ещё ${pts(l.next.need_points)}.`;
+  return `<div class="card level-card">
+    <div class="row between"><span class="sub">Лига исполнителя</span>${leagueBadge(l, true)}</div>
+    <div class="row" style="gap:16px;margin-top:10px">
+      <div><div class="title" style="font-size:22px">${l.points}</div><div class="sub">${plural(l.points, 'очко', 'очка', 'очков')} в сезоне</div></div>
+      ${l.place ? `<div><div class="title" style="font-size:22px">${l.place}</div><div class="sub">место в вузе</div></div>` : ''}
+    </div>
+    <div style="margin-top:10px">${next}</div>
+    <details style="margin-top:8px"><summary class="sub">Как это работает</summary><div class="sub" style="margin-top:6px">
+      +3 очка за каждого нового человека, который нажал «Написать» в этом сезоне.<br>+5 за отзыв на 5★, −5 за отзыв на 1–2★.<br>
+      Лиги: 🥉 Бронза, 🥈 Серебро (15), 🥇 Золото (40), 💠 Платина (80), 💎 Алмаз (150). 👑 Легенда: топ-10 вуза среди Алмазов.<br>
+      Сезон: ${esc(l.season.title)}, до ${fmtDate(l.season.ends_at - 1)}. В новом сезоне очки обнуляются, а лига опускается на одну.
+    </div></details>
+  </div>`;
+};
 const ratingLine = (r, empty = 'нет отзывов') =>
   r?.count ? `<span class="rating">★ <b>${r.avg}</b> · ${r.count} ${plural(r.count, 'отзыв', 'отзыва', 'отзывов')}</span>` : `<span class="rating">${empty}</span>`;
 const haptic = (t = 'light') => tg?.HapticFeedback?.impactOccurred?.(t);
@@ -686,7 +697,7 @@ async function renderRequest([, id], alive) {
           ? resp
               .map(
                 (x) => `<div class="card">
-          <div class="row tap" data-href="user/${x.executor.id}">${avatar(x.executor)}<div class="grow"><div class="title ellipsis">${esc(x.executor.name)}</div>${ratingLine(x.executor.rating, 'новый исполнитель')} ${levelBadge(x.executor.level)}<div class="sub ellipsis">${esc(x.executor.profile?.university || '')}</div></div>${x.price ? `<b>${x.price} ₽</b>` : ''}</div>
+          <div class="row tap" data-href="user/${x.executor.id}">${avatar(x.executor)}<div class="grow"><div class="title ellipsis">${esc(x.executor.name)}</div>${ratingLine(x.executor.rating, 'новый исполнитель')} ${leagueBadge(x.executor.league)}<div class="sub ellipsis">${esc(x.executor.profile?.university || '')}</div></div>${x.price ? `<b>${x.price} ₽</b>` : ''}</div>
           <div style="white-space:pre-wrap;margin:10px 0">${esc(x.message)}</div>${x.updated_at ? `<div class="sub" style="margin:-4px 0 10px">изменён ${ago(x.updated_at)}</div>` : ''}
           <div class="row"><button class="btn small grow" data-contact="${x.executor.id}">Написать в Telegram</button><button class="btn small soft" data-href="user/${x.executor.id}">Профиль</button></div>
           ${data.chosen_executor_id === x.executor.id ? '<div class="badge ok" style="margin-top:8px">Выбран исполнителем</div>' : ''}
@@ -759,7 +770,7 @@ async function renderRequest([, id], alive) {
     action = responseForm(null);
   }
   $app.innerHTML = `${info}
-    <div class="card tap" data-href="user/${c.id}" style="margin-top:10px"><div class="row">${avatar(c)}<div class="grow"><div class="title ellipsis">${esc(c.name)}</div><div class="sub">заказчик · ${ratingLine(c.rating, 'новый заказчик')}</div>${c.level?.rank ? `<div style="margin-top:4px">${levelBadge(c.level)}</div>` : ''}</div><span class="muted">›</span></div></div>
+    <div class="card tap" data-href="user/${c.id}" style="margin-top:10px"><div class="row">${avatar(c)}<div class="grow"><div class="title ellipsis">${esc(c.name)}</div><div class="sub">заказчик · ${ratingLine(c.rating, 'новый заказчик')}</div></div><span class="muted">›</span></div></div>
     <div style="margin-top:12px">${action}</div>`;
   $app.querySelector('[data-contact]')?.addEventListener('click', () => contact(c.id, r.id));
   $app.querySelector('[data-edit-resp]')?.addEventListener('click', () => ((state.editResponse = r.id), router()));
@@ -784,7 +795,7 @@ async function renderRequest([, id], alive) {
 
 const executorCard = (x) => `
   <div class="card tap" data-href="user/${x.user.id}">
-    <div class="row">${avatar(x.user)}<div class="grow"><div class="title ellipsis">${esc(x.user.name)}</div>${ratingLine(x.rating, 'новый исполнитель')}</div>${levelBadge(x.level)}${x.executor.is_bumped ? '<span class="badge top">🔥 Топ</span>' : ''}${x.is_favorite !== undefined && x.user.id !== state.me.user.id ? favBtn('executor', x.user.id, x.is_favorite) : ''}</div>
+    <div class="row">${avatar(x.user)}<div class="grow"><div class="title ellipsis">${esc(x.user.name)}</div>${ratingLine(x.rating, 'новый исполнитель')}</div>${leagueBadge(x.league)}${x.executor.is_bumped ? '<span class="badge top">🔥 Топ</span>' : ''}${x.is_favorite !== undefined && x.user.id !== state.me.user.id ? favBtn('executor', x.user.id, x.is_favorite) : ''}</div>
     <div class="sub" style="margin:8px 0">${esc(x.executor.university)}</div>
     <div class="chips">${x.executor.subjects.slice(0, 6).map((s) => `<span class="chip">${esc(s)}</span>`).join('')}${x.executor.subjects.length > 6 ? `<span class="chip">+${x.executor.subjects.length - 6}</span>` : ''}</div>
     ${x.executor.about ? `<div class="sub" style="margin-top:8px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden">${esc(x.executor.about)}</div>` : ''}
@@ -882,7 +893,7 @@ async function renderUser([, id, review], alive) {
   $app.innerHTML = `
     <div class="profile-head">${avatar(u, 'lg')}<div class="name">${esc(u.name)}</div>
       ${u.username ? `<div class="sub">@${esc(u.username)}</div>` : ''}
-      <div class="chips" style="margin-top:6px;justify-content:center">${ex?.is_bumped ? '<span class="badge top">🔥 Топ</span>' : ''}${ex ? '<span class="badge">Исполнитель</span>' : ''}${levelBadge(d.levels?.executor)}${d.levels?.customer?.rank ? levelBadge(d.levels.customer) : ''}</div>
+      <div class="chips" style="margin-top:6px;justify-content:center">${ex?.is_bumped ? '<span class="badge top">🔥 Топ</span>' : ''}${ex ? '<span class="badge">Исполнитель</span>' : ''}${leagueBadge(d.league)}</div>
       ${ex && !d.is_me ? `<div class="fav-corner">${favBtn('executor', u.id, d.is_favorite)}</div>` : ''}</div>
     <div class="stat-row" style="margin-top:12px">
       <div class="stat"><div class="num">${d.ratings.executor.avg ?? '—'}</div><div class="lbl">как исполнитель · ${d.ratings.executor.count} ${plural(d.ratings.executor.count, 'отзыв', 'отзыва', 'отзывов')}</div></div>
@@ -936,7 +947,7 @@ async function renderProfile(_, alive) {
       <div class="stat tap" data-href="user/${u.id}"><div class="num">${me.ratings.executor.avg ?? '—'}</div><div class="lbl">рейтинг исполнителя · ${me.ratings.executor.count}</div></div>
       <div class="stat tap" data-href="user/${u.id}"><div class="num">${me.ratings.customer.avg ?? '—'}</div><div class="lbl">рейтинг заказчика · ${me.ratings.customer.count}</div></div>
     </div>
-    <div class="stack" style="margin-bottom:10px">${levelCard(me.levels?.executor, 'Статус исполнителя')}${levelCard(me.levels?.customer, 'Статус заказчика')}</div>
+    ${me.league ? `<div style="margin-bottom:10px">${leagueCard(me.league)}</div>` : ''}
     ${ex ? `<div class="stat" style="margin-bottom:10px"><div class="num">${me.stats.contacts}</div><div class="lbl">${plural(me.stats.contacts, 'человек нажал', 'человека нажали', 'человек нажали')} «Написать» в твоей анкете</div></div>` : ''}
     ${execBlock}
     <h2>Ещё</h2>

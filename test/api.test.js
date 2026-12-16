@@ -372,57 +372,85 @@ test('редактирование запроса и отклика, избра�
   }
 });
 
-test('статусы: растут от уникальных контактов и отзывов, накрутка с одного аккаунта не работает', async () => {
-  const { levelFor, EXECUTOR_LEVELS } = await import('../src/levels.js');
-  assert.equal(levelFor(EXECUTOR_LEVELS, { contacts: 0, reviews: 0, avg: null }).key, 'newbie');
-  assert.equal(levelFor(EXECUTOR_LEVELS, { contacts: 3, reviews: 1, avg: 5 }).key, 'verified');
-  assert.equal(levelFor(EXECUTOR_LEVELS, { contacts: 50, reviews: 20, avg: 3.9 }).key, 'newbie', 'без рейтинга статус не растёт');
-  assert.equal(levelFor(EXECUTOR_LEVELS, { contacts: 50, reviews: 20, avg: 4.6 }).key, 'reliable');
-  assert.equal(levelFor(EXECUTOR_LEVELS, { contacts: 30, reviews: 15, avg: 4.8 }).next, null);
+test('сезоны: границы по сессиям', async () => {
+  const { seasonAt, prevSeason } = await import('../src/leagues.js');
+  const msk = (iso) => Date.parse(iso + '+03:00') / 1000;
+  assert.equal(seasonAt(msk('2026-12-16T12:00:00')).id, '2026-winter');
+  assert.equal(seasonAt(msk('2027-01-31T23:59:00')).id, '2026-winter');
+  assert.equal(seasonAt(msk('2027-02-01T00:00:00')).id, '2027-summer');
+  assert.equal(seasonAt(msk('2027-08-01T00:00:00')).id, '2027-winter');
+  assert.equal(prevSeason(seasonAt(msk('2026-12-16T12:00:00'))).id, '2026-summer');
+  assert.equal(seasonAt(msk('2026-12-16T12:00:00')).end, msk('2027-02-01T00:00:00'));
+});
 
+test('лиги: очки за уникальные контакты и отзывы на 5★, откат на одну лигу, Легенда = топ-10 вуза', async () => {
   const { db, sent, server, port } = await setup();
   try {
     const exec = client(port, { id: 20, first_name: 'Петя', username: 'petya' });
     await exec('PUT', '/api/executor', { university: 'НИУ ВШЭ', subjects: ['Физика'] });
     let r = await exec('GET', '/api/me');
-    assert.equal(r.data.levels.executor.key, 'newbie');
-    assert.deepEqual(r.data.levels.executor.next.need, { contacts: 3, reviews: 1, avg: 4 });
+    assert.equal(r.data.league.key, 'bronze');
+    assert.equal(r.data.league.points, 0);
+    assert.equal(r.data.league.next.need_points, 15);
 
-    // Один и тот же человек жмёт «Написать» много раз — это один контакт
+    // Один и тот же человек жмёт «Написать» много раз — это один контакт (+3)
     const c1 = client(port, { id: 11, first_name: 'А' });
     for (let i = 0; i < 3; i++) await c1('POST', '/api/contact', { user_id: 20 });
     db.prepare('UPDATE contacts SET created_at = created_at - 7200').run();
     await c1('POST', '/api/contact', { user_id: 20 });
-    // Повторный отзыв от того же человека перезаписывает старый
+    // Отзыв от одного человека один, повторный перезаписывает (+5)
     await c1('POST', '/api/reviews', { target_id: 20, role: 'executor', rating: 5 });
     await c1('POST', '/api/reviews', { target_id: 20, role: 'executor', rating: 5, text: 'ещё раз' });
     r = await exec('GET', '/api/me');
-    assert.equal(r.data.levels.executor.key, 'newbie');
-    assert.deepEqual(r.data.levels.executor.next.need, { contacts: 2, reviews: 0, avg: null });
+    assert.equal(r.data.league.points, 8);
 
     await client(port, { id: 12, first_name: 'Б' })('POST', '/api/contact', { user_id: 20 });
     sent.length = 0;
-    await client(port, { id: 13, first_name: 'В' })('POST', '/api/contact', { user_id: 20 });
-    assert.ok(sent.some((s) => s.body?.chat_id === 20 && /Новый статус/.test(s.body.text)), 'поздравили с новым статусом');
+    const c3 = client(port, { id: 13, first_name: 'В' });
+    await c3('POST', '/api/contact', { user_id: 20 });
+    await c3('POST', '/api/reviews', { target_id: 20, role: 'executor', rating: 5 });
     r = await exec('GET', '/api/me');
-    assert.equal(r.data.levels.executor.key, 'verified');
+    assert.equal(r.data.league.points, 19);
+    assert.equal(r.data.league.key, 'silver');
+    assert.ok(sent.some((s) => s.body?.chat_id === 20 && /Новая лига/.test(s.body.text)), 'поздравили с новой лигой');
 
-    // Статус виден в каталоге и в профиле
+    // Лига видна в каталоге и в профиле; у заказчиков лиг нет
     r = await c1('GET', '/api/executors');
-    assert.equal(r.data.items[0].level.key, 'verified');
+    assert.equal(r.data.items[0].league.key, 'silver');
     r = await c1('GET', '/api/users/20');
-    assert.equal(r.data.levels.executor.key, 'verified');
+    assert.equal(r.data.league.key, 'silver');
+    r = await c1('GET', '/api/me');
+    assert.equal(r.data.league, null);
 
-    // Контакты от заблокированных не считаются
+    // Плохой отзыв отнимает очки, заблокированные не считаются
+    await client(port, { id: 12, first_name: 'Б' })('POST', '/api/reviews', { target_id: 20, role: 'executor', rating: 1 });
     db.prepare('UPDATE users SET is_banned = 1 WHERE id = 13').run();
     r = await exec('GET', '/api/me');
-    assert.equal(r.data.levels.executor.key, 'newbie');
+    assert.equal(r.data.league.points, 6, '19 − 5 (плохой отзыв) − 3 − 5 (заблокированный)');
 
-    // Статус заказчика — по отзывам о нём как о заказчике
-    await exec('POST', '/api/reviews', { target_id: 11, role: 'customer', rating: 5 });
-    r = await c1('GET', '/api/me');
-    assert.equal(r.data.levels.customer.key, 'verified');
-    assert.equal(r.data.levels.executor, null, 'без анкеты нет статуса исполнителя');
+    // Новый сезон: всё сдвигаем на полгода назад. Прошлый сезон закончился Золотом → сейчас Серебро
+    const half = 200 * 86400;
+    db.prepare('UPDATE users SET is_banned = 0').run();
+    for (let i = 14; i < 24; i++) await client(port, { id: i, first_name: 'Г' + i })('POST', '/api/contact', { user_id: 20 });
+    db.prepare('UPDATE contacts SET created_at = created_at - ?').run(half);
+    db.prepare('UPDATE reviews SET created_at = created_at - ?').run(half);
+    db.prepare('UPDATE executor_profiles SET created_at = created_at - ?').run(half);
+    r = await exec('GET', '/api/me');
+    assert.equal(r.data.league.points, 0);
+    assert.equal(r.data.league.key, 'silver', 'было Золото (44 очка), в новом сезоне на одну ниже');
+    assert.equal(r.data.league.carried, true);
+
+    // Легенда: топ-10 вуза среди набравших очки Алмаза
+    const ins = db.prepare(`INSERT INTO reviews (author_id, target_id, role, rating, text, created_at, updated_at) VALUES (?, 20, ?, 5, '', ?, ?)`);
+    const t = Math.floor(Date.now() / 1000);
+    for (let i = 100; i < 130; i++) {
+      db.prepare('INSERT INTO users (id, first_name, created_at, last_seen_at) VALUES (?, ?, ?, ?)').run(i, 'Ф' + i, t, t);
+      ins.run(i, 'executor', t, t);
+    }
+    r = await exec('GET', '/api/me');
+    assert.equal(r.data.league.points, 150);
+    assert.equal(r.data.league.key, 'legend');
+    assert.equal(r.data.league.place, 1);
   } finally {
     server.close();
   }
