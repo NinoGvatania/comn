@@ -276,8 +276,9 @@ export function createApp({ db, bot, config, log = console }) {
         items: q(`${REQ_SELECT} JOIN responses me ON me.request_id = rq.id AND me.executor_id = ? ORDER BY me.created_at DESC LIMIT 100`).all(user.id).map(requestRow),
       };
     }
-    const where = ["rq.status = 'open'", 'rq.customer_id != ?', 'u.is_banned = 0'];
-    const args = [user.id];
+    // Свои запросы тоже видны в ленте, с пометкой is_mine
+    const where = ["rq.status = 'open'", 'u.is_banned = 0'];
+    const args = [];
     for (const k of ['university', 'subject', 'category', 'work_type']) {
       if (query[k]) (where.push(`rq.${k} = ?`), args.push(String(query[k])));
     }
@@ -289,7 +290,7 @@ export function createApp({ db, bot, config, log = console }) {
     const rows = q(`${REQ_SELECT} WHERE ${where.join(' AND ')} ORDER BY (rq.bumped_until > ${now()}) DESC, rq.created_at DESC, rq.id DESC LIMIT 100`).all(...args);
     const mineResp = new Set(q('SELECT request_id FROM responses WHERE executor_id = ?').all(user.id).map((r) => r.request_id));
     const favs = favSet(user.id, 'request');
-    return { items: rows.map((r) => ({ ...requestRow(r), i_responded: mineResp.has(r.id), is_favorite: favs.has(r.id) })) };
+    return { items: rows.map((r) => (r.customer_id === user.id ? { ...requestRow(r), is_mine: true } : { ...requestRow(r), i_responded: mineResp.has(r.id), is_favorite: favs.has(r.id) })) };
   });
 
   const requestFields = (body) => {

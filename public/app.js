@@ -419,7 +419,7 @@ const requestCard = (r, { showCustomer = true } = {}) => `
     <div class="req-meta">${[r.university, r.deadline ? 'срок: ' + r.deadline : '', r.work_type].filter(Boolean).map(esc).join(' · ')}</div>
     <div class="row between req-bottom">
       ${showCustomer && r.customer ? `<div class="row grow" style="gap:8px">${avatar(r.customer, 'sm')}<span class="ellipsis sub">${esc(r.customer.name)}</span></div>` : `<span class="${r.status === 'open' ? 'badge ok' : 'badge grey'}">${r.status === 'open' ? 'открыт' : 'закрыт'}</span>`}
-      ${showCustomer ? (r.i_responded ? '<span class="sub">✓ ты откликнулся</span>' : r.budget ? `<b class="price">до ${r.budget} ₽</b>` : '<span class="sub">договорная</span>') : `<b class="price">${r.responses_count} ${plural(r.responses_count, 'отклик', 'отклика', 'откликов')}</b>`}
+      ${showCustomer && r.is_mine ? `<span class="row" style="gap:8px;flex:none"><span class="badge mine">ваш запрос</span><b class="price">${r.responses_count} ${plural(r.responses_count, 'отклик', 'отклика', 'откликов')}</b></span>` : showCustomer ? (r.i_responded ? '<span class="sub">✓ ты откликнулся</span>' : r.budget ? `<b class="price">до ${r.budget} ₽</b>` : '<span class="sub">договорная</span>') : `<b class="price">${r.responses_count} ${plural(r.responses_count, 'отклик', 'отклика', 'откликов')}</b>`}
     </div>
   </div>`;
 
