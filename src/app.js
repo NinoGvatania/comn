@@ -1,0 +1,576 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import { fileURLToPath } from 'node:url';
+import { validateInitData, escapeHtml, displayName, mention } from './telegram.js';
+import { CATEGORIES, UNIVERSITIES, SUBJECTS, WORK_TYPES } from './catalog.js';
+
+const PUBLIC_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../public');
+const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon' };
+
+const now = () => Math.floor(Date.now() / 1000);
+const DAY = 86400;
+
+class HttpError extends Error {
+  constructor(status, message) {
+    super(message);
+    this.status = status;
+  }
+}
+const bad = (msg) => new HttpError(400, msg);
+
+const str = (v, max, name, { required = false } = {}) => {
+  const s = (v ?? '').toString().trim();
+  if (required && !s) throw bad(`Заполни поле «${name}»`);
+  if (s.length > max) throw bad(`Поле «${name}» длиннее ${max} символов`);
+  return s;
+};
+const optInt = (v, name) => {
+  if (v === undefined || v === null || v === '') return null;
+  const n = Number(v);
+  if (!Number.isInteger(n) || n < 0 || n > 10_000_000) throw bad(`Неверное значение «${name}»`);
+  return n;
+};
+const strList = (v, maxItems, name) => {
+  if (!Array.isArray(v)) return [];
+  const list = [...new Set(v.map((x) => String(x).trim()).filter(Boolean))];
+  if (list.length > maxItems) throw bad(`В поле «${name}» не больше ${maxItems} пунктов`);
+  if (list.some((x) => x.length > 60)) throw bad(`Слишком длинное значение в «${name}»`);
+  return list;
+};
+
+export function createApp({ db, bot, config, log = console }) {
+  const q = (sql) => db.prepare(sql);
+
+  // ---------- пользователи ----------
+  const upsertUser = (u) => {
+    const t = now();
+    q(`INSERT INTO users (id, username, first_name, last_name, photo_url, created_at, last_seen_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(id) DO UPDATE SET username=excluded.username, first_name=excluded.first_name,
+         last_name=excluded.last_name, photo_url=COALESCE(excluded.photo_url, users.photo_url), last_seen_at=excluded.last_seen_at`).run(
+      u.id, u.username || null, u.first_name || '', u.last_name || '', u.photo_url || null, t, t,
+    );
+    return q('SELECT * FROM users WHERE id = ?').get(u.id);
+  };
+  const getUser = (id) => q('SELECT * FROM users WHERE id = ?').get(id);
+
+  const ratingOf = (userId, role) => {
+    const r = q('SELECT COUNT(*) AS count, AVG(rating) AS avg FROM reviews WHERE target_id = ? AND role = ?').get(userId, role);
+    return { count: r.count, avg: r.count ? Math.round(r.avg * 10) / 10 : null };
+  };
+  const contactsCount = (userId) => q('SELECT COUNT(DISTINCT from_user) AS c FROM contacts WHERE to_user = ?').get(userId).c;
+
+  const publicUser = (u) => u && {
+    id: u.id,
+    name: displayName(u),
+    username: u.username,
+    photo_url: u.photo_url,
+    has_username: !!u.username,
+  };
+
+  const executorRow = (p, t = now()) => p && {
+    university: p.university,
+    subjects: JSON.parse(p.subjects),
+    work_types: JSON.parse(p.work_types),
+    about: p.about,
+    price_from: p.price_from,
+    notify_new: !!p.notify_new,
+    published_until: p.published_until,
+    bumped_until: p.bumped_until,
+    is_published: p.published_until > t,
+    is_bumped: p.bumped_until > t,
+  };
+  const getExecutor = (userId) => q('SELECT * FROM executor_profiles WHERE user_id = ?').get(userId);
+
+  // Связаны ли двое через отклик или нажатие «Написать»: только тогда можно оставить отзыв
+  const areConnected = (a, b) => {
+    const c = q('SELECT 1 FROM contacts WHERE (from_user = ? AND to_user = ?) OR (from_user = ? AND to_user = ?) LIMIT 1').get(a, b, b, a);
+    if (c) return true;
+    const r = q(`SELECT 1 FROM responses r JOIN requests rq ON rq.id = r.request_id
+                 WHERE (r.executor_id = ? AND rq.customer_id = ?) OR (r.executor_id = ? AND rq.customer_id = ?) LIMIT 1`).get(a, b, b, a);
+    return !!r;
+  };
+
+  const webAppButton = (text, hash = '') => ({
+    inline_keyboard: [[{ text, web_app: { url: `${config.webappUrl}/${hash ? '#' + hash : ''}` } }]],
+  });
+
+  const notify = (chatId, text, hash, buttonText = 'Открыть') =>
+    bot.safe('sendMessage', {
+      chat_id: chatId,
+      text,
+      parse_mode: 'HTML',
+      link_preview_options: { is_disabled: true },
+      ...(config.webappUrl ? { reply_markup: webAppButton(buttonText, hash) } : {}),
+    });
+
+  // ---------- аутентификация ----------
+  const auth = (req) => {
+    const header = req.headers['authorization'] || '';
+    const initData = header.startsWith('tma ') ? header.slice(4) : '';
+    let tgUser = null;
+    if (initData) tgUser = validateInitData(initData, config.botToken)?.user;
+    if (!tgUser && config.devAuth) {
+      const devId = Number(req.headers['x-dev-user'] || 1);
+      tgUser = { id: devId, first_name: `Тест ${devId}`, username: `test${devId}` };
+    }
+    if (!tgUser) throw new HttpError(401, 'Открой приложение из Telegram');
+    const user = upsertUser(tgUser);
+    if (user.is_banned) throw new HttpError(403, 'Аккаунт заблокирован');
+    return user;
+  };
+
+  // ---------- API ----------
+  const routes = [];
+  const route = (method, pattern, handler) => {
+    const keys = [];
+    const re = new RegExp('^' + pattern.replace(/:(\w+)/g, (_, k) => (keys.push(k), '(\\d+)')) + '$');
+    routes.push({ method, re, keys, handler });
+  };
+
+  route('GET', '/api/me', ({ user }) => {
+    const ex = getExecutor(user.id);
+    return {
+      user: { ...publicUser(user), university: user.university },
+      executor: executorRow(ex),
+      ratings: { executor: ratingOf(user.id, 'executor'), customer: ratingOf(user.id, 'customer') },
+      stats: { contacts: contactsCount(user.id) },
+      config: {
+        prices: config.prices,
+        trial_available: !ex || !ex.trial_used,
+        is_admin: config.adminIds.includes(user.id),
+      },
+      catalog: { categories: CATEGORIES, universities: UNIVERSITIES, subjects: SUBJECTS, work_types: WORK_TYPES },
+    };
+  });
+
+  route('PUT', '/api/me', ({ user, body }) => {
+    const university = str(body.university, 120, 'Вуз');
+    q('UPDATE users SET university = ? WHERE id = ?').run(university || null, user.id);
+    return { ok: true };
+  });
+
+  // Создать или обновить анкету исполнителя
+  route('PUT', '/api/executor', ({ user, body }) => {
+    const university = str(body.university, 120, 'Вуз', { required: true });
+    const subjects = strList(body.subjects, 15, 'Предметы');
+    if (!subjects.length) throw bad('Выбери хотя бы один предмет');
+    const workTypes = strList(body.work_types, 15, 'Типы работ');
+    const about = str(body.about, 1500, 'О себе');
+    const priceFrom = optInt(body.price_from, 'Цена от');
+    const notifyNew = body.notify_new === false ? 0 : 1;
+    const t = now();
+    const ex = getExecutor(user.id);
+    if (!ex) {
+      const trialUntil = config.prices.freeTrialDays > 0 ? t + config.prices.freeTrialDays * DAY : 0;
+      const freeForever = config.prices.placementStars === 0 ? t + 3650 * DAY : 0;
+      q(`INSERT INTO executor_profiles (user_id, university, subjects, work_types, about, price_from, notify_new, published_until, trial_used, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
+        user.id, university, JSON.stringify(subjects), JSON.stringify(workTypes), about, priceFrom, notifyNew,
+        Math.max(trialUntil, freeForever), trialUntil ? 1 : 0, t, t,
+      );
+    } else {
+      q(`UPDATE executor_profiles SET university=?, subjects=?, work_types=?, about=?, price_from=?, notify_new=?, updated_at=? WHERE user_id=?`).run(
+        university, JSON.stringify(subjects), JSON.stringify(workTypes), about, priceFrom, notifyNew, t, user.id,
+      );
+    }
+    if (!user.university) q('UPDATE users SET university = ? WHERE id = ?').run(university, user.id);
+    return { executor: executorRow(getExecutor(user.id)) };
+  });
+
+  // Каталог исполнителей
+  route('GET', '/api/executors', ({ user, query }) => {
+    const t = now();
+    const where = ['p.published_until > ?', 'u.is_banned = 0'];
+    const args = [t];
+    if (query.university) (where.push('p.university = ?'), args.push(query.university));
+    if (query.subject) (where.push('EXISTS (SELECT 1 FROM json_each(p.subjects) WHERE value = ?)'), args.push(query.subject));
+    if (query.work_type) (where.push('EXISTS (SELECT 1 FROM json_each(p.work_types) WHERE value = ?)'), args.push(query.work_type));
+    if (query.q) {
+      const like = `%${String(query.q).toLowerCase().slice(0, 60)}%`;
+      where.push("(lower(u.first_name || ' ' || u.last_name) LIKE ? OR lower(p.about) LIKE ? OR lower(p.subjects) LIKE ?)");
+      args.push(like, like, like);
+    }
+    const minRating = Number(query.min_rating) || 0;
+    const rows = q(`
+      SELECT u.*, p.*, p.user_id AS uid,
+        (SELECT AVG(rating) FROM reviews r WHERE r.target_id = p.user_id AND r.role = 'executor') AS avg_rating,
+        (SELECT COUNT(*) FROM reviews r WHERE r.target_id = p.user_id AND r.role = 'executor') AS reviews_count
+      FROM executor_profiles p JOIN users u ON u.id = p.user_id
+      WHERE ${where.join(' AND ')}
+      ORDER BY (p.bumped_until > ${t}) DESC, ${query.university ? '' : `(p.university = ${user.university ? '?' : "''"}) DESC,`}
+        COALESCE(avg_rating, 0) DESC, reviews_count DESC, p.updated_at DESC
+      LIMIT 100`).all(...args, ...(query.university || !user.university ? [] : [user.university]));
+    return {
+      items: rows
+        .filter((r) => !minRating || (r.avg_rating || 0) >= minRating)
+        .map((r) => ({
+          user: publicUser({ ...r, id: r.uid }),
+          executor: executorRow(r, t),
+          rating: { avg: r.avg_rating ? Math.round(r.avg_rating * 10) / 10 : null, count: r.reviews_count },
+        })),
+    };
+  });
+
+  // Публичный профиль
+  route('GET', '/api/users/:id', ({ user, params }) => {
+    const target = getUser(params.id);
+    if (!target) throw new HttpError(404, 'Пользователь не найден');
+    const ex = getExecutor(target.id);
+    const viewerIsExecutor = !!getExecutor(user.id);
+    const reviewsOf = (role) =>
+      q(`SELECT r.rating, r.text, r.created_at, r.updated_at, u.id, u.first_name, u.last_name, u.username, u.photo_url
+         FROM reviews r JOIN users u ON u.id = r.author_id WHERE r.target_id = ? AND r.role = ? ORDER BY r.updated_at DESC LIMIT 50`)
+        .all(target.id, role)
+        .map((r) => ({ rating: r.rating, text: r.text, created_at: r.updated_at, author: publicUser(r) }));
+    const my = (role) => q('SELECT rating, text FROM reviews WHERE author_id = ? AND target_id = ? AND role = ?').get(user.id, target.id, role) || null;
+    return {
+      user: { ...publicUser(target), university: target.university, created_at: target.created_at },
+      executor: executorRow(ex),
+      stats: { contacts: contactsCount(target.id) },
+      ratings: { executor: ratingOf(target.id, 'executor'), customer: ratingOf(target.id, 'customer') },
+      reviews: {
+        executor: ex ? reviewsOf('executor') : [],
+        // Отзывы о заказчике видят только исполнители и он сам
+        customer: viewerIsExecutor || user.id === target.id ? reviewsOf('customer') : null,
+      },
+      can_review: user.id !== target.id && areConnected(user.id, target.id),
+      my_reviews: { executor: my('executor'), customer: my('customer') },
+      is_me: user.id === target.id,
+    };
+  });
+
+  // ---------- запросы ----------
+  const requestRow = (r) => ({
+    id: r.id,
+    category: r.category,
+    title: r.title,
+    description: r.description,
+    subject: r.subject,
+    work_type: r.work_type,
+    university: r.university,
+    deadline: r.deadline,
+    budget: r.budget,
+    status: r.status,
+    created_at: r.created_at,
+    responses_count: r.responses_count ?? undefined,
+    customer: r.c_id ? { ...publicUser({ id: r.c_id, first_name: r.c_first, last_name: r.c_last, username: r.c_username, photo_url: r.c_photo }), rating: ratingOf(r.c_id, 'customer') } : undefined,
+  });
+
+  const REQ_SELECT = `SELECT rq.*, u.id AS c_id, u.first_name AS c_first, u.last_name AS c_last, u.username AS c_username, u.photo_url AS c_photo,
+      (SELECT COUNT(*) FROM responses r WHERE r.request_id = rq.id) AS responses_count
+    FROM requests rq JOIN users u ON u.id = rq.customer_id`;
+
+  route('GET', '/api/requests', ({ user, query }) => {
+    if (query.scope === 'mine') {
+      return { items: q(`${REQ_SELECT} WHERE rq.customer_id = ? ORDER BY rq.status = 'open' DESC, rq.created_at DESC LIMIT 100`).all(user.id).map(requestRow) };
+    }
+    if (query.scope === 'responded') {
+      return {
+        items: q(`${REQ_SELECT} JOIN responses me ON me.request_id = rq.id AND me.executor_id = ? ORDER BY me.created_at DESC LIMIT 100`).all(user.id).map(requestRow),
+      };
+    }
+    const where = ["rq.status = 'open'", 'rq.customer_id != ?', 'u.is_banned = 0'];
+    const args = [user.id];
+    for (const k of ['university', 'subject', 'category', 'work_type']) {
+      if (query[k]) (where.push(`rq.${k} = ?`), args.push(String(query[k])));
+    }
+    const rows = q(`${REQ_SELECT} WHERE ${where.join(' AND ')} ORDER BY rq.created_at DESC LIMIT 100`).all(...args);
+    const mineResp = new Set(q('SELECT request_id FROM responses WHERE executor_id = ?').all(user.id).map((r) => r.request_id));
+    return { items: rows.map((r) => ({ ...requestRow(r), i_responded: mineResp.has(r.id) })) };
+  });
+
+  route('POST', '/api/requests', ({ user, body }) => {
+    const category = str(body.category, 20, 'Категория', { required: true });
+    if (!CATEGORIES.some((c) => c.id === category)) throw bad('Неизвестная категория');
+    const title = str(body.title, 120, 'Что нужно', { required: true });
+    const description = str(body.description, 3000, 'Подробности');
+    const subject = str(body.subject, 60, 'Предмет', { required: true });
+    const workType = str(body.work_type, 60, 'Тип работы');
+    const university = str(body.university, 120, 'Вуз');
+    const deadline = str(body.deadline, 40, 'Срок');
+    const budget = optInt(body.budget, 'Бюджет');
+    const recent = q('SELECT COUNT(*) AS c FROM requests WHERE customer_id = ? AND created_at > ?').get(user.id, now() - DAY).c;
+    if (recent >= 10) throw new HttpError(429, 'Не больше 10 запросов в сутки');
+    const t = now();
+    const { lastInsertRowid: id } = q(`INSERT INTO requests (customer_id, category, title, description, subject, work_type, university, deadline, budget, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(user.id, category, title, description, subject, workType, university, deadline, budget, t);
+    if (university && !user.university) q('UPDATE users SET university = ? WHERE id = ?').run(university, user.id);
+
+    // Пуш исполнителям того же вуза с этим предметом
+    const targets = q(`SELECT p.user_id FROM executor_profiles p JOIN users u ON u.id = p.user_id
+       WHERE p.notify_new = 1 AND u.is_banned = 0 AND p.user_id != ? AND p.published_until > ?
+         AND EXISTS (SELECT 1 FROM json_each(p.subjects) WHERE value = ?)
+         AND (? = '' OR p.university = ?)
+       ORDER BY p.bumped_until DESC LIMIT 50`).all(user.id, t, subject, university, university);
+    const text = `🆕 Новый запрос${university ? ' из ' + escapeHtml(university) : ''}\n<b>${escapeHtml(title)}</b>\n${escapeHtml(subject)}${workType ? ' · ' + escapeHtml(workType) : ''}${budget ? ` · до ${budget} ₽` : ''}`;
+    for (const tgt of targets) notify(tgt.user_id, text, `request/${id}`, 'Посмотреть и откликнуться');
+    return { id: Number(id) };
+  });
+
+  route('GET', '/api/requests/:id', ({ user, params }) => {
+    const r = q(`${REQ_SELECT} WHERE rq.id = ?`).get(params.id);
+    if (!r) throw new HttpError(404, 'Запрос не найден');
+    const isOwner = r.customer_id === user.id;
+    const out = { request: requestRow(r), is_owner: isOwner, chosen_executor_id: r.chosen_executor_id };
+    if (isOwner) {
+      out.responses = q(`SELECT r.*, u.id AS uid, u.first_name, u.last_name, u.username, u.photo_url FROM responses r
+          JOIN users u ON u.id = r.executor_id WHERE r.request_id = ? ORDER BY r.created_at ASC`)
+        .all(r.id)
+        .map((x) => ({
+          id: x.id, message: x.message, price: x.price, created_at: x.created_at,
+          executor: { ...publicUser({ ...x, id: x.uid }), rating: ratingOf(x.uid, 'executor'), profile: executorRow(getExecutor(x.uid)) },
+        }));
+    } else {
+      out.my_response = q('SELECT message, price, created_at FROM responses WHERE request_id = ? AND executor_id = ?').get(r.id, user.id) || null;
+      out.has_executor_profile = !!getExecutor(user.id);
+    }
+    return out;
+  });
+
+  route('POST', '/api/requests/:id/close', ({ user, params, body }) => {
+    const r = q('SELECT * FROM requests WHERE id = ?').get(params.id);
+    if (!r || r.customer_id !== user.id) throw new HttpError(404, 'Запрос не найден');
+    const chosen = body.executor_id ? Number(body.executor_id) : null;
+    if (chosen && !q('SELECT 1 FROM responses WHERE request_id = ? AND executor_id = ?').get(r.id, chosen) && !areConnected(user.id, chosen))
+      throw bad('Этот исполнитель не связан с запросом');
+    q("UPDATE requests SET status = 'closed', chosen_executor_id = ?, closed_at = ? WHERE id = ?").run(chosen, now(), r.id);
+    if (chosen) notify(chosen, `🤝 ${mention(user)} выбрал тебя исполнителем по запросу «${escapeHtml(r.title)}». Не забудь потом оценить заказчика.`, `user/${user.id}`, 'Профиль заказчика');
+    return { ok: true };
+  });
+
+  route('POST', '/api/requests/:id/reopen', ({ user, params }) => {
+    const r = q('SELECT * FROM requests WHERE id = ?').get(params.id);
+    if (!r || r.customer_id !== user.id) throw new HttpError(404, 'Запрос не найден');
+    q("UPDATE requests SET status = 'open', closed_at = NULL WHERE id = ?").run(r.id);
+    return { ok: true };
+  });
+
+  route('POST', '/api/requests/:id/responses', ({ user, params, body }) => {
+    const r = q('SELECT * FROM requests WHERE id = ?').get(params.id);
+    if (!r) throw new HttpError(404, 'Запрос не найден');
+    if (r.status !== 'open') throw bad('Запрос уже закрыт');
+    if (r.customer_id === user.id) throw bad('Нельзя откликнуться на свой запрос');
+    if (!getExecutor(user.id)) throw bad('Сначала заполни анкету исполнителя в профиле');
+    const message = str(body.message, 1000, 'Сообщение', { required: true });
+    const price = optInt(body.price, 'Цена');
+    const dayCount = q('SELECT COUNT(*) AS c FROM responses WHERE executor_id = ? AND created_at > ?').get(user.id, now() - DAY).c;
+    if (dayCount >= 30) throw new HttpError(429, 'Не больше 30 откликов в сутки');
+    try {
+      q('INSERT INTO responses (request_id, executor_id, message, price, created_at) VALUES (?, ?, ?, ?, ?)').run(r.id, user.id, message, price, now());
+    } catch (e) {
+      if (String(e.message).includes('UNIQUE')) throw bad('Ты уже откликнулся на этот запрос');
+      throw e;
+    }
+    const rating = ratingOf(user.id, 'executor');
+    notify(
+      r.customer_id,
+      `📩 Новый отклик на «${escapeHtml(r.title)}»\n${escapeHtml(displayName(user))}${rating.avg ? ` · ★ ${rating.avg} (${rating.count})` : ''}${price ? ` · ${price} ₽` : ''}\n\n${escapeHtml(message.slice(0, 300))}`,
+      `request/${r.id}`,
+      'Смотреть отклики',
+    );
+    return { ok: true };
+  });
+
+  // ---------- связь ----------
+  route('POST', '/api/contact', ({ user, body }) => {
+    const target = getUser(Number(body.user_id));
+    if (!target || target.id === user.id) throw bad('Некому писать');
+    const requestId = body.request_id ? Number(body.request_id) : null;
+    const reqRow = requestId ? q('SELECT * FROM requests WHERE id = ?').get(requestId) : null;
+    const recent = q('SELECT 1 FROM contacts WHERE from_user = ? AND to_user = ? AND created_at > ?').get(user.id, target.id, now() - 3600);
+    if (!recent) q('INSERT INTO contacts (from_user, to_user, request_id, created_at) VALUES (?, ?, ?, ?)').run(user.id, target.id, reqRow ? reqRow.id : null, now());
+    if (!recent) {
+      const about = reqRow ? ` по запросу «${escapeHtml(reqRow.title)}»` : '';
+      notify(target.id, `👋 ${mention(user)} хочет связаться с тобой${about}. Скорее всего, он уже пишет тебе в личку.${user.username ? '' : ' Нажми на имя, чтобы открыть чат.'}`, `user/${user.id}`, 'Профиль');
+    }
+    if (target.username) return { link: `https://t.me/${target.username}` };
+    // Без юзернейма t.me-ссылки нет, присылаем упоминание в чат с ботом
+    bot.safe('sendMessage', { chat_id: user.id, parse_mode: 'HTML', text: `Нажми на имя, чтобы открыть чат: ${mention(target)}` });
+    return { sent_to_bot: true };
+  });
+
+  route('POST', '/api/reviews', ({ user, body }) => {
+    const targetId = Number(body.target_id);
+    const role = body.role === 'customer' ? 'customer' : body.role === 'executor' ? 'executor' : null;
+    if (!role) throw bad('Неизвестная роль');
+    const rating = Number(body.rating);
+    if (!Number.isInteger(rating) || rating < 1 || rating > 5) throw bad('Оценка от 1 до 5');
+    const text = str(body.text, 1500, 'Отзыв');
+    if (targetId === user.id) throw bad('Нельзя оценить себя');
+    const target = getUser(targetId);
+    if (!target) throw new HttpError(404, 'Пользователь не найден');
+    if (role === 'executor' && !getExecutor(targetId)) throw bad('У пользователя нет анкеты исполнителя');
+    if (!areConnected(user.id, targetId)) throw new HttpError(403, 'Отзыв можно оставить только тому, с кем ты связывался через приложение');
+    const t = now();
+    const existed = q('SELECT 1 FROM reviews WHERE author_id = ? AND target_id = ? AND role = ?').get(user.id, targetId, role);
+    q(`INSERT INTO reviews (author_id, target_id, role, rating, text, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(author_id, target_id, role) DO UPDATE SET rating=excluded.rating, text=excluded.text, updated_at=excluded.updated_at`).run(
+      user.id, targetId, role, rating, text, t, t,
+    );
+    if (!existed) notify(targetId, `⭐ Новый отзыв о тебе как о${role === 'executor' ? 'б исполнителе' : ' заказчике'}: ${'★'.repeat(rating)}${'☆'.repeat(5 - rating)}`, `profile`, 'Мой профиль');
+    return { ok: true };
+  });
+
+  route('POST', '/api/complaints', ({ user, body }) => {
+    const targetId = Number(body.target_id);
+    const target = getUser(targetId);
+    if (!target || targetId === user.id) throw bad('На кого жалоба?');
+    const text = str(body.text, 1500, 'Жалоба', { required: true });
+    const requestId = body.request_id ? Number(body.request_id) : null;
+    q('INSERT INTO complaints (author_id, target_id, request_id, text, created_at) VALUES (?, ?, ?, ?, ?)').run(user.id, targetId, requestId, text, now());
+    for (const admin of config.adminIds) {
+      bot.safe('sendMessage', {
+        chat_id: admin,
+        parse_mode: 'HTML',
+        text: `🚩 Жалоба от ${mention(user)} (${user.id}) на ${mention(target)} (${target.id})${requestId ? `, запрос #${requestId}` : ''}:\n\n${escapeHtml(text)}\n\nЗаблокировать: /ban ${target.id}`,
+      });
+    }
+    return { ok: true };
+  });
+
+  // ---------- оплата звёздами ----------
+  const PRODUCTS = {
+    placement: () => ({
+      stars: config.prices.placementStars,
+      title: `Анкета в каталоге на ${config.prices.placementDays} дней`,
+      description: 'Твоя анкета видна заказчикам в каталоге исполнителей и в поиске по вузу и предмету.',
+    }),
+    bump: () => ({
+      stars: config.prices.bumpStars,
+      title: `Поднять анкету в топ на ${config.prices.bumpHours} ч`,
+      description: 'Анкета показывается первой в каталоге и первой получает пуш о новых запросах.',
+    }),
+  };
+
+  route('POST', '/api/invoice', async ({ user, body }) => {
+    const make = PRODUCTS[body.product];
+    if (!make) throw bad('Неизвестная услуга');
+    const ex = getExecutor(user.id);
+    if (!ex) throw bad('Сначала заполни анкету исполнителя');
+    if (body.product === 'bump' && ex.published_until <= now()) throw bad('Сначала продли размещение анкеты');
+    const p = make();
+    if (p.stars <= 0) throw bad('Эта услуга сейчас бесплатна');
+    const payload = JSON.stringify({ u: user.id, p: body.product, n: crypto.randomBytes(4).toString('hex') });
+    const link = await bot.call('createInvoiceLink', {
+      title: p.title,
+      description: p.description,
+      payload,
+      currency: 'XTR',
+      prices: [{ label: p.title, amount: p.stars }],
+    });
+    if (!link) throw new HttpError(503, 'Оплата недоступна: бот не настроен');
+    return { link };
+  });
+
+  // Применение успешного платежа (вызывается из обработчика апдейтов бота)
+  const applyPayment = (fromId, sp) => {
+    let payload;
+    try {
+      payload = JSON.parse(sp.invoice_payload);
+    } catch {
+      return null;
+    }
+    if (q('SELECT 1 FROM payments WHERE charge_id = ?').get(sp.telegram_payment_charge_id)) return null; // уже учтён
+    const t = now();
+    q('INSERT INTO payments (user_id, product, stars, charge_id, created_at) VALUES (?, ?, ?, ?, ?)').run(fromId, payload.p, sp.total_amount, sp.telegram_payment_charge_id, t);
+    const ex = getExecutor(fromId);
+    if (!ex) return payload.p;
+    if (payload.p === 'placement') {
+      const until = Math.max(ex.published_until, t) + config.prices.placementDays * DAY;
+      q('UPDATE executor_profiles SET published_until = ? WHERE user_id = ?').run(until, fromId);
+    } else if (payload.p === 'bump') {
+      const until = Math.max(ex.bumped_until, t) + config.prices.bumpHours * 3600;
+      q('UPDATE executor_profiles SET bumped_until = ? WHERE user_id = ?').run(until, fromId);
+    }
+    return payload.p;
+  };
+
+  route('GET', '/api/payments', ({ user }) => ({
+    items: q('SELECT product, stars, status, created_at FROM payments WHERE user_id = ? ORDER BY created_at DESC LIMIT 100').all(user.id),
+  }));
+
+  // ---------- HTTP ----------
+  const readBody = (req) =>
+    new Promise((resolve, reject) => {
+      let size = 0;
+      const chunks = [];
+      req.on('data', (c) => {
+        size += c.length;
+        if (size > 64 * 1024) {
+          reject(new HttpError(413, 'Слишком большой запрос'));
+          req.destroy();
+        } else chunks.push(c);
+      });
+      req.on('end', () => {
+        if (!chunks.length) return resolve({});
+        try {
+          resolve(JSON.parse(Buffer.concat(chunks).toString('utf8')));
+        } catch {
+          reject(bad('Неверный JSON'));
+        }
+      });
+      req.on('error', reject);
+    });
+
+  const send = (res, status, data, headers = {}) => {
+    res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', ...headers });
+    res.end(JSON.stringify(data));
+  };
+
+  const serveStatic = (res, pathname) => {
+    const rel = pathname === '/' ? 'index.html' : pathname.slice(1);
+    const file = path.resolve(PUBLIC_DIR, rel);
+    if (!file.startsWith(PUBLIC_DIR + path.sep) || !fs.existsSync(file) || fs.statSync(file).isDirectory()) {
+      res.writeHead(404, { 'content-type': 'text/plain; charset=utf-8' });
+      return res.end('Not found');
+    }
+    res.writeHead(200, { 'content-type': MIME[path.extname(file)] || 'application/octet-stream', 'cache-control': rel === 'index.html' ? 'no-cache' : 'public, max-age=300' });
+    fs.createReadStream(file).pipe(res);
+  };
+
+  async function handleHttp(req, res, { onWebhook } = {}) {
+    const url = new URL(req.url, 'http://x');
+    try {
+      if (url.pathname === '/health') return send(res, 200, { ok: true });
+      if (url.pathname === '/tg/webhook' && req.method === 'POST') {
+        if (req.headers['x-telegram-bot-api-secret-token'] !== webhookSecret()) return send(res, 401, { ok: false });
+        const update = await readBody(req);
+        send(res, 200, { ok: true });
+        return onWebhook?.(update);
+      }
+      if (!url.pathname.startsWith('/api/')) return serveStatic(res, url.pathname);
+      const r = routes.find((x) => x.method === req.method && x.re.test(url.pathname));
+      if (!r) throw new HttpError(404, 'Не найдено');
+      const m = url.pathname.match(r.re);
+      const params = Object.fromEntries(r.keys.map((k, i) => [k, Number(m[i + 1])]));
+      const user = auth(req);
+      const body = ['POST', 'PUT'].includes(req.method) ? await readBody(req) : {};
+      const result = await r.handler({ user, params, body, query: Object.fromEntries(url.searchParams) });
+      send(res, 200, result);
+    } catch (e) {
+      if (!(e instanceof HttpError)) log.error?.(e);
+      send(res, e.status || 500, { error: e instanceof HttpError ? e.message : 'Ошибка сервера' });
+    }
+  }
+
+  const webhookSecret = () => crypto.createHash('sha256').update('wh:' + config.botToken).digest('hex').slice(0, 48);
+
+  // Раз в несколько минут: попросить оценить после контакта
+  function tick() {
+    const cutoff = now() - config.reviewAskAfterHours * 3600;
+    const due = q(`SELECT c.* FROM contacts c WHERE c.review_asked = 0 AND c.created_at < ?
+      AND NOT EXISTS (SELECT 1 FROM reviews r WHERE r.author_id = c.from_user AND r.target_id = c.to_user)
+      AND c.id = (SELECT MIN(c2.id) FROM contacts c2 WHERE c2.from_user = c.from_user AND c2.to_user = c.to_user) LIMIT 50`).all(cutoff);
+    for (const c of due) {
+      q('UPDATE contacts SET review_asked = 1 WHERE from_user = ? AND to_user = ?').run(c.from_user, c.to_user);
+      const target = getUser(c.to_user);
+      if (!target) continue;
+      notify(c.from_user, `Как прошло общение с ${mention(target)}? Если договорились, оцени, это поможет другим студентам.`, `user/${target.id}/review`, 'Оставить отзыв');
+    }
+    return due.length;
+  }
+
+  return { handleHttp, applyPayment, tick, webhookSecret, upsertUser, getUser, notify, webAppButton };
+}

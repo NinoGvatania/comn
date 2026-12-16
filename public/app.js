@@ -1,0 +1,768 @@
+// Comn Contact Mini App: без сборки, без фреймворков
+const tg = window.Telegram?.WebApp;
+const $app = document.getElementById('app');
+const $tabbar = document.getElementById('tabbar');
+const $sheetRoot = document.getElementById('sheet-root');
+const $toast = document.getElementById('toast');
+
+// ---------- утилиты ----------
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+const plural = (n, one, few, many) => {
+  const m10 = n % 10, m100 = n % 100;
+  return m10 === 1 && m100 !== 11 ? one : m10 >= 2 && m10 <= 4 && (m100 < 10 || m100 >= 20) ? few : many;
+};
+const fmtDate = (ts) => new Date(ts * 1000).toLocaleDateString('ru-RU', { day: 'numeric', month: 'long' });
+const fmtDateTime = (ts) => new Date(ts * 1000).toLocaleString('ru-RU', { day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' });
+const ago = (ts) => {
+  const s = Date.now() / 1000 - ts;
+  if (s < 60) return 'только что';
+  if (s < 3600) return `${Math.floor(s / 60)} мин назад`;
+  if (s < 86400) return `${Math.floor(s / 3600)} ч назад`;
+  if (s < 86400 * 7) return `${Math.floor(s / 86400)} ${plural(Math.floor(s / 86400), 'день', 'дня', 'дней')} назад`;
+  return fmtDate(ts);
+};
+const COLORS = ['#2d6bf6', '#7c5cff', '#e0558a', '#f08a24', '#1a9b88', '#3aa757', '#d64545', '#4b6584'];
+const avatar = (u, cls = '') => {
+  if (u?.photo_url) return `<img class="avatar ${cls}" src="${esc(u.photo_url)}" alt="" />`;
+  const letter = (u?.name || '?').trim()[0]?.toUpperCase() || '?';
+  return `<div class="avatar ${cls}" style="background:${COLORS[Math.abs(u?.id || 0) % COLORS.length]}">${esc(letter)}</div>`;
+};
+const stars = (n) => `<span class="stars">${'★'.repeat(Math.round(n))}${'☆'.repeat(5 - Math.round(n))}</span>`;
+const ratingLine = (r, empty = 'нет отзывов') =>
+  r?.count ? `<span class="rating">★ <b>${r.avg}</b> · ${r.count} ${plural(r.count, 'отзыв', 'отзыва', 'отзывов')}</span>` : `<span class="rating">${empty}</span>`;
+const haptic = (t = 'light') => tg?.HapticFeedback?.impactOccurred?.(t);
+let toastTimer;
+const toast = (text) => {
+  $toast.textContent = text;
+  $toast.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => ($toast.hidden = true), 2600);
+};
+const catTitle = (id) => state.me?.catalog.categories.find((c) => c.id === id)?.title || id;
+
+// ---------- API ----------
+const devUser = new URLSearchParams(location.search).get('dev') || localStorage.getItem('devUser') || '1';
+async function api(path, { method = 'GET', body } = {}) {
+  const headers = { 'content-type': 'application/json' };
+  if (tg?.initData) headers.authorization = 'tma ' + tg.initData;
+  else headers['x-dev-user'] = devUser;
+  const res = await fetch(path, { method, headers, body: body ? JSON.stringify(body) : undefined });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || 'Что-то пошло не так');
+  return data;
+}
+
+// ---------- состояние ----------
+const state = {
+  me: null,
+  reqSeg: localStorage.getItem('reqSeg') || null,
+  feedFilters: {},
+  execFilters: {},
+  execQuery: '',
+};
+const set = (k, v) => localStorage.setItem(k, v);
+
+async function loadMe() {
+  state.me = await api('/api/me');
+  if (state.me.user.university && state.feedFilters.university === undefined) state.feedFilters.university = state.me.user.university;
+  return state.me;
+}
+
+// ---------- роутинг ----------
+const routes = [
+  [/^welcome$/, renderWelcome],
+  [/^(requests)?$/, renderRequests],
+  [/^executors$/, renderExecutors],
+  [/^profile$/, renderProfile],
+  [/^request\/new$/, renderRequestForm],
+  [/^request\/(\d+)$/, renderRequest],
+  [/^user\/(\d+)(\/review)?$/, renderUser],
+  [/^executor\/edit$/, renderExecutorForm],
+  [/^payments$/, renderPayments],
+];
+const TABS = { requests: 'requests', '': 'requests', executors: 'executors', profile: 'profile' };
+const go = (hash) => (location.hash = hash);
+let renderSeq = 0;
+
+async function router() {
+  closeSheet();
+  const hash = location.hash.replace(/^#\/?/, '');
+  const seq = ++renderSeq;
+  const tab = TABS[hash];
+  $tabbar.hidden = hash === 'welcome';
+  for (const b of $tabbar.querySelectorAll('button')) b.classList.toggle('on', b.dataset.tab === (tab || ''));
+  if (tg) {
+    if (tab !== undefined || hash === 'welcome') tg.BackButton.hide();
+    else tg.BackButton.show();
+  }
+  for (const [re, fn] of routes) {
+    const m = hash.match(re);
+    if (m) {
+      try {
+        await fn(m, () => seq === renderSeq);
+      } catch (e) {
+        if (seq === renderSeq) $app.innerHTML = `<div class="empty"><div class="em">😕</div>${esc(e.message)}<br><br><button class="btn small" onclick="location.reload()">Обновить</button></div>`;
+      }
+      window.scrollTo(0, 0);
+      return;
+    }
+  }
+  go('requests');
+}
+
+$tabbar.addEventListener('click', (e) => {
+  const b = e.target.closest('button[data-tab]');
+  if (b) (haptic('soft'), go(b.dataset.tab));
+});
+
+// ---------- шторки (bottom sheet) ----------
+function openSheet(title, html, onMount) {
+  $sheetRoot.innerHTML = `<div class="sheet-bg"><div class="sheet"><div class="sheet-head"><b>${esc(title)}</b><button class="btn ghost" data-close>Закрыть</button></div>${html}</div></div>`;
+  const bg = $sheetRoot.firstElementChild;
+  bg.addEventListener('click', (e) => {
+    if (e.target === bg || e.target.closest('[data-close]')) closeSheet();
+  });
+  onMount?.(bg.querySelector('.sheet'));
+}
+function closeSheet() {
+  $sheetRoot.innerHTML = '';
+}
+
+// Выбор из списка: один или несколько вариантов, с поиском и своим значением
+function pickFrom({ title, options, selected, multi = false, allowCustom = true, allowNone = false, onDone }) {
+  let sel = new Set(multi ? selected || [] : selected ? [selected] : []);
+  let filter = '';
+  const all = () => [...new Set([...options, ...sel])];
+  openSheet(
+    title,
+    `<input type="search" placeholder="Поиск или своё значение" data-q style="margin-bottom:10px" />
+     <div class="opt-list" data-list></div>
+     <div style="margin-top:12px" class="row">${allowNone ? '<button class="btn soft grow" data-none>Любой</button>' : ''}${multi ? '<button class="btn grow" data-done>Готово</button>' : ''}</div>`,
+    (sheet) => {
+      const list = sheet.querySelector('[data-list]');
+      const draw = () => {
+        const f = filter.toLowerCase();
+        const items = all().filter((o) => !f || o.toLowerCase().includes(f));
+        const custom = allowCustom && filter && !all().some((o) => o.toLowerCase() === f) ? `<button data-v="${esc(filter)}"><span>Добавить «${esc(filter)}»</span><span>＋</span></button>` : '';
+        list.innerHTML = items.map((o) => `<button data-v="${esc(o)}" class="${sel.has(o) ? 'on' : ''}"><span>${esc(o)}</span><span class="check"></span></button>`).join('') + custom || '<div class="empty">Ничего не найдено</div>';
+      };
+      draw();
+      sheet.querySelector('[data-q]').addEventListener('input', (e) => ((filter = e.target.value.trim()), draw()));
+      list.addEventListener('click', (e) => {
+        const b = e.target.closest('button[data-v]');
+        if (!b) return;
+        const v = b.dataset.v;
+        haptic('soft');
+        if (!multi) {
+          closeSheet();
+          return onDone(v);
+        }
+        sel.has(v) ? sel.delete(v) : sel.add(v);
+        if (!options.includes(v) && sel.has(v)) options = [...options, v];
+        filter = '';
+        sheet.querySelector('[data-q]').value = '';
+        draw();
+      });
+      sheet.querySelector('[data-done]')?.addEventListener('click', () => (closeSheet(), onDone([...sel])));
+      sheet.querySelector('[data-none]')?.addEventListener('click', () => (closeSheet(), onDone(multi ? [] : '')));
+    },
+  );
+}
+
+// Перед переходом в личку: предупреждение один раз
+async function contact(userId, requestId) {
+  const doIt = async () => {
+    try {
+      const r = await api('/api/contact', { method: 'POST', body: { user_id: userId, request_id: requestId } });
+      if (r.link) {
+        if (tg?.openTelegramLink) tg.openTelegramLink(r.link);
+        else window.open(r.link, '_blank');
+      } else if (r.sent_to_bot) {
+        toast('У пользователя нет юзернейма. Мы прислали ссылку на него в чат с ботом');
+        setTimeout(() => tg?.close?.(), 1800);
+      }
+    } catch (e) {
+      toast(e.message);
+    }
+  };
+  if (localStorage.getItem('warned')) return doIt();
+  openSheet(
+    'Перед тем как написать',
+    `<div class="warn">Платформа не участвует в расчётах. Не плати 100% вперёд незнакомым людям: договаривайтесь о предоплате частями или оплате по готовности.</div>
+     <p class="sub">Если тебя обманули, нажми «Пожаловаться» в профиле пользователя, и мы его заблокируем.</p>
+     <button class="btn block" data-ok>Понятно, написать</button>`,
+    (s) => s.querySelector('[data-ok]').addEventListener('click', () => (set('warned', '1'), closeSheet(), doIt())),
+  );
+}
+
+function reviewSheet({ target, role, existing, onDone }) {
+  let rating = existing?.rating || 0;
+  openSheet(
+    role === 'executor' ? 'Отзыв об исполнителе' : 'Отзыв о заказчике',
+    `<div class="row" style="margin-bottom:6px">${avatar(target)}<div><b>${esc(target.name)}</b><div class="sub">${role === 'executor' ? 'как исполнитель' : 'как заказчик'}</div></div></div>
+     <div class="star-input">${[1, 2, 3, 4, 5].map((i) => `<button data-s="${i}">★</button>`).join('')}</div>
+     <label class="field"><span>${role === 'executor' ? 'Как помог? Уложился в срок?' : 'Чётко поставил задачу? Заплатил как договорились?'}</span>
+     <textarea data-t maxlength="1500" placeholder="Поделись впечатлением">${esc(existing?.text || '')}</textarea></label>
+     <button class="btn block" data-send>Отправить</button>`,
+    (s) => {
+      const paint = () => s.querySelectorAll('[data-s]').forEach((b) => b.classList.toggle('on', Number(b.dataset.s) <= rating));
+      paint();
+      s.querySelector('.star-input').addEventListener('click', (e) => {
+        const b = e.target.closest('[data-s]');
+        if (b) ((rating = Number(b.dataset.s)), haptic('soft'), paint());
+      });
+      s.querySelector('[data-send]').addEventListener('click', async (e) => {
+        if (!rating) return toast('Поставь оценку');
+        e.target.disabled = true;
+        try {
+          await api('/api/reviews', { method: 'POST', body: { target_id: target.id, role, rating, text: s.querySelector('[data-t]').value } });
+          closeSheet();
+          tg?.HapticFeedback?.notificationOccurred?.('success');
+          toast('Спасибо за отзыв!');
+          onDone?.();
+        } catch (err) {
+          e.target.disabled = false;
+          toast(err.message);
+        }
+      });
+    },
+  );
+}
+
+function complaintSheet(target, requestId) {
+  openSheet(
+    'Пожаловаться',
+    `<p class="sub">Расскажи, что случилось: обман, спам, оскорбления. Мы проверим и заблокируем нарушителя.</p>
+     <textarea data-t maxlength="1500" placeholder="Что произошло?"></textarea>
+     <button class="btn block" style="margin-top:12px" data-send>Отправить жалобу</button>`,
+    (s) =>
+      s.querySelector('[data-send]').addEventListener('click', async () => {
+        const text = s.querySelector('[data-t]').value.trim();
+        if (!text) return toast('Опиши, что случилось');
+        try {
+          await api('/api/complaints', { method: 'POST', body: { target_id: target.id, request_id: requestId, text } });
+          closeSheet();
+          toast('Жалоба отправлена');
+        } catch (e) {
+          toast(e.message);
+        }
+      }),
+  );
+}
+
+async function buy(product) {
+  try {
+    const { link } = await api('/api/invoice', { method: 'POST', body: { product } });
+    if (!tg?.openInvoice) return toast('Оплата работает только внутри Telegram');
+    tg.openInvoice(link, async (status) => {
+      if (status === 'paid') {
+        tg.HapticFeedback?.notificationOccurred?.('success');
+        toast('Оплачено! Обновляю…');
+        // Бот получает платёж параллельно, дадим ему секунду
+        setTimeout(async () => (await loadMe(), router()), 1500);
+      } else if (status === 'failed') toast('Оплата не прошла');
+    });
+  } catch (e) {
+    toast(e.message);
+  }
+}
+
+// ---------- экраны ----------
+function renderWelcome() {
+  $app.innerHTML = `
+    <div class="splash" style="min-height:auto;padding:40px 0 20px"><img src="logo.svg" width="64" height="64" alt="" /><div class="splash-title">Comn Contact</div>
+    <div class="sub" style="text-align:center;max-width:300px">Студенты помогают студентам. Находи тех, кто уже сдал этот предмет в твоём вузе.</div></div>
+    <div class="stack">
+      <button class="cat" data-role="customer"><b>🙋 Мне нужна помощь</b><span class="sub">Опиши задачу, и студенты откликнутся. Бесплатно.</span></button>
+      <button class="cat" data-role="executor"><b>🎓 Хочу помогать</b><span class="sub">Заполни анкету, получай запросы из своего вуза.</span></button>
+    </div>
+    <p class="sub" style="text-align:center;margin-top:18px">Роли можно совмещать: у заказчика и исполнителя свой рейтинг и свои отзывы.</p>`;
+  $app.querySelectorAll('[data-role]').forEach((b) =>
+    b.addEventListener('click', () => {
+      set('onboarded', '1');
+      if (b.dataset.role === 'executor') {
+        state.reqSeg = 'feed';
+        set('reqSeg', 'feed');
+        go('executor/edit');
+      } else {
+        state.reqSeg = 'mine';
+        set('reqSeg', 'mine');
+        go('request/new');
+      }
+    }),
+  );
+}
+
+const requestCard = (r, { showCustomer = true } = {}) => `
+  <div class="card tap" data-href="request/${r.id}">
+    <div class="row between"><span class="badge">${esc(catTitle(r.category))}</span><span class="sub">${ago(r.created_at)}</span></div>
+    <div class="title" style="margin:8px 0 6px">${esc(r.title)}</div>
+    <div class="chips">${[r.subject, r.work_type].filter(Boolean).map((x) => `<span class="chip">${esc(x)}</span>`).join('')}</div>
+    <div class="sub" style="margin-top:8px">${[r.university, r.deadline ? 'срок: ' + r.deadline : '', r.budget ? 'до ' + r.budget + ' ₽' : ''].filter(Boolean).map(esc).join(' · ')}</div>
+    ${showCustomer && r.customer ? `<div class="row" style="margin-top:10px">${avatar(r.customer, '')}<div class="grow"><div class="ellipsis">${esc(r.customer.name)}</div>${ratingLine(r.customer.rating, 'новый заказчик')}</div>${r.i_responded ? '<span class="badge ok">Ты откликнулся</span>' : ''}</div>` : ''}
+    ${!showCustomer ? `<div class="row between" style="margin-top:10px"><span class="${r.status === 'open' ? 'badge ok' : 'badge grey'}">${r.status === 'open' ? 'Открыт' : 'Закрыт'}</span><b style="color:var(--accent)">${r.responses_count} ${plural(r.responses_count, 'отклик', 'отклика', 'откликов')}</b></div>` : ''}
+  </div>`;
+
+function bindHrefs(root = $app) {
+  root.querySelectorAll('[data-href]').forEach((el) =>
+    el.addEventListener('click', (e) => {
+      if (e.target.closest('button:not([data-href]), a')) return;
+      go(el.dataset.href);
+    }),
+  );
+}
+
+async function renderRequests(_, alive) {
+  const me = state.me;
+  if (!state.reqSeg) state.reqSeg = me.executor ? 'feed' : 'mine';
+  const seg = state.reqSeg;
+  const f = state.feedFilters;
+  const qs = new URLSearchParams({ scope: seg, ...(seg === 'feed' ? Object.fromEntries(Object.entries(f).filter(([, v]) => v)) : {}) });
+  $app.innerHTML = `<h1>Запросы</h1>
+    <div class="seg"><button data-seg="feed">Лента</button><button data-seg="mine">Мои запросы</button><button data-seg="responded">Мои отклики</button></div>
+    ${seg === 'feed' ? `<div class="chips" style="margin-bottom:12px">
+       <button class="chip ${f.university ? 'on' : ''}" data-f="university">${esc(f.university || 'Все вузы')} ▾</button>
+       <button class="chip ${f.subject ? 'on' : ''}" data-f="subject">${esc(f.subject || 'Все предметы')} ▾</button>
+       <button class="chip ${f.category ? 'on' : ''}" data-f="category">${esc(f.category ? catTitle(f.category) : 'Все категории')} ▾</button></div>` : ''}
+    <div data-list class="list-gap"><div class="empty">Загрузка…</div></div>
+    <button class="btn fab" data-new>＋ Новый запрос</button>`;
+  $app.querySelectorAll('[data-seg]').forEach((b) => {
+    b.classList.toggle('on', b.dataset.seg === seg);
+    b.addEventListener('click', () => ((state.reqSeg = b.dataset.seg), set('reqSeg', b.dataset.seg), router()));
+  });
+  $app.querySelector('[data-new]').addEventListener('click', () => go('request/new'));
+  $app.querySelectorAll('[data-f]').forEach((b) =>
+    b.addEventListener('click', () => {
+      const k = b.dataset.f;
+      if (k === 'category') {
+        const cats = me.catalog.categories;
+        return pickFrom({ title: 'Категория', options: cats.map((c) => c.title), selected: f.category ? catTitle(f.category) : '', allowCustom: false, allowNone: true, onDone: (v) => ((f.category = cats.find((c) => c.title === v)?.id || ''), router()) });
+      }
+      pickFrom({ title: k === 'university' ? 'Вуз' : 'Предмет', options: k === 'university' ? me.catalog.universities : me.catalog.subjects, selected: f[k], allowCustom: false, allowNone: true, onDone: (v) => ((f[k] = v), router()) });
+    }),
+  );
+  const { items } = await api('/api/requests?' + qs);
+  if (!alive()) return;
+  const list = $app.querySelector('[data-list]');
+  if (!items.length) {
+    list.innerHTML =
+      seg === 'feed'
+        ? `<div class="empty"><div class="em">📭</div>Пока нет открытых запросов${f.university || f.subject ? ' по этим фильтрам' : ''}.${me.executor ? '' : '<br><br><button class="btn small" data-href="executor/edit">Заполнить анкету исполнителя</button><br><span class="sub">Пришлём пуш, когда появится запрос по твоим предметам</span>'}</div>`
+        : seg === 'mine'
+          ? `<div class="empty"><div class="em">✍️</div>Ты ещё ничего не просил.<br>Опиши задачу, и студенты откликнутся.</div>`
+          : `<div class="empty"><div class="em">🤝</div>Ты пока ни на что не откликался.</div>`;
+  } else {
+    list.innerHTML = items.map((r) => requestCard(r, { showCustomer: seg !== 'mine' })).join('');
+  }
+  bindHrefs(list);
+}
+
+function renderRequestForm() {
+  const me = state.me;
+  const d = { category: 'work', title: '', description: '', subject: '', work_type: '', university: me.user.university || '', deadline: '', budget: '' };
+  const draw = () => {
+    $app.innerHTML = `<h1>Новый запрос</h1>
+      <label class="field"><span>Что нужно</span></label>
+      <div class="cat-grid" style="margin-bottom:14px">${me.catalog.categories.map((c) => `<button class="cat ${d.category === c.id ? 'on' : ''}" data-cat="${c.id}"><b>${esc(c.title)}</b><span class="sub">${esc(c.hint)}</span></button>`).join('')}</div>
+      <label class="field"><span>Коротко о задаче</span><input type="text" data-k="title" maxlength="120" placeholder="Например: разобрать билеты по матану" value="${esc(d.title)}" /></label>
+      <label class="field"><span>Предмет</span><button class="picker" data-pick="subject"><span class="val ${d.subject ? '' : 'ph'}">${esc(d.subject || 'Выбери предмет')}</span><span>›</span></button></label>
+      <label class="field"><span>Тип работы</span><button class="picker" data-pick="work_type"><span class="val ${d.work_type ? '' : 'ph'}">${esc(d.work_type || 'Не важно')}</span><span>›</span></button></label>
+      <label class="field"><span>Вуз (исполнители из него увидят запрос первыми)</span><button class="picker" data-pick="university"><span class="val ${d.university ? '' : 'ph'}">${esc(d.university || 'Выбери вуз')}</span><span>›</span></button></label>
+      <label class="field"><span>Подробности</span><textarea data-k="description" maxlength="3000" placeholder="Тема, преподаватель, требования, что уже есть">${esc(d.description)}</textarea></label>
+      <div class="row"><label class="field grow"><span>Срок</span><input type="text" data-k="deadline" maxlength="40" placeholder="к 20 декабря" value="${esc(d.deadline)}" /></label>
+      <label class="field grow"><span>Бюджет, ₽</span><input type="number" inputmode="numeric" data-k="budget" min="0" placeholder="по договорённости" value="${esc(d.budget)}" /></label></div>
+      <p class="sub">Запрос увидят исполнители, они откликнутся, а ты выберешь, кому написать. Платформа не берёт комиссию.</p>
+      <button class="btn block" data-save>Опубликовать</button>`;
+    $app.querySelectorAll('[data-k]').forEach((i) => i.addEventListener('input', () => (d[i.dataset.k] = i.value)));
+    $app.querySelectorAll('[data-cat]').forEach((b) => b.addEventListener('click', () => ((d.category = b.dataset.cat), draw())));
+    $app.querySelectorAll('[data-pick]').forEach((b) =>
+      b.addEventListener('click', (e) => {
+        e.preventDefault();
+        const k = b.dataset.pick;
+        const opts = { subject: me.catalog.subjects, work_type: me.catalog.work_types, university: me.catalog.universities }[k];
+        pickFrom({ title: { subject: 'Предмет', work_type: 'Тип работы', university: 'Вуз' }[k], options: opts, selected: d[k], allowNone: k === 'work_type', onDone: (v) => ((d[k] = v), draw()) });
+      }),
+    );
+    $app.querySelector('[data-save]').addEventListener('click', async (e) => {
+      if (!d.title.trim()) return toast('Опиши задачу коротко');
+      if (!d.subject) return toast('Выбери предмет');
+      e.target.disabled = true;
+      try {
+        const { id } = await api('/api/requests', { method: 'POST', body: d });
+        tg?.HapticFeedback?.notificationOccurred?.('success');
+        state.reqSeg = 'mine';
+        set('reqSeg', 'mine');
+        if (d.university) state.me.user.university = d.university;
+        toast('Запрос опубликован');
+        history.replaceState(null, '', '#request/' + id);
+        router();
+      } catch (err) {
+        e.target.disabled = false;
+        toast(err.message);
+      }
+    });
+  };
+  draw();
+}
+
+async function renderRequest([, id], alive) {
+  const data = await api('/api/requests/' + id);
+  if (!alive()) return;
+  const r = data.request;
+  const info = `<div class="card">
+      <div class="row between"><span class="badge">${esc(catTitle(r.category))}</span><span class="${r.status === 'open' ? 'badge ok' : 'badge grey'}">${r.status === 'open' ? 'Открыт' : 'Закрыт'}</span></div>
+      <div class="title" style="font-size:19px;margin:10px 0 8px">${esc(r.title)}</div>
+      <div class="chips" style="margin-bottom:10px">${[r.subject, r.work_type].filter(Boolean).map((x) => `<span class="chip accent">${esc(x)}</span>`).join('')}</div>
+      ${r.description ? `<div style="white-space:pre-wrap;margin-bottom:10px">${esc(r.description)}</div>` : ''}
+      <div class="sub">${[r.university, r.deadline ? 'Срок: ' + r.deadline : '', r.budget ? 'Бюджет до ' + r.budget + ' ₽' : 'Бюджет по договорённости', 'опубликован ' + ago(r.created_at)].filter(Boolean).map(esc).join('<br>')}</div>
+    </div>`;
+
+  if (data.is_owner) {
+    const resp = data.responses;
+    $app.innerHTML = `${info}
+      <h2>Отклики · ${resp.length}</h2>
+      <div class="list-gap">${
+        resp.length
+          ? resp
+              .map(
+                (x) => `<div class="card">
+          <div class="row tap" data-href="user/${x.executor.id}">${avatar(x.executor)}<div class="grow"><div class="title ellipsis">${esc(x.executor.name)}</div>${ratingLine(x.executor.rating, 'новый исполнитель')}<div class="sub ellipsis">${esc(x.executor.profile?.university || '')}</div></div>${x.price ? `<b>${x.price} ₽</b>` : ''}</div>
+          <div style="white-space:pre-wrap;margin:10px 0">${esc(x.message)}</div>
+          <div class="row"><button class="btn small grow" data-contact="${x.executor.id}">Написать в Telegram</button><button class="btn small soft" data-href="user/${x.executor.id}">Профиль</button></div>
+          ${data.chosen_executor_id === x.executor.id ? '<div class="badge ok" style="margin-top:8px">Выбран исполнителем</div>' : ''}
+        </div>`,
+              )
+              .join('')
+          : '<div class="empty"><div class="em">⏳</div>Откликов пока нет. Пришлём уведомление в чат с ботом, как только кто-то откликнется.</div>'
+      }</div>
+      <div style="margin-top:16px">${
+        r.status === 'open'
+          ? `<button class="btn block outline" data-close-req>Закрыть запрос</button>`
+          : `<button class="btn block soft" data-reopen>Открыть снова</button>`
+      }</div>`;
+    $app.querySelectorAll('[data-contact]').forEach((b) => b.addEventListener('click', () => contact(Number(b.dataset.contact), r.id)));
+    $app.querySelector('[data-reopen]')?.addEventListener('click', async () => {
+      await api(`/api/requests/${r.id}/reopen`, { method: 'POST' });
+      router();
+    });
+    $app.querySelector('[data-close-req]')?.addEventListener('click', () => {
+      const opts = resp.map((x) => x.executor);
+      openSheet(
+        'Закрыть запрос',
+        `<p class="sub">Кто помог с задачей? Он получит уведомление, и вы сможете оценить друг друга.</p>
+         <div class="opt-list">${opts.map((u) => `<button data-u="${u.id}"><span class="row">${avatar(u)}<span>${esc(u.name)}</span></span><span>›</span></button>`).join('')}
+         <button data-u=""><span>Никто / решил сам</span><span>›</span></button></div>`,
+        (s) =>
+          s.querySelectorAll('[data-u]').forEach((b) =>
+            b.addEventListener('click', async () => {
+              const uid = b.dataset.u ? Number(b.dataset.u) : null;
+              await api(`/api/requests/${r.id}/close`, { method: 'POST', body: { executor_id: uid } });
+              closeSheet();
+              if (uid) {
+                const u = opts.find((o) => o.id === uid);
+                reviewSheet({ target: u, role: 'executor', onDone: router });
+                router();
+              } else router();
+            }),
+          ),
+      );
+    });
+    bindHrefs();
+    return;
+  }
+
+  // Смотрит исполнитель
+  const c = r.customer;
+  let action;
+  if (data.my_response) {
+    action = `<div class="card"><div class="badge ok">Ты откликнулся ${ago(data.my_response.created_at)}</div><div style="white-space:pre-wrap;margin-top:8px">${esc(data.my_response.message)}</div>${data.my_response.price ? `<div class="sub">Цена: ${data.my_response.price} ₽</div>` : ''}</div>
+      <p class="sub">Заказчик получил уведомление. Если он напишет, ответь ему в личке. Можно написать первым:</p>
+      <button class="btn block soft" data-contact>Написать заказчику</button>`;
+  } else if (r.status !== 'open') {
+    action = '<div class="empty">Запрос закрыт</div>';
+  } else if (!data.has_executor_profile) {
+    action = `<div class="card"><b>Чтобы откликнуться, заполни анкету исполнителя</b><p class="sub">Вуз, предметы и пару слов о себе. Это минута.</p><button class="btn block" data-href="executor/edit">Заполнить анкету</button></div>`;
+  } else {
+    action = `<h2>Твой отклик</h2>
+      <label class="field"><span>Сообщение заказчику</span><textarea data-msg maxlength="1000" placeholder="Как поможешь, когда сможешь, был ли у тебя этот преподаватель"></textarea></label>
+      <label class="field"><span>Твоя цена, ₽ (необязательно)</span><input type="number" inputmode="numeric" data-price min="0" placeholder="${r.budget ? 'бюджет до ' + r.budget : 'по договорённости'}" /></label>
+      <button class="btn block" data-respond>Откликнуться</button>`;
+  }
+  $app.innerHTML = `${info}
+    <div class="card tap" data-href="user/${c.id}" style="margin-top:10px"><div class="row">${avatar(c)}<div class="grow"><div class="title ellipsis">${esc(c.name)}</div><div class="sub">заказчик · ${ratingLine(c.rating, 'новый заказчик')}</div></div><span class="muted">›</span></div></div>
+    <div style="margin-top:12px">${action}</div>`;
+  $app.querySelector('[data-contact]')?.addEventListener('click', () => contact(c.id, r.id));
+  $app.querySelector('[data-respond]')?.addEventListener('click', async (e) => {
+    const message = $app.querySelector('[data-msg]').value.trim();
+    if (!message) return toast('Напиши пару слов заказчику');
+    e.target.disabled = true;
+    try {
+      await api(`/api/requests/${r.id}/responses`, { method: 'POST', body: { message, price: $app.querySelector('[data-price]').value } });
+      tg?.HapticFeedback?.notificationOccurred?.('success');
+      toast('Отклик отправлен');
+      router();
+    } catch (err) {
+      e.target.disabled = false;
+      toast(err.message);
+    }
+  });
+  bindHrefs();
+}
+
+const executorCard = (x) => `
+  <div class="card tap" data-href="user/${x.user.id}">
+    <div class="row">${avatar(x.user)}<div class="grow"><div class="title ellipsis">${esc(x.user.name)}</div>${ratingLine(x.rating, 'новый исполнитель')}</div>${x.executor.is_bumped ? '<span class="badge top">🔥 Топ</span>' : ''}</div>
+    <div class="sub" style="margin:8px 0">${esc(x.executor.university)}</div>
+    <div class="chips">${x.executor.subjects.slice(0, 6).map((s) => `<span class="chip">${esc(s)}</span>`).join('')}${x.executor.subjects.length > 6 ? `<span class="chip">+${x.executor.subjects.length - 6}</span>` : ''}</div>
+    ${x.executor.about ? `<div class="sub" style="margin-top:8px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden">${esc(x.executor.about)}</div>` : ''}
+    <div class="row" style="margin-top:12px"><button class="btn small outline grow" data-contact="${x.user.id}">Написать в Telegram</button>${x.executor.price_from ? `<span class="sub">от <b style="color:var(--text)">${x.executor.price_from} ₽</b></span>` : ''}</div>
+  </div>`;
+
+async function renderExecutors(_, alive) {
+  const me = state.me;
+  const f = state.execFilters;
+  const active = ['university', 'subject', 'work_type', 'min_rating'].filter((k) => f[k]).length;
+  $app.innerHTML = `<h1>Исполнители</h1>
+    <div class="search"><input type="search" placeholder="Поиск по имени, предмету" value="${esc(state.execQuery)}" data-q />
+    <button class="icon-btn" data-filters><svg viewBox="0 0 24 24"><path d="M4 6h16M7 12h10M10 18h4"/></svg>${active ? '<span class="dot"></span>' : ''}</button></div>
+    ${active ? `<div class="chips" style="margin-bottom:12px">${['university', 'subject', 'work_type'].filter((k) => f[k]).map((k) => `<button class="chip on" data-clear="${k}">${esc(f[k])} ✕</button>`).join('')}${f.min_rating ? '<button class="chip on" data-clear="min_rating">★ 4+ ✕</button>' : ''}</div>` : ''}
+    <div data-list class="list-gap"><div class="empty">Загрузка…</div></div>`;
+  let t;
+  $app.querySelector('[data-q]').addEventListener('input', (e) => {
+    clearTimeout(t);
+    t = setTimeout(() => ((state.execQuery = e.target.value), load()), 300);
+  });
+  $app.querySelectorAll('[data-clear]').forEach((b) => b.addEventListener('click', () => (delete f[b.dataset.clear], router())));
+  $app.querySelector('[data-filters]').addEventListener('click', () => filtersSheet());
+
+  function filtersSheet() {
+    const d = { ...f };
+    const draw = (s) => {
+      s.innerHTML = `
+        <label class="field"><span>Вуз</span><button class="picker" data-p="university"><span class="val ${d.university ? '' : 'ph'}">${esc(d.university || 'Все вузы')}</span><span>›</span></button></label>
+        <label class="field"><span>Предмет</span><button class="picker" data-p="subject"><span class="val ${d.subject ? '' : 'ph'}">${esc(d.subject || 'Все предметы')}</span><span>›</span></button></label>
+        <label class="field"><span>Тип работы</span><button class="picker" data-p="work_type"><span class="val ${d.work_type ? '' : 'ph'}">${esc(d.work_type || 'Все типы')}</span><span>›</span></button></label>
+        <div class="card switch"><span>★ Рейтинг 4 и выше</span><input type="checkbox" data-r ${d.min_rating ? 'checked' : ''} /></div>
+        <div class="row" style="margin-top:14px"><button class="btn soft grow" data-reset>Сбросить</button><button class="btn grow" data-apply>Применить</button></div>`;
+      s.querySelectorAll('[data-p]').forEach((b) =>
+        b.addEventListener('click', (e) => {
+          e.preventDefault();
+          const k = b.dataset.p;
+          pickFrom({
+            title: { university: 'Вуз', subject: 'Предмет', work_type: 'Тип работы' }[k],
+            options: { university: me.catalog.universities, subject: me.catalog.subjects, work_type: me.catalog.work_types }[k],
+            selected: d[k], allowCustom: false, allowNone: true,
+            onDone: (v) => {
+              d[k] = v;
+              filtersSheetWith(d);
+            },
+          });
+        }),
+      );
+      s.querySelector('[data-r]').addEventListener('change', (e) => (d.min_rating = e.target.checked ? 4 : 0));
+      s.querySelector('[data-reset]').addEventListener('click', () => {
+        for (const k of Object.keys(f)) delete f[k];
+        closeSheet();
+        router();
+      });
+      s.querySelector('[data-apply]').addEventListener('click', () => {
+        Object.assign(f, d);
+        closeSheet();
+        router();
+      });
+    };
+    const filtersSheetWith = (dd) => openSheet('Фильтры', '<div data-body></div>', (s) => draw(s.querySelector('[data-body]'), Object.assign(d, dd)));
+    filtersSheetWith(d);
+  }
+
+  async function load() {
+    const qs = new URLSearchParams(Object.entries({ ...f, q: state.execQuery }).filter(([, v]) => v));
+    const { items } = await api('/api/executors?' + qs);
+    if (!alive()) return;
+    const list = $app.querySelector('[data-list]');
+    if (!items.length) {
+      const uni = f.university || me.user.university;
+      list.innerHTML = `<div class="empty"><div class="em">🔍</div>Никого не нашли${active || state.execQuery ? ' по этим фильтрам' : ''}.
+        ${uni ? `<br><br>Стань первым исполнителем из «${esc(uni)}»!` : ''}
+        ${me.executor ? '' : '<br><br><button class="btn small" data-href="executor/edit">Стать исполнителем</button>'}
+        <br><br><button class="btn small soft" data-href="request/new">Оставить запрос</button></div>`;
+    } else list.innerHTML = items.map(executorCard).join('');
+    list.querySelectorAll('[data-contact]').forEach((b) => b.addEventListener('click', () => contact(Number(b.dataset.contact))));
+    bindHrefs(list);
+  }
+  await load();
+}
+
+async function renderUser([, id, review], alive) {
+  const d = await api('/api/users/' + id);
+  if (!alive()) return;
+  const u = d.user;
+  const ex = d.executor;
+  const reviewsBlock = (list, role) =>
+    list.length
+      ? list
+          .map(
+            (r) => `<div class="card"><div class="row">${avatar(r.author)}<div class="grow"><div class="ellipsis"><b>${esc(r.author.name)}</b></div><div class="sub">${stars(r.rating)} · ${fmtDate(r.created_at)}</div></div></div>${r.text ? `<div style="margin-top:8px;white-space:pre-wrap">${esc(r.text)}</div>` : ''}</div>`,
+          )
+          .join('')
+      : `<div class="card sub">Отзывов ${role === 'executor' ? 'об исполнителе' : 'о заказчике'} пока нет</div>`;
+  $app.innerHTML = `
+    <div class="profile-head">${avatar(u, 'lg')}<div class="name">${esc(u.name)}</div>
+      ${u.username ? `<div class="sub">@${esc(u.username)}</div>` : ''}
+      <div style="margin-top:6px">${ex?.is_bumped ? '<span class="badge top">🔥 Топ</span> ' : ''}${ex ? '<span class="badge">Исполнитель</span>' : ''}</div></div>
+    <div class="stat-row" style="margin-top:12px">
+      <div class="stat"><div class="num">${d.ratings.executor.avg ?? '—'}</div><div class="lbl">как исполнитель · ${d.ratings.executor.count} ${plural(d.ratings.executor.count, 'отзыв', 'отзыва', 'отзывов')}</div></div>
+      <div class="stat"><div class="num">${d.ratings.customer.avg ?? '—'}</div><div class="lbl">как заказчик · ${d.ratings.customer.count} ${plural(d.ratings.customer.count, 'отзыв', 'отзыва', 'отзывов')}</div></div>
+    </div>
+    ${ex ? `<div class="card" style="margin-top:10px">
+        <div class="sub">Вуз</div><div style="margin-bottom:10px">${esc(ex.university)}</div>
+        <div class="sub" style="margin-bottom:4px">Предметы</div><div class="chips" style="margin-bottom:10px">${ex.subjects.map((s) => `<span class="chip accent">${esc(s)}</span>`).join('')}</div>
+        ${ex.work_types.length ? `<div class="sub" style="margin-bottom:4px">Типы работ</div><div class="chips" style="margin-bottom:10px">${ex.work_types.map((s) => `<span class="chip">${esc(s)}</span>`).join('')}</div>` : ''}
+        ${ex.about ? `<div class="sub">О себе</div><div style="white-space:pre-wrap;margin-bottom:10px">${esc(ex.about)}</div>` : ''}
+        ${ex.price_from ? `<div class="sub">Цена</div><div style="margin-bottom:10px">от ${ex.price_from} ₽</div>` : ''}
+        <div class="sub">${d.stats.contacts ? `Написали ${d.stats.contacts} ${plural(d.stats.contacts, 'человек', 'человека', 'человек')} · ` : ''}в Comn Contact с ${fmtDate(u.created_at)}</div>
+      </div>` : u.university ? `<div class="card" style="margin-top:10px"><div class="sub">Вуз</div>${esc(u.university)}</div>` : ''}
+    ${!d.is_me ? `<div class="stack" style="margin-top:12px"><button class="btn block" data-contact>Написать в Telegram</button>
+      ${d.can_review ? `<div class="row">${ex ? `<button class="btn soft grow small" data-review="executor">${d.my_reviews.executor ? 'Изменить отзыв' : 'Оценить'} как исполнителя</button>` : ''}<button class="btn soft grow small" data-review="customer">${d.my_reviews.customer ? 'Изменить отзыв' : 'Оценить'} как заказчика</button></div>` : '<p class="sub" style="text-align:center">Оставить отзыв можно после того, как свяжетесь через приложение</p>'}</div>` : ''}
+    ${ex ? `<h2>Отзывы об исполнителе</h2><div class="list-gap">${reviewsBlock(d.reviews.executor, 'executor')}</div>` : ''}
+    ${d.reviews.customer ? `<h2>Отзывы о заказчике</h2><div class="list-gap">${reviewsBlock(d.reviews.customer, 'customer')}</div>` : ''}
+    ${!d.is_me ? '<button class="btn danger block" style="margin-top:16px" data-complain>Пожаловаться</button>' : ''}`;
+  $app.querySelector('[data-contact]')?.addEventListener('click', () => contact(u.id));
+  $app.querySelector('[data-complain]')?.addEventListener('click', () => complaintSheet(u));
+  $app.querySelectorAll('[data-review]').forEach((b) =>
+    b.addEventListener('click', () => reviewSheet({ target: u, role: b.dataset.review, existing: d.my_reviews[b.dataset.review], onDone: router })),
+  );
+  if (review && d.can_review) reviewSheet({ target: u, role: ex ? 'executor' : 'customer', existing: d.my_reviews[ex ? 'executor' : 'customer'], onDone: () => go('user/' + u.id) });
+}
+
+async function renderProfile(_, alive) {
+  const me = await loadMe();
+  if (!alive()) return;
+  const u = me.user;
+  const ex = me.executor;
+  const p = me.config.prices;
+  const until = (ts) => fmtDateTime(ts);
+  let execBlock;
+  if (!ex) {
+    execBlock = `<div class="card"><b>Стань исполнителем</b><p class="sub">Помогай студентам своего вуза с предметами, которые уже сдал. Заказчики пишут тебе напрямую в Telegram, комиссии нет.${me.config.trial_available && p.freeTrialDays ? ` Первые ${p.freeTrialDays} ${plural(p.freeTrialDays, 'день', 'дня', 'дней')} в каталоге бесплатно.` : ''}</p><button class="btn block" data-href="executor/edit">Заполнить анкету</button></div>`;
+  } else {
+    execBlock = `<div class="card">
+      <div class="row between"><b>Анкета исполнителя</b>${ex.is_published ? '<span class="badge ok">В каталоге</span>' : '<span class="badge grey">Скрыта</span>'}</div>
+      <div class="sub" style="margin:6px 0 10px">${ex.is_published ? `Видна заказчикам до ${until(ex.published_until)}` : 'Заказчики не видят анкету в каталоге. Откликаться на запросы можно и без размещения.'}${ex.is_bumped ? `<br>🔥 В топе до ${until(ex.bumped_until)}` : ''}</div>
+      <div class="chips" style="margin-bottom:12px">${ex.subjects.map((s) => `<span class="chip">${esc(s)}</span>`).join('')}</div>
+      <div class="stack">
+        ${p.placementStars > 0 ? `<button class="btn block ${ex.is_published ? 'soft' : ''}" data-buy="placement">${ex.is_published ? 'Продлить' : 'Разместить'} на ${p.placementDays} ${plural(p.placementDays, 'день', 'дня', 'дней')} · ${p.placementStars} ⭐</button>` : ''}
+        ${p.bumpStars > 0 ? `<button class="btn block ${ex.is_published ? '' : 'soft'}" data-buy="bump" ${ex.is_published ? '' : 'disabled'}>🔥 Поднять в топ на ${p.bumpHours} ч · ${p.bumpStars} ⭐</button>` : ''}
+        <button class="btn block outline" data-href="executor/edit">Редактировать анкету</button>
+      </div></div>`;
+  }
+  $app.innerHTML = `
+    <div class="profile-head">${avatar(u, 'lg')}<div class="name">${esc(u.name)}</div>${u.username ? `<div class="sub">@${esc(u.username)}</div>` : ''}${u.university ? `<div class="sub">${esc(u.university)}</div>` : ''}</div>
+    ${!u.has_username ? '<div class="warn" style="margin:10px 0">У тебя нет юзернейма в Telegram, поэтому тебе неудобно писать. Задай его: Настройки → Имя пользователя.</div>' : ''}
+    <div class="stat-row" style="margin:12px 0">
+      <div class="stat tap" data-href="user/${u.id}"><div class="num">${me.ratings.executor.avg ?? '—'}</div><div class="lbl">рейтинг исполнителя · ${me.ratings.executor.count}</div></div>
+      <div class="stat tap" data-href="user/${u.id}"><div class="num">${me.ratings.customer.avg ?? '—'}</div><div class="lbl">рейтинг заказчика · ${me.ratings.customer.count}</div></div>
+    </div>
+    ${ex ? `<div class="stat" style="margin-bottom:10px"><div class="num">${me.stats.contacts}</div><div class="lbl">${plural(me.stats.contacts, 'человек нажал', 'человека нажали', 'человек нажали')} «Написать» в твоей анкете</div></div>` : ''}
+    ${execBlock}
+    <h2>Ещё</h2>
+    <div class="menu">
+      <button class="chev" data-href="user/${u.id}">Как меня видят другие</button>
+      <button class="chev" data-href="payments">История оплат</button>
+      <button class="chev" data-cmd="support">Написать команде</button>
+      <button class="chev" data-cmd="terms">Правила и оплата</button>
+    </div>
+    <p class="sub" style="text-align:center;margin-top:16px">Comn Contact · студенты для студентов</p>`;
+  $app.querySelectorAll('[data-buy]').forEach((b) => b.addEventListener('click', () => buy(b.dataset.buy)));
+  $app.querySelectorAll('[data-cmd]').forEach((b) =>
+    b.addEventListener('click', () => {
+      toast(b.dataset.cmd === 'terms' ? 'Отправь боту /terms' : 'Напиши боту /support и свой вопрос');
+      setTimeout(() => tg?.close?.(), 1200);
+    }),
+  );
+  bindHrefs();
+}
+
+function renderExecutorForm() {
+  const me = state.me;
+  const ex = me.executor;
+  const d = ex
+    ? { university: ex.university, subjects: [...ex.subjects], work_types: [...ex.work_types], about: ex.about, price_from: ex.price_from ?? '', notify_new: ex.notify_new }
+    : { university: me.user.university || '', subjects: [], work_types: [], about: '', price_from: '', notify_new: true };
+  const draw = () => {
+    $app.innerHTML = `<h1>${ex ? 'Анкета исполнителя' : 'Стать исполнителем'}</h1>
+      ${!ex && me.config.trial_available && me.config.prices.freeTrialDays ? `<div class="warn" style="margin-bottom:12px">🎁 Первые ${me.config.prices.freeTrialDays} ${plural(me.config.prices.freeTrialDays, 'день', 'дня', 'дней')} анкета в каталоге бесплатно.</div>` : ''}
+      <label class="field"><span>Вуз</span><button class="picker" data-p="university"><span class="val ${d.university ? '' : 'ph'}">${esc(d.university || 'Выбери вуз')}</span><span>›</span></button></label>
+      <label class="field"><span>Предметы, в которых можешь помочь</span><button class="picker" data-p="subjects"><span class="val ${d.subjects.length ? '' : 'ph'}">${esc(d.subjects.join(', ') || 'Выбери предметы')}</span><span>›</span></button></label>
+      <label class="field"><span>Чем можешь помочь</span><button class="picker" data-p="work_types"><span class="val ${d.work_types.length ? '' : 'ph'}">${esc(d.work_types.join(', ') || 'Выбери типы работ')}</span><span>›</span></button></label>
+      <label class="field"><span>О себе</span><textarea data-k="about" maxlength="1500" placeholder="Курс, факультет, у каких преподавателей сдавал, как обычно помогаешь">${esc(d.about)}</textarea></label>
+      <label class="field"><span>Цена от, ₽ (необязательно)</span><input type="number" inputmode="numeric" min="0" data-k="price_from" value="${esc(d.price_from)}" placeholder="по договорённости" /></label>
+      <div class="card switch" style="margin-bottom:14px"><span>Присылать новые запросы по моим предметам</span><input type="checkbox" data-n ${d.notify_new ? 'checked' : ''} /></div>
+      <button class="btn block" data-save>${ex ? 'Сохранить' : 'Опубликовать анкету'}</button>`;
+    $app.querySelectorAll('[data-k]').forEach((i) => i.addEventListener('input', () => (d[i.dataset.k] = i.value)));
+    $app.querySelector('[data-n]').addEventListener('change', (e) => (d.notify_new = e.target.checked));
+    $app.querySelectorAll('[data-p]').forEach((b) =>
+      b.addEventListener('click', (e) => {
+        e.preventDefault();
+        const k = b.dataset.p;
+        if (k === 'university') return pickFrom({ title: 'Вуз', options: me.catalog.universities, selected: d.university, onDone: (v) => ((d.university = v), draw()) });
+        pickFrom({ title: k === 'subjects' ? 'Предметы' : 'Типы работ', multi: true, options: k === 'subjects' ? me.catalog.subjects : me.catalog.work_types, selected: d[k], onDone: (v) => ((d[k] = v), draw()) });
+      }),
+    );
+    $app.querySelector('[data-save]').addEventListener('click', async (e) => {
+      if (!d.university) return toast('Выбери вуз');
+      if (!d.subjects.length) return toast('Выбери хотя бы один предмет');
+      e.target.disabled = true;
+      try {
+        await api('/api/executor', { method: 'PUT', body: d });
+        await loadMe();
+        tg?.HapticFeedback?.notificationOccurred?.('success');
+        toast(ex ? 'Сохранено' : 'Анкета опубликована');
+        history.replaceState(null, '', '#profile');
+        router();
+      } catch (err) {
+        e.target.disabled = false;
+        toast(err.message);
+      }
+    });
+  };
+  draw();
+}
+
+async function renderPayments(_, alive) {
+  const { items } = await api('/api/payments');
+  if (!alive()) return;
+  const names = { placement: 'Размещение анкеты', bump: 'Поднятие в топ' };
+  $app.innerHTML = `<h1>История оплат</h1>${
+    items.length
+      ? `<div class="menu">${items.map((p) => `<div class="row between" style="padding:12px 14px"><div><div>${names[p.product] || p.product}</div><div class="sub">${fmtDateTime(p.created_at)}${p.status === 'refunded' ? ' · возвращено' : ''}</div></div><b>−${p.stars} ⭐</b></div>`).join('')}</div>`
+      : '<div class="empty"><div class="em">⭐</div>Оплат пока не было.</div>'
+  }<p class="sub" style="margin-top:14px">Если оплата прошла, а услуга не включилась, напиши боту /paysupport, и мы вернём звёзды.</p>`;
+}
+
+// ---------- старт ----------
+async function boot() {
+  if (tg) {
+    tg.ready();
+    tg.expand();
+    if (tg.colorScheme === 'dark') document.documentElement.classList.add('dark');
+    tg.onEvent?.('themeChanged', () => document.documentElement.classList.toggle('dark', tg.colorScheme === 'dark'));
+    tg.setHeaderColor?.(tg.colorScheme === 'dark' ? '#0f1115' : '#f2f3f7');
+    tg.setBackgroundColor?.(tg.colorScheme === 'dark' ? '#0f1115' : '#f2f3f7');
+    tg.BackButton.onClick(() => (history.length > 1 ? history.back() : go('requests')));
+  }
+  try {
+    await loadMe();
+  } catch (e) {
+    $app.innerHTML = `<div class="empty"><div class="em">🔒</div>${esc(e.message)}</div>`;
+    return;
+  }
+  // Диплинк: t.me/бот/app?startapp=user_123 или request_45
+  const sp = tg?.initDataUnsafe?.start_param || '';
+  const m = sp.match(/^(user|request)_(\d+)$/);
+  if (m && !location.hash) history.replaceState(null, '', `#${m[1]}/${m[2]}`);
+  else if (!location.hash && !localStorage.getItem('onboarded') && !state.me.executor) history.replaceState(null, '', '#welcome');
+  window.addEventListener('hashchange', router);
+  router();
+}
+boot();

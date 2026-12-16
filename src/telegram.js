@@ -1,0 +1,79 @@
+import crypto from 'node:crypto';
+
+// Проверка initData из Telegram.WebApp по документации:
+// https://core.telegram.org/bots/webapps#validating-data-received-via-the-mini-app
+export function validateInitData(initData, botToken, maxAgeSec = 24 * 3600) {
+  if (!initData || !botToken) return null;
+  const params = new URLSearchParams(initData);
+  const hash = params.get('hash');
+  if (!hash) return null;
+  params.delete('hash');
+  const dataCheckString = [...params.entries()]
+    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+    .map(([k, v]) => `${k}=${v}`)
+    .join('\n');
+  const secret = crypto.createHmac('sha256', 'WebAppData').update(botToken).digest();
+  const calc = crypto.createHmac('sha256', secret).update(dataCheckString).digest('hex');
+  const a = Buffer.from(calc, 'hex');
+  const b = Buffer.from(hash, 'hex');
+  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return null;
+  const authDate = Number(params.get('auth_date'));
+  if (!authDate || Date.now() / 1000 - authDate > maxAgeSec) return null;
+  try {
+    const user = JSON.parse(params.get('user') || 'null');
+    if (!user || !user.id) return null;
+    return { user, startParam: params.get('start_param') || '' };
+  } catch {
+    return null;
+  }
+}
+
+// Подпись initData (нужна только в тестах)
+export function signInitData(fields, botToken) {
+  const params = new URLSearchParams(fields);
+  const dataCheckString = [...params.entries()]
+    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+    .map(([k, v]) => `${k}=${v}`)
+    .join('\n');
+  const secret = crypto.createHmac('sha256', 'WebAppData').update(botToken).digest();
+  params.set('hash', crypto.createHmac('sha256', secret).update(dataCheckString).digest('hex'));
+  return params.toString();
+}
+
+export function createBotApi({ token, base = 'https://api.telegram.org', log = console }) {
+  async function call(method, body = {}) {
+    if (!token) {
+      log.warn?.(`[bot] BOT_TOKEN не задан, пропускаю ${method}`);
+      return null;
+    }
+    const res = await fetch(`${base}/bot${token}/${method}`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    const data = await res.json().catch(() => ({ ok: false, description: `HTTP ${res.status}` }));
+    if (!data.ok) {
+      const err = new Error(`${method}: ${data.description}`);
+      err.code = data.error_code;
+      throw err;
+    }
+    return data.result;
+  }
+  // Ошибки уведомлений не должны ронять запросы пользователя
+  async function safe(method, body) {
+    try {
+      return await call(method, body);
+    } catch (e) {
+      log.warn?.(`[bot] ${e.message}`);
+      return null;
+    }
+  }
+  return { call, safe };
+}
+
+export const escapeHtml = (s = '') =>
+  String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+
+export const displayName = (u) => [u.first_name, u.last_name].filter(Boolean).join(' ') || (u.username ? '@' + u.username : 'Пользователь');
+
+export const mention = (u) => `<a href="tg://user?id=${u.id}">${escapeHtml(displayName(u))}</a>`;

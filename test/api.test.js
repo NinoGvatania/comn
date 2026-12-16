@@ -1,0 +1,206 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import http from 'node:http';
+import { openDb } from '../src/db.js';
+import { createApp } from '../src/app.js';
+import { createBotHandler } from '../src/bot.js';
+import { signInitData, validateInitData } from '../src/telegram.js';
+
+const TOKEN = '123456:TEST';
+const config = {
+  botToken: TOKEN, webappUrl: 'https://app.example', adminIds: [999], devAuth: false,
+  prices: { placementStars: 50, placementDays: 30, bumpStars: 25, bumpHours: 24, freeTrialDays: 14 },
+  reviewAskAfterHours: 48,
+};
+
+function setup() {
+  const db = openDb(':memory:');
+  const sent = [];
+  const bot = {
+    async call(method, body) { sent.push({ method, body }); return method === 'createInvoiceLink' ? 'https://t.me/$invoice' : true; },
+    async safe(method, body) { sent.push({ method, body }); return true; },
+  };
+  const log = { warn() {}, error(e) { console.error(e); } };
+  const app = createApp({ db, bot, config, log });
+  const botHandler = createBotHandler({ db, bot, app, config, log });
+  const server = http.createServer((req, res) => app.handleHttp(req, res));
+  return new Promise((resolve) => server.listen(0, () => resolve({ db, sent, app, botHandler, server, port: server.address().port })));
+}
+
+const initFor = (user) => signInitData({ auth_date: String(Math.floor(Date.now() / 1000)), user: JSON.stringify(user), query_id: 'x' }, TOKEN);
+
+function client(port, user) {
+  const init = user ? initFor(user) : '';
+  return async (method, path, body) => {
+    const res = await fetch(`http://127.0.0.1:${port}${path}`, {
+      method, headers: { 'content-type': 'application/json', ...(init ? { authorization: 'tma ' + init } : {}) },
+      body: body ? JSON.stringify(body) : undefined,
+    });
+    return { status: res.status, data: await res.json() };
+  };
+}
+
+test('initData: подпись проверяется, подделка отклоняется', () => {
+  const init = initFor({ id: 1, first_name: 'A' });
+  assert.equal(validateInitData(init, TOKEN).user.id, 1);
+  assert.equal(validateInitData(init, '1:OTHER'), null);
+  assert.equal(validateInitData(init.replace('first_name', 'first_namf'), TOKEN), null);
+});
+
+test('полный сценарий: запрос → отклик → контакт → отзывы → оплата', async () => {
+  const { db, sent, app, botHandler, server, port } = await setup();
+  try {
+    const anon = client(port, null);
+    assert.equal((await anon('GET', '/api/me')).status, 401);
+
+    const customer = client(port, { id: 10, first_name: 'Маша', username: 'masha' });
+    const exec = client(port, { id: 20, first_name: 'Петя' }); // без юзернейма
+    const exec2 = client(port, { id: 30, first_name: 'Оля', username: 'olya' });
+
+    // Анкеты исполнителей
+    let r = await exec('PUT', '/api/executor', { university: 'НИУ ВШЭ', subjects: ['Математический анализ'], work_types: ['Решение задач'], about: 'ФКН, 3 курс', price_from: 500 });
+    assert.equal(r.status, 200);
+    assert.equal(r.data.executor.is_published, true, 'пробный период включает анкету');
+    r = await exec2('PUT', '/api/executor', { university: 'МФТИ', subjects: ['Физика'] });
+    assert.equal(r.status, 200);
+    assert.equal((await exec('PUT', '/api/executor', { university: 'НИУ ВШЭ', subjects: [] })).status, 400);
+
+    // Каталог и фильтры
+    r = await customer('GET', '/api/executors');
+    assert.equal(r.data.items.length, 2);
+    r = await customer('GET', '/api/executors?subject=' + encodeURIComponent('Математический анализ'));
+    assert.deepEqual(r.data.items.map((x) => x.user.id), [20]);
+    r = await customer('GET', '/api/executors?university=' + encodeURIComponent('МФТИ'));
+    assert.deepEqual(r.data.items.map((x) => x.user.id), [30]);
+
+    // Запрос: уходит пуш исполнителю ВШЭ по матану
+    sent.length = 0;
+    r = await customer('POST', '/api/requests', { category: 'exam', title: 'Разобрать билеты по матану', subject: 'Математический анализ', university: 'НИУ ВШЭ', budget: 1500 });
+    assert.equal(r.status, 200);
+    const reqId = r.data.id;
+    assert.ok(sent.some((s) => s.method === 'sendMessage' && s.body.chat_id === 20), 'исполнитель получил пуш');
+    assert.ok(!sent.some((s) => s.body?.chat_id === 30), 'исполнитель другого вуза пуш не получил');
+    assert.equal((await customer('POST', '/api/requests', { category: 'bad', title: 'x', subject: 'y' })).status, 400);
+
+    // Лента исполнителя
+    r = await exec('GET', '/api/requests?scope=feed&university=' + encodeURIComponent('НИУ ВШЭ'));
+    assert.equal(r.data.items.length, 1);
+    r = await customer('GET', '/api/requests?scope=feed');
+    assert.equal(r.data.items.length, 0, 'свой запрос не в ленте');
+
+    // Отзыв без связи запрещён
+    assert.equal((await customer('POST', '/api/reviews', { target_id: 20, role: 'executor', rating: 5 })).status, 403);
+
+    // Отклик
+    sent.length = 0;
+    r = await exec('POST', `/api/requests/${reqId}/responses`, { message: 'Сдавал у Иванова на 10', price: 1200 });
+    assert.equal(r.status, 200);
+    assert.ok(sent.some((s) => s.body?.chat_id === 10), 'заказчик получил уведомление');
+    assert.equal((await exec('POST', `/api/requests/${reqId}/responses`, { message: 'ещё' })).status, 400, 'повторный отклик');
+    assert.equal((await customer('POST', `/api/requests/${reqId}/responses`, { message: 'я' })).status, 400, 'на свой нельзя');
+
+    // Заказчик видит отклики
+    r = await customer('GET', `/api/requests/${reqId}`);
+    assert.equal(r.data.is_owner, true);
+    assert.equal(r.data.responses.length, 1);
+    r = await exec('GET', `/api/requests/${reqId}`);
+    assert.equal(r.data.is_owner, false);
+    assert.ok(r.data.my_response);
+    assert.equal(r.data.responses, undefined, 'исполнитель не видит чужие отклики');
+
+    // Контакт: у Пети нет юзернейма → упоминание в чат с ботом
+    sent.length = 0;
+    r = await customer('POST', '/api/contact', { user_id: 20, request_id: reqId });
+    assert.equal(r.data.sent_to_bot, true);
+    r = await exec('POST', '/api/contact', { user_id: 10 });
+    assert.equal(r.data.link, 'https://t.me/masha');
+
+    // Отзывы в обе стороны, рейтинги раздельные
+    assert.equal((await customer('POST', '/api/reviews', { target_id: 20, role: 'executor', rating: 5, text: 'Супер' })).status, 200);
+    assert.equal((await customer('POST', '/api/reviews', { target_id: 20, role: 'executor', rating: 4, text: 'Хорошо' })).status, 200, 'повтор обновляет');
+    assert.equal((await exec('POST', '/api/reviews', { target_id: 10, role: 'customer', rating: 5 })).status, 200);
+    assert.equal((await exec('POST', '/api/reviews', { target_id: 10, role: 'executor', rating: 5 })).status, 400, 'у заказчика нет анкеты');
+    r = await customer('GET', '/api/users/20');
+    assert.deepEqual(r.data.ratings.executor, { count: 1, avg: 4 });
+    assert.deepEqual(r.data.ratings.customer, { count: 0, avg: null });
+    r = await exec('GET', '/api/users/10');
+    assert.deepEqual(r.data.ratings.customer, { count: 1, avg: 5 });
+    assert.equal(r.data.reviews.customer.length, 1, 'исполнитель видит отзывы о заказчике');
+    const stranger = client(port, { id: 40, first_name: 'Гость' });
+    r = await stranger('GET', '/api/users/10');
+    assert.equal(r.data.reviews.customer, null, 'не-исполнитель не видит отзывы о заказчике');
+
+    // Закрытие с выбором исполнителя
+    sent.length = 0;
+    assert.equal((await customer('POST', `/api/requests/${reqId}/close`, { executor_id: 20 })).status, 200);
+    assert.ok(sent.some((s) => s.body?.chat_id === 20));
+    r = await exec('GET', '/api/requests?scope=feed');
+    assert.equal(r.data.items.length, 0, 'закрытый не в ленте');
+
+    // Оплата: инвойс в звёздах
+    r = await exec('POST', '/api/invoice', { product: 'bump' });
+    assert.equal(r.status, 200);
+    const inv = sent.find((s) => s.method === 'createInvoiceLink');
+    assert.equal(inv.body.currency, 'XTR');
+    assert.equal(inv.body.prices[0].amount, 25);
+    assert.equal((await stranger('POST', '/api/invoice', { product: 'bump' })).status, 400, 'без анкеты нельзя');
+
+    // pre_checkout + successful_payment через бота
+    sent.length = 0;
+    await botHandler.handleUpdate({ update_id: 1, pre_checkout_query: { id: 'pq1', from: { id: 20 }, currency: 'XTR', total_amount: 25, invoice_payload: inv.body.payload } });
+    assert.deepEqual(sent.find((s) => s.method === 'answerPreCheckoutQuery').body, { pre_checkout_query_id: 'pq1', ok: true });
+    await botHandler.handleUpdate({ update_id: 2, pre_checkout_query: { id: 'pq2', from: { id: 30 }, currency: 'XTR', total_amount: 25, invoice_payload: inv.body.payload } });
+    assert.equal(sent.find((s) => s.body.pre_checkout_query_id === 'pq2').body.ok, false, 'чужой payload отклонён');
+    const paidMsg = { update_id: 3, message: { message_id: 1, chat: { id: 20, type: 'private' }, from: { id: 20, first_name: 'Петя' }, successful_payment: { currency: 'XTR', total_amount: 25, invoice_payload: inv.body.payload, telegram_payment_charge_id: 'ch_1' } } };
+    await botHandler.handleUpdate(paidMsg);
+    await botHandler.handleUpdate({ ...paidMsg, update_id: 4 }); // дубль не применяется дважды
+    r = await exec('GET', '/api/me');
+    assert.equal(r.data.executor.is_bumped, true);
+    const bumpedFor = r.data.executor.bumped_until - Math.floor(Date.now() / 1000);
+    assert.ok(bumpedFor > 23 * 3600 && bumpedFor <= 24 * 3600, 'поднято на 24 часа, дубль не удвоил');
+    r = await exec('GET', '/api/payments');
+    assert.equal(r.data.items.length, 1);
+
+    // Поднятый исполнитель первый в каталоге
+    r = await stranger('GET', '/api/executors');
+    assert.equal(r.data.items[0].user.id, 20);
+
+    // Возврат админом
+    sent.length = 0;
+    await botHandler.handleUpdate({ update_id: 5, message: { message_id: 2, chat: { id: 999, type: 'private' }, from: { id: 999, first_name: 'Admin' }, text: '/refund ch_1' } });
+    assert.ok(sent.some((s) => s.method === 'refundStarPayment' && s.body.telegram_payment_charge_id === 'ch_1'));
+    assert.equal(db.prepare('SELECT status FROM payments').get().status, 'refunded');
+
+    // Жалоба уходит админу, бан работает
+    sent.length = 0;
+    assert.equal((await customer('POST', '/api/complaints', { target_id: 30, text: 'спам' })).status, 200);
+    assert.ok(sent.some((s) => s.body?.chat_id === 999));
+    await botHandler.handleUpdate({ update_id: 6, message: { message_id: 3, chat: { id: 999, type: 'private' }, from: { id: 999, first_name: 'Admin' }, text: '/ban 30' } });
+    assert.equal((await exec2('GET', '/api/me')).status, 403);
+
+    // Напоминание об отзыве через 48 ч после контакта
+    db.prepare('UPDATE contacts SET created_at = created_at - 49*3600').run();
+    sent.length = 0;
+    const asked = app.tick();
+    assert.equal(asked, 0, 'Маша уже оставила отзыв Пете, Петя оставил Маше — спрашивать некого');
+    db.prepare("INSERT INTO users (id, first_name, created_at, last_seen_at) VALUES (50, 'Н', 0, 0)").run();
+    db.prepare('INSERT INTO contacts (from_user, to_user, created_at) VALUES (50, 20, 0)').run();
+    assert.equal(app.tick(), 1);
+    assert.equal(app.tick(), 0, 'второй раз не спрашиваем');
+  } finally {
+    server.close();
+  }
+});
+
+test('статика отдаётся, выход за пределы public запрещён', async () => {
+  const { server, port } = await setup();
+  try {
+    let res = await fetch(`http://127.0.0.1:${port}/`);
+    assert.equal(res.status, 200);
+    assert.match(await res.text(), /Comn Contact/);
+    res = await fetch(`http://127.0.0.1:${port}/..%2fsrc%2fconfig.js`);
+    assert.equal(res.status, 404);
+  } finally {
+    server.close();
+  }
+});

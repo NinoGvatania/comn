@@ -1,0 +1,13 @@
+{
+  "name": "comncontact-miniapp",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Comn Contact: Telegram Mini App биржи «студенты для студентов»",
+  "type": "module",
+  "engines": { "node": ">=22.5" },
+  "scripts": {
+    "start": "node --no-warnings src/server.js",
+    "dev": "DEV_AUTH=1 node --no-warnings src/server.js",
+    "test": "node --no-warnings --test test/*.test.js"
+  }
+}
