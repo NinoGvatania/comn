@@ -809,6 +809,11 @@ async function boot() {
   if (tg) {
     tg.ready();
     tg.expand();
+    // На телефоне открываемся на весь экран, на компьютере оставляем обычное окно
+    if (['ios', 'android'].includes(tg.platform) && tg.isVersionAtLeast?.('8.0')) {
+      tg.requestFullscreen?.();
+      tg.disableVerticalSwipes?.();
+    }
     if (tg.colorScheme === 'dark') document.documentElement.classList.add('dark');
     tg.onEvent?.('themeChanged', () => document.documentElement.classList.toggle('dark', tg.colorScheme === 'dark'));
     const paint = () => {
