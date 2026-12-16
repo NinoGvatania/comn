@@ -1,0 +1,10 @@
+# Comn Course (github.com/NinoGvatania/comn)
+comncourse.com, www.comncourse.com {
+	encode zstd gzip
+	reverse_proxy comncourse-landing:80
+}
+
+app.comncourse.com {
+	encode zstd gzip
+	reverse_proxy comncourse-app:3000
+}
