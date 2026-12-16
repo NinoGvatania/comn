@@ -13,24 +13,30 @@ const config = {
   reviewAskAfterHours: 48,
 };
 
-function setup() {
+// stars: транзакции бота для getStarTransactions (массив в том порядке, в каком их отдаёт Telegram)
+function setup({ cfg = config, stars = null } = {}) {
   const db = openDb(':memory:');
   const sent = [];
   const bot = {
-    async call(method, body) { sent.push({ method, body }); return method === 'createInvoiceLink' ? 'https://t.me/$invoice' : true; },
+    async call(method, body) {
+      sent.push({ method, body });
+      if (method === 'createInvoiceLink') return 'https://t.me/$invoice';
+      if (method === 'getStarTransactions' && stars) return { transactions: stars.slice(body.offset || 0, (body.offset || 0) + (body.limit || 100)) };
+      return true;
+    },
     async safe(method, body) { sent.push({ method, body }); return true; },
   };
   const log = { warn() {}, error(e) { console.error(e); } };
-  const app = createApp({ db, bot, config, log });
-  const botHandler = createBotHandler({ db, bot, app, config, log });
+  const app = createApp({ db, bot, config: cfg, log });
+  const botHandler = createBotHandler({ db, bot, app, config: cfg, log });
   const server = http.createServer((req, res) => app.handleHttp(req, res));
   return new Promise((resolve) => server.listen(0, () => resolve({ db, sent, app, botHandler, server, port: server.address().port })));
 }
 
-const initFor = (user) => signInitData({ auth_date: String(Math.floor(Date.now() / 1000)), user: JSON.stringify(user), query_id: 'x' }, TOKEN);
+const initFor = (user, extra = {}) => signInitData({ auth_date: String(Math.floor(Date.now() / 1000)), user: JSON.stringify(user), query_id: 'x', ...extra }, TOKEN);
 
-function client(port, user) {
-  const init = user ? initFor(user) : '';
+function client(port, user, extra) {
+  const init = user ? initFor(user, extra) : '';
   return async (method, path, body) => {
     const res = await fetch(`http://127.0.0.1:${port}${path}`, {
       method, headers: { 'content-type': 'application/json', ...(init ? { authorization: 'tma ' + init } : {}) },
@@ -488,6 +494,264 @@ test('лента запросов: запросы заказчиков с хор
     db.prepare('UPDATE requests SET bumped_until = ?, bump_stars = 50 WHERE id = ?').run(t + 3600, b);
     r = await exec('GET', '/api/requests?scope=feed');
     assert.equal(r.data.items[0].id, b);
+  } finally {
+    server.close();
+  }
+});
+
+// ---------- партнёрская программа Telegram ----------
+const affConfig = { ...config, botUsername: 'ComnCourseBot', affiliate: { percent: 20, months: 12 } };
+const msgFrom = (id, text, n = 1) => ({ update_id: n, message: { message_id: n, chat: { id, type: 'private' }, from: { id, first_name: 'U' + id }, text } });
+const payUpdate = (uid, payload, charge, stars, n = 1) => ({
+  update_id: n,
+  message: { message_id: n, chat: { id: uid, type: 'private' }, from: { id: uid, first_name: 'U' + uid }, successful_payment: { currency: 'XTR', total_amount: stars, invoice_payload: payload, telegram_payment_charge_id: charge } },
+});
+// Оплатить продвижение анкеты от имени пользователя: инвойс → pre_checkout → successful_payment
+async function payBump({ sent, botHandler }, c, uid, charge, stars = 50) {
+  sent.length = 0;
+  assert.equal((await c('POST', '/api/invoice', { product: 'bump', stars })).status, 200);
+  const inv = sent.find((s) => s.method === 'createInvoiceLink');
+  await botHandler.handleUpdate(payUpdate(uid, inv.body.payload, charge, stars));
+}
+
+test('партнёрская ссылка: разбор разных форм', async () => {
+  const { parseAffiliateLink, affiliateTerms, fromNano, toNano } = await import('../src/affiliate.js');
+  assert.deepEqual(parseAffiliateLink('https://t.me/ComnCourseBot?start=_tgr_AbC-1_2'), { bot: 'ComnCourseBot', param: '_tgr_AbC-1_2', url: 'https://t.me/ComnCourseBot?start=_tgr_AbC-1_2' });
+  assert.equal(parseAffiliateLink('t.me/ComnCourseBot?ref=XyZ').param, '_tgr_XyZ', 'вариант ?ref= и без https');
+  assert.equal(parseAffiliateLink('tg://resolve?domain=ComnCourseBot&start=_tgr_q1').bot, 'ComnCourseBot');
+  assert.equal(parseAffiliateLink('Вот моя ссылка: https://t.me/ComnCourseBot?start=_tgr_abc.').param, '_tgr_abc', 'ссылка внутри текста, точка в конце');
+  assert.equal(parseAffiliateLink('https://telegram.me/ComnCourseBot?start=_tgr_abc').param, '_tgr_abc');
+  for (const bad of ['', 'https://t.me/ComnCourseBot', 'https://t.me/ComnCourseBot?start=vk_ads', 'https://example.com/ComnCourseBot?start=_tgr_x', 'https://t.me/ComnCourseBot?start=_tgr_', 'https://t.me/ComnCourseBot?start=_tgr_a%20b'])
+    assert.equal(parseAffiliateLink(bad), null, bad);
+  const t = affiliateTerms(affConfig);
+  assert.deepEqual([t.enabled, t.percent, t.months, t.join_url], [true, 20, 12, 'https://t.me/ComnCourseBot?profile']);
+  assert.deepEqual(t.example, { bid: 250, reward: 50 });
+  assert.equal(affiliateTerms({ ...affConfig, affiliate: { percent: 0, months: 12 } }).enabled, false);
+  assert.equal(fromNano(toNano(2, 500_000_000)), 2.5);
+});
+
+test('партнёрская программа: ссылка, приглашённые, начисления от Telegram, возврат', async () => {
+  const now = Math.floor(Date.now() / 1000);
+  const stars = [];
+  const env = await setup({ cfg: affConfig, stars });
+  const { db, sent, app, botHandler, server, port } = env;
+  try {
+    const aleks = client(port, { id: 100, first_name: 'Алекс', username: 'aleks' });
+    const other = client(port, { id: 101, first_name: 'Другой' });
+
+    // Карточка в профиле и экран программы
+    let r = await aleks('GET', '/api/me');
+    assert.deepEqual(r.data.affiliate, { percent: 20, months: 12, earned: 0, invited: 0 });
+    r = await aleks('GET', '/api/affiliate');
+    assert.equal(r.data.enabled, true);
+    assert.equal(r.data.join_url, 'https://t.me/ComnCourseBot?profile');
+    assert.equal(r.data.link, null);
+    assert.ok(r.data.share_text);
+
+    // Сохранение своей ссылки
+    assert.equal((await aleks('PUT', '/api/affiliate', { link: 'https://t.me/ComnCourseBot' })).status, 400, 'без кода это не партнёрская ссылка');
+    assert.equal((await aleks('PUT', '/api/affiliate', { link: 'https://t.me/OtherBot?start=_tgr_zzz' })).status, 400, 'ссылка на другого бота');
+    r = await aleks('PUT', '/api/affiliate', { link: 'Заходи: t.me/comncoursebot?start=_tgr_AAA' });
+    assert.equal(r.status, 200);
+    assert.equal(r.data.link, 'https://t.me/ComnCourseBot?start=_tgr_AAA');
+    assert.equal((await other('PUT', '/api/affiliate', { link: 'https://t.me/ComnCourseBot?start=_tgr_AAA' })).status, 409, 'чужую ссылку себе не присвоить');
+    assert.equal((await other('PUT', '/api/affiliate', { link: 'https://t.me/ComnCourseBot?start=_tgr_ZZZ' })).status, 200);
+
+    // Новый человек пришёл в бота по ссылке Алекса: запомнили, Алекс получил уведомление
+    sent.length = 0;
+    await botHandler.handleUpdate(msgFrom(200, '/start _tgr_AAA'));
+    assert.equal(db.prepare('SELECT start_param FROM users WHERE id = 200').get().start_param, '_tgr_AAA');
+    assert.equal(db.prepare('SELECT referrer_id FROM users WHERE id = 200').get().referrer_id, 100);
+    assert.ok(sent.some((s) => s.body?.chat_id === 100 && /пришёл новый человек/.test(s.body.text)), 'партнёру сообщили о новом приглашённом');
+    assert.ok(sent.some((s) => s.body?.chat_id === 200 && /Comn Course/.test(s.body.text)), 'новичок получил приветствие');
+    // Уже знакомый боту пользователь по ссылке приглашённым не становится
+    await botHandler.handleUpdate(msgFrom(101, '/start _tgr_AAA'));
+    assert.equal(db.prepare('SELECT start_param FROM users WHERE id = 101').get().start_param, null);
+    // Новый пользователь мини-приложения по ссылке с startapp и по рекламной метке
+    const viaApp = client(port, { id: 300, first_name: 'Канальный' }, { start_param: '_tgr_CHAN' });
+    await viaApp('GET', '/api/me');
+    assert.equal(db.prepare('SELECT start_param FROM users WHERE id = 300').get().start_param, '_tgr_CHAN');
+    await botHandler.handleUpdate(msgFrom(400, '/start vk_mgu'));
+    assert.equal(db.prepare('SELECT start_param, referrer_id FROM users WHERE id = 400').get().start_param, 'vk_mgu');
+    // Ещё один новичок по ссылке, которую «присвоил» Другой: потом Telegram покажет настоящего партнёра
+    await botHandler.handleUpdate(msgFrom(500, '/start _tgr_ZZZ'));
+    assert.equal(db.prepare('SELECT referrer_id FROM users WHERE id = 500').get().referrer_id, 101);
+
+    // Приглашённые платят за продвижение
+    const friend = client(port, { id: 200, first_name: 'Друг' });
+    await friend('PUT', '/api/executor', { university: 'НИУ ВШЭ', subjects: ['Физика'] });
+    await viaApp('PUT', '/api/executor', { university: 'МГУ', subjects: ['Физика'] });
+    const u500 = client(port, { id: 500, first_name: 'П' });
+    await u500('PUT', '/api/executor', { university: 'МГУ', subjects: ['Химия'] });
+    const u400 = client(port, { id: 400, first_name: 'Р' });
+    await u400('PUT', '/api/executor', { university: 'МГУ', subjects: ['Химия'] });
+    await payBump(env, friend, 200, 'ch_a', 50);
+    await payBump(env, viaApp, 300, 'ch_b', 100);
+    await payBump(env, u500, 500, 'ch_c', 250);
+    await payBump(env, u400, 400, 'ch_d', 50);
+
+    // Транзакции бота в Telegram: у трёх платежей есть партнёр, у одного нет; возврат с тем же id не путает
+    const tx = (id, uid, affiliate) => ({ id, amount: 40, date: now, source: { type: 'user', transaction_type: 'invoice_payment', user: { id: uid }, ...(affiliate ? { affiliate } : {}) } });
+    stars.push(
+      tx('ch_a', 200, { affiliate_user: { id: 100, is_bot: false, first_name: 'Алекс' }, commission_per_mille: 200, amount: 10 }),
+      tx('ch_b', 300, { affiliate_chat: { id: -1001, type: 'channel', title: 'Канал' }, commission_per_mille: 200, amount: 20 }),
+      tx('ch_c', 500, { affiliate_user: { id: 100, is_bot: false, first_name: 'Алекс' }, commission_per_mille: 200, amount: 50, nanostar_amount: 500_000_000 }),
+      tx('ch_d', 400, null),
+      { id: 'ch_old', amount: -50, date: now - 100, receiver: { type: 'user', user: { id: 1 } } },
+    );
+    sent.length = 0;
+    assert.equal(await app.syncStarTransactions(), 4);
+    let p = db.prepare("SELECT * FROM payments WHERE charge_id = 'ch_a'").get();
+    assert.deepEqual([p.affiliate_user_id, p.affiliate_nanostars, p.affiliate_permille], [100, 10e9, 200]);
+    p = db.prepare("SELECT * FROM payments WHERE charge_id = 'ch_b'").get();
+    assert.deepEqual([p.affiliate_user_id, p.affiliate_chat_id], [null, -1001]);
+    p = db.prepare("SELECT * FROM payments WHERE charge_id = 'ch_d'").get();
+    assert.ok(p.tx_checked_at, 'платёж без партнёра тоже сверен');
+    assert.equal(p.affiliate_nanostars, null);
+    const notes = sent.filter((s) => s.body?.chat_id === 100 && /по партнёрской программе/.test(s.body.text));
+    assert.equal(notes.length, 2, 'Алекс узнал о двух начислениях');
+    assert.match(notes[0].body.text, /\+10 ⭐/);
+    assert.match(notes[1].body.text, /\+50,5 ⭐/);
+    assert.ok(!notes.some((n) => /Друг|П\b/.test(n.body.text)), 'кто платил, партнёру не раскрываем');
+    // Telegram подтвердил настоящего владельца ссылки _tgr_ZZZ, а канал стал пригласившим для 300
+    assert.equal(db.prepare('SELECT referrer_id FROM users WHERE id = 500').get().referrer_id, 100);
+    assert.deepEqual({ ...db.prepare("SELECT owner_id, verified FROM affiliate_codes WHERE code = '_tgr_ZZZ'").get() }, { owner_id: 100, verified: 1 });
+    assert.equal(db.prepare('SELECT referrer_id FROM users WHERE id = 300').get().referrer_id, -1001);
+    assert.equal((await other('PUT', '/api/affiliate', { link: 'https://t.me/ComnCourseBot?start=_tgr_ZZZ' })).status, 409, 'подтверждённую ссылку уже не присвоить');
+
+    r = await aleks('GET', '/api/affiliate');
+    assert.deepEqual(r.data.stats, { invited: 2, executors: 2, payers: 2, earned: 60.5 });
+    assert.deepEqual(r.data.recent.map((x) => [x.product, x.stars, x.refunded]).sort((a, b) => a[1] - b[1]), [['bump', 10, false], ['bump', 50.5, false]]);
+    assert.equal((await aleks('GET', '/api/me')).data.affiliate.earned, 60.5);
+
+    // Повторная сверка ничего не запрашивает: всё уже сверено
+    sent.length = 0;
+    assert.equal(await app.syncStarTransactions(), 0);
+    assert.ok(!sent.some((s) => s.method === 'getStarTransactions'));
+
+    // Возврат платежа: начисление больше не считается
+    await botHandler.handleUpdate(msgFrom(999, '/refund ch_a', 9));
+    r = await aleks('GET', '/api/affiliate');
+    assert.equal(r.data.stats.earned, 50.5);
+    assert.equal(r.data.recent.find((x) => x.stars === 10).refunded, true);
+
+    // Бот: /earn, /start earn, /help, /terms, /stats
+    sent.length = 0;
+    await botHandler.handleUpdate(msgFrom(100, '/earn'));
+    let m = sent.find((s) => s.method === 'sendMessage' && s.body.chat_id === 100);
+    assert.match(m.body.text, /20%/);
+    assert.match(m.body.text, /12 месяцев/);
+    assert.equal(m.body.reply_markup.inline_keyboard[0][0].url, 'https://t.me/ComnCourseBot?profile');
+    assert.equal(m.body.reply_markup.inline_keyboard[1][0].web_app.url, 'https://app.example/#earn');
+    sent.length = 0;
+    await botHandler.handleUpdate(msgFrom(100, '/start earn'));
+    assert.match(sent.find((s) => s.method === 'sendMessage').body.text, /Партнёрская программа/);
+    sent.length = 0;
+    await botHandler.handleUpdate(msgFrom(100, '/terms'));
+    assert.match(sent[0].body.text, /6\. Партнёрская программа/);
+    sent.length = 0;
+    await botHandler.handleUpdate(msgFrom(999, '/stats'));
+    const stats = sent.find((s) => s.body?.chat_id === 999).body.text;
+    assert.match(stats, /Пришли по партнёрским ссылкам: 3/, '200, 300 и 500; 400 пришёл по рекламе');
+    assert.match(stats, /Партнёрские начисления: 2 платежа, партнёров: 2/);
+    assert.match(stats, /из них партнёрам 70,5/);
+    assert.match(stats, /vk_mgu 1/);
+    sent.length = 0;
+    await botHandler.handleUpdate(msgFrom(999, '/payments'));
+    assert.match(sent.find((s) => s.body?.chat_id === 999).body.text, /партнёру -1001: 20⭐/);
+
+    // Удалить сохранённую ссылку
+    r = await aleks('PUT', '/api/affiliate', { link: '' });
+    assert.equal(r.data.link, null);
+
+    // Собрать много чужих ссылок нельзя
+    const collector = client(port, { id: 700, first_name: 'Сборщик' });
+    for (let i = 0; i < 5; i++) assert.equal((await collector('PUT', '/api/affiliate', { link: `t.me/ComnCourseBot?start=_tgr_c${i}` })).status, 200);
+    assert.equal((await collector('PUT', '/api/affiliate', { link: 't.me/ComnCourseBot?start=_tgr_c9' })).status, 429);
+    assert.equal((await collector('PUT', '/api/affiliate', { link: 't.me/ComnCourseBot?start=_tgr_c4' })).status, 200, 'свою же сохранить повторно можно');
+  } finally {
+    server.close();
+  }
+});
+
+test('сверка транзакций: порядок выдачи Telegram не важен, длинная история листается', async () => {
+  const now = Math.floor(Date.now() / 1000);
+  for (const order of ['asc', 'desc']) {
+    // 250 старых чужих транзакций и наша оплата в самом конце истории
+    const stars = Array.from({ length: 250 }, (_, i) => ({ id: 'old' + i, amount: 50, date: now - 86400 * 5 + i, source: { type: 'user', user: { id: 1 } } }));
+    const env = await setup({ cfg: affConfig, stars });
+    const { db, sent, app, server, port } = env;
+    try {
+      const u = client(port, { id: 200, first_name: 'Друг' });
+      await u('PUT', '/api/executor', { university: 'МГУ', subjects: ['Физика'] });
+      await payBump(env, u, 200, 'ch_new', 50);
+      stars.push({ id: 'ch_new', amount: 40, date: now, source: { type: 'user', user: { id: 200 }, affiliate: { affiliate_user: { id: 100, is_bot: false }, commission_per_mille: 200, amount: 10 } } });
+      if (order === 'desc') stars.reverse();
+      sent.length = 0;
+      assert.equal(await app.syncStarTransactions(), 1, order);
+      const calls = sent.filter((s) => s.method === 'getStarTransactions').length;
+      assert.equal(calls, order === 'desc' ? 1 : 3, `${order}: свежие сверху находятся с первой страницы`);
+      assert.equal(db.prepare("SELECT value FROM meta WHERE key = 'star_tx_order'").get().value, order);
+      if (order === 'asc') {
+        assert.equal(db.prepare("SELECT value FROM meta WHERE key = 'star_tx_offset'").get().value, '251');
+        // Следующая оплата: листаем не с начала, а с запомненного места
+        await payBump(env, u, 200, 'ch_next', 50);
+        stars.push({ id: 'ch_next', amount: 50, date: now + 1, source: { type: 'user', user: { id: 200 } } });
+        sent.length = 0;
+        assert.equal(await app.syncStarTransactions(), 1);
+        assert.deepEqual(sent.filter((s) => s.method === 'getStarTransactions').map((s) => s.body.offset), [151, 251], 'одна страница внахлёст и хвост');
+      }
+      // Платёж, которого нет в истории, через трое суток перестаём искать
+      db.prepare("INSERT INTO payments (user_id, product, stars, charge_id, created_at) VALUES (200, 'bump', 50, 'ghost', ?)").run(now - 4 * 86400);
+      await app.syncStarTransactions();
+      assert.ok(db.prepare("SELECT tx_checked_at FROM payments WHERE charge_id = 'ghost'").get().tx_checked_at);
+    } finally {
+      server.close();
+    }
+  }
+});
+
+test('партнёрская программа выключена: раздел скрыт', async () => {
+  const cfg = { ...affConfig, affiliate: { percent: 0, months: 12 } };
+  const { sent, botHandler, server, port } = await setup({ cfg });
+  try {
+    const u = client(port, { id: 1, first_name: 'А' });
+    assert.equal((await u('GET', '/api/me')).data.affiliate, null);
+    assert.deepEqual((await u('GET', '/api/affiliate')).data, { enabled: false });
+    assert.equal((await u('PUT', '/api/affiliate', { link: 'https://t.me/ComnCourseBot?start=_tgr_A' })).status, 400);
+    sent.length = 0;
+    await botHandler.handleUpdate(msgFrom(1, '/earn'));
+    assert.match(sent[0].body.text, /пока не запущена/);
+    sent.length = 0;
+    await botHandler.handleUpdate(msgFrom(1, '/start'));
+    assert.doesNotMatch(sent[0].body.text, /earn/);
+  } finally {
+    server.close();
+  }
+});
+
+test('партнёрская программа: если Telegram платит другой процент, показываем фактический и предупреждаем админа', async () => {
+  const now = Math.floor(Date.now() / 1000);
+  const stars = [];
+  const cfg = { ...affConfig, affiliate: { percent: 20, months: 12 } };
+  const env = await setup({ cfg, stars });
+  const { sent, app, server, port } = env;
+  try {
+    const u = client(port, { id: 200, first_name: 'Друг' });
+    await u('PUT', '/api/executor', { university: 'МГУ', subjects: ['Физика'] });
+    await payBump(env, u, 200, 'ch_1', 100);
+    await payBump(env, u, 200, 'ch_2', 100);
+    const aff = { affiliate_user: { id: 100, is_bot: false }, commission_per_mille: 300, amount: 30 };
+    stars.push(
+      { id: 'ch_1', amount: 70, date: now, source: { type: 'user', user: { id: 200 }, affiliate: aff } },
+      { id: 'ch_2', amount: 70, date: now, source: { type: 'user', user: { id: 200 }, affiliate: aff } },
+    );
+    sent.length = 0;
+    assert.equal(await app.syncStarTransactions(), 2);
+    const warns = sent.filter((s) => s.body?.chat_id === 999 && /AFFILIATE_PERCENT=30/.test(s.body.text));
+    assert.equal(warns.length, 1, 'админ предупреждён один раз');
+    assert.equal((await u('GET', '/api/affiliate')).data.percent, 30);
+    assert.equal((await u('GET', '/api/me')).data.affiliate.percent, 30);
   } finally {
     server.close();
   }
