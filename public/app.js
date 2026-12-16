@@ -268,6 +268,54 @@ async function buy(product) {
   }
 }
 
+// Выбор даты: быстрые варианты и календарь
+const MONTHS = ['январь', 'февраль', 'март', 'апрель', 'май', 'июнь', 'июль', 'август', 'сентябрь', 'октябрь', 'ноябрь', 'декабрь'];
+const dayStart = (dt) => new Date(dt.getFullYear(), dt.getMonth(), dt.getDate());
+const addDays = (dt, n) => new Date(dt.getFullYear(), dt.getMonth(), dt.getDate() + n);
+const sameDay = (a, b) => a && b && a.getTime() === b.getTime();
+const fmtDay = (dt) => {
+  const today = dayStart(new Date());
+  const s = dt.toLocaleDateString('ru-RU', { day: 'numeric', month: 'long', ...(dt.getFullYear() !== today.getFullYear() ? { year: 'numeric' } : {}) });
+  if (sameDay(dt, today)) return 'сегодня, ' + s;
+  if (sameDay(dt, addDays(today, 1))) return 'завтра, ' + s;
+  return s;
+};
+function pickDate({ selected, onDone }) {
+  const today = dayStart(new Date());
+  let view = new Date((selected || today).getFullYear(), (selected || today).getMonth(), 1);
+  const quick = [['Сегодня', today], ['Завтра', addDays(today, 1)], ['Через 3 дня', addDays(today, 3)], ['Через неделю', addDays(today, 7)]];
+  openSheet('Срок', '<div data-cal></div>', (sheet) => {
+    const box = sheet.querySelector('[data-cal]');
+    const draw = () => {
+      const first = (view.getDay() + 6) % 7; // понедельник первый
+      const days = new Date(view.getFullYear(), view.getMonth() + 1, 0).getDate();
+      const cells = Array.from({ length: first }, () => '<span></span>');
+      for (let i = 1; i <= days; i++) {
+        const dt = new Date(view.getFullYear(), view.getMonth(), i);
+        const cls = [sameDay(dt, selected) && 'on', sameDay(dt, today) && 'today'].filter(Boolean).join(' ');
+        cells.push(`<button class="${cls}" data-day="${i}" ${dt < today ? 'disabled' : ''}>${i}</button>`);
+      }
+      const canPrev = view > new Date(today.getFullYear(), today.getMonth(), 1);
+      box.innerHTML = `
+        <div class="chips" style="margin-bottom:14px">${quick.map(([t, dt], i) => `<button class="chip ${sameDay(dt, selected) ? 'on' : ''}" data-q="${i}">${t}</button>`).join('')}</div>
+        <div class="cal card">
+          <div class="cal-head"><button class="icon-btn" data-m="-1" ${canPrev ? '' : 'disabled'} aria-label="Назад"><svg viewBox="0 0 24 24"><path d="m14 6-6 6 6 6"/></svg></button>
+            <b>${MONTHS[view.getMonth()]} ${view.getFullYear() !== today.getFullYear() ? view.getFullYear() : ''}</b>
+            <button class="icon-btn" data-m="1" aria-label="Вперёд"><svg viewBox="0 0 24 24"><path d="m10 6 6 6-6 6"/></svg></button></div>
+          <div class="cal-grid cal-wd">${['пн', 'вт', 'ср', 'чт', 'пт', 'сб', 'вс'].map((w) => `<span>${w}</span>`).join('')}</div>
+          <div class="cal-grid">${cells.join('')}</div>
+        </div>
+        <button class="btn soft block" style="margin-top:12px" data-none>Без срока</button>`;
+      box.querySelectorAll('[data-m]').forEach((b) => b.addEventListener('click', () => ((view = new Date(view.getFullYear(), view.getMonth() + +b.dataset.m, 1)), draw())));
+      const done = (dt) => (haptic('light'), closeSheet(), onDone(dt));
+      box.querySelectorAll('[data-day]').forEach((b) => b.addEventListener('click', () => done(new Date(view.getFullYear(), view.getMonth(), +b.dataset.day))));
+      box.querySelectorAll('[data-q]').forEach((b) => b.addEventListener('click', () => done(quick[b.dataset.q][1])));
+      box.querySelector('[data-none]').addEventListener('click', () => done(null));
+    };
+    draw();
+  });
+}
+
 // ---------- экраны ----------
 function renderWelcome() {
   $app.innerHTML = `
@@ -374,12 +422,16 @@ function renderRequestForm() {
       <label class="field"><span>Тип работы</span><button class="picker" data-pick="work_type"><span class="val ${d.work_type ? '' : 'ph'}">${esc(d.work_type || 'Не важно')}</span><span>›</span></button></label>
       <label class="field"><span>Вуз (исполнители из него увидят запрос первыми)</span><button class="picker" data-pick="university"><span class="val ${d.university ? '' : 'ph'}">${esc(d.university || 'Выбери вуз')}</span><span>›</span></button></label>
       <label class="field"><span>Подробности</span><textarea data-k="description" maxlength="3000" placeholder="Тема, преподаватель, требования, что уже есть">${esc(d.description)}</textarea></label>
-      <div class="row"><label class="field grow"><span>Срок</span><input type="text" data-k="deadline" maxlength="40" placeholder="к 20 декабря" value="${esc(d.deadline)}" /></label>
-      <label class="field grow"><span>Бюджет, ₽</span><input type="number" inputmode="numeric" data-k="budget" min="0" placeholder="по договорённости" value="${esc(d.budget)}" /></label></div>
+      <div class="row"><label class="field grow"><span>Срок</span><button class="picker" data-date><span class="val ${d.deadline ? '' : 'ph'}">${esc(d.deadline || 'Без срока')}</span><svg class="cal-ic" viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="15" rx="4"/><path d="M3.5 10h17M8 3v4M16 3v4"/></svg></button></label>
+      <label class="field grow"><span>Бюджет, ₽</span><input type="number" inputmode="numeric" data-k="budget" min="0" placeholder="договорная" value="${esc(d.budget)}" /></label></div>
       <p class="sub">Запрос увидят исполнители, они откликнутся, а ты выберешь, кому написать. Платформа не берёт комиссию.</p>
       <button class="btn block" data-save>Опубликовать</button>`;
     $app.querySelectorAll('[data-k]').forEach((i) => i.addEventListener('input', () => (d[i.dataset.k] = i.value)));
     $app.querySelectorAll('[data-cat]').forEach((b) => b.addEventListener('click', () => ((d.category = b.dataset.cat), draw())));
+    $app.querySelector('[data-date]').addEventListener('click', (e) => {
+      e.preventDefault();
+      pickDate({ selected: d.deadlineDate, onDone: (dt) => ((d.deadlineDate = dt), (d.deadline = dt ? fmtDay(dt) : ''), draw()) });
+    });
     $app.querySelectorAll('[data-pick]').forEach((b) =>
       b.addEventListener('click', (e) => {
         e.preventDefault();
@@ -393,7 +445,8 @@ function renderRequestForm() {
       if (!d.subject) return toast('Выбери предмет');
       e.target.disabled = true;
       try {
-        const { id } = await api('/api/requests', { method: 'POST', body: d });
+        const { deadlineDate, ...body } = d;
+        const { id } = await api('/api/requests', { method: 'POST', body });
         tg?.HapticFeedback?.notificationOccurred?.('success');
         state.reqSeg = 'mine';
         set('reqSeg', 'mine');
