@@ -2,16 +2,34 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
-import { validateInitData, escapeHtml, displayName, mention, chatUrl } from './telegram.js';
+import { validateInitData, escapeHtml, displayName, mention, linkName, chatUrl } from './telegram.js';
 import { CATEGORIES, UNIVERSITIES, UNIVERSITY_GROUPS, SUBJECTS, SUBJECT_GROUPS, WORK_TYPES } from './catalog.js';
 import { POINTS, LEGEND, DIAMOND, LEGEND_TOP, LEAGUES, seasonAt, prevSeason, rankByPoints, leagueInfo } from './leagues.js';
-import { AFF_PREFIX, isAffiliateParam, findAffiliateLinks, affiliateTerms, toNano, fromNano, fmtNum, SHARE_TEXT } from './affiliate.js';
+import { AFF_PREFIX, isAffiliateParam, findAffiliateLinks, affiliateTerms, toNano, fromNano, fmtNum, plural, SHARE_TEXT } from './affiliate.js';
+import { rulesList } from './rules.js';
 
 const PUBLIC_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../public');
 const MIME = { '.woff2': 'font/woff2', '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon' };
 
 const now = () => Math.floor(Date.now() / 1000);
 const DAY = 86400;
+
+// ---------- тексты сообщений бота ----------
+// Каждое сообщение устроено одинаково: значок и заголовок жирным, пара строк по делу,
+// слова человека цитатой, под сообщением кнопка с названием действия.
+// 3000 → «3 000»
+const money = (n) => Number(n).toLocaleString('ru-RU');
+const cut = (text, max) => {
+  const t = String(text ?? '').trim().replace(/\n{3,}/g, '\n\n');
+  return t.length > max ? t.slice(0, max - 1).trimEnd() + '…' : t;
+};
+// Слова человека (отклик, отзыв, описание запроса) цитатой
+const quote = (text, max = 300) => (String(text ?? '').trim() ? `\n<blockquote>${escapeHtml(cut(text, max))}</blockquote>` : '');
+const starsLine = (n) => '★'.repeat(n) + '☆'.repeat(5 - n);
+const ratingText = (r) => (r?.count ? `★ ${r.avg.toFixed(1).replace('.', ',')} · ${r.count} ${plural(r.count, 'отзыв', 'отзыва', 'отзывов')}` : '');
+// Срок раньше сохранялся со словом «сегодня» или «завтра»: назавтра оно уже неверно
+const cleanDeadline = (d) => String(d || '').replace(/^(сегодня|завтра),\s*/i, '');
+const capital = (t) => (t ? t[0].toUpperCase() + t.slice(1) : t);
 
 class HttpError extends Error {
   constructor(status, message) {
@@ -98,6 +116,7 @@ export function createApp({ db, bot, config, log = console }) {
     return { count: r.count, avg: r.count ? Math.round(r.avg * 10) / 10 : null };
   };
   const contactsCount = (userId) => q('SELECT COUNT(DISTINCT from_user) AS c FROM contacts WHERE to_user = ?').get(userId).c;
+  const requestsCount = (userId) => q('SELECT COUNT(*) AS c FROM requests WHERE customer_id = ?').get(userId).c;
 
   // ---------- лиги исполнителей (см. leagues.js) ----------
   // Очки всех исполнителей вуза за сезон одним запросом
@@ -193,39 +212,42 @@ export function createApp({ db, bot, config, log = console }) {
   // Поздравляем с переходом в новую лигу
   const notifyLeagueUp = (userId, before, after) => {
     if (!after || after.rank <= before.rank) return;
-    const tail = after.rank === LEGEND ? ` Ты в топ-${LEGEND_TOP} своего вуза в этом сезоне.` : after.next ? ` Следующая: ${after.next.emoji} ${after.next.title}.` : '';
-    notify(userId, `${after.emoji} Новая лига: <b>${after.title}</b>!${tail}`, 'profile', 'Мой профиль');
+    const tail = after.rank === LEGEND ? `Ты в топ-${LEGEND_TOP} своего вуза в этом сезоне.` : after.next ? `Следующая ступень: ${after.next.emoji} ${after.next.title}.` : '';
+    notify(userId, `${after.emoji} <b>Новая лига: ${after.title}</b>\n\nВ этом сезоне у тебя ${after.points} ${plural(after.points, 'очко', 'очка', 'очков')}. ${tail}`.trim(), [appButton('Посмотреть лигу', 'profile')]);
   };
 
   // Избранное
   const favSet = (userId, kind) => new Set(q('SELECT target_id FROM favorites WHERE user_id = ? AND kind = ?').all(userId, kind).map((r) => r.target_id));
   const isFav = (userId, kind, id) => !!q('SELECT 1 FROM favorites WHERE user_id = ? AND kind = ? AND target_id = ?').get(userId, kind, id);
 
-  const webAppButton = (text, hash = '') => ({
-    inline_keyboard: [[{ text, web_app: { url: `${config.webappUrl}/${hash ? '#' + hash : ''}` } }]],
-  });
+  // Кнопка, которая открывает экран мини-приложения. Главная кнопка сообщения цветная (style: primary),
+  // второстепенная обычная. Без WEBAPP_URL кнопки нет.
+  const appButton = (text, hash = '', main = true) =>
+    config.webappUrl ? { text, web_app: { url: `${config.webappUrl}/${hash ? '#' + hash : ''}` }, ...(main ? { style: 'primary' } : {}) } : null;
+  const webAppButton = (text, hash = '') => ({ inline_keyboard: [[appButton(text, hash)].filter(Boolean)] });
 
-  const notify = (chatId, text, hash, buttonText = 'Открыть', topRow = null) => {
-    const rows = [...(topRow ? [topRow] : []), ...(config.webappUrl ? webAppButton(buttonText, hash).inline_keyboard : [])];
+  // Сообщение от бота. rows: ряды кнопок под ним (пустые ряды и кнопки пропускаются)
+  const notify = (chatId, text, ...rows) => {
+    const kb = rows.map((r) => (r || []).filter(Boolean)).filter((r) => r.length);
     return bot.safe('sendMessage', {
       chat_id: chatId,
       text,
       parse_mode: 'HTML',
       link_preview_options: { is_disabled: true },
-      ...(rows.length ? { reply_markup: { inline_keyboard: rows } } : {}),
+      ...(kb.length ? { reply_markup: { inline_keyboard: kb } } : {}),
     });
   };
 
   // Уведомление с кнопкой «Написать» человеку person. Если Telegram всё же отклонил кнопку по id
   // (BUTTON_USER_PRIVACY_RESTRICTED: приватность поменяли после проверки), запоминаем это и шлём fallback.
   // Возвращает true, если чат с person можно открыть.
-  const notifyWithChat = async (chatId, person, text, fallback, hash, buttonText) => {
+  const notifyWithChat = async (chatId, person, text, fallback, ...rows) => {
     const url = chatUrl(person);
-    if (url && await notify(chatId, text, hash, buttonText, [{ text: '✉️ Написать', url }])) return true;
+    if (url && await notify(chatId, text, [{ text: '✉️ Написать', url, style: 'primary' }], ...rows)) return true;
     if (url && !url.startsWith('tg:')) return true; // t.me-ссылка рабочая, сообщение не дошло по другой причине
     if (url) setPrivate(person.id, 1);
-    if (url && person.username) return notifyWithChat(chatId, { ...person, private_forwards: 1 }, text, fallback, hash, buttonText);
-    await notify(chatId, fallback, hash, buttonText);
+    if (url && person.username) return notifyWithChat(chatId, { ...person, private_forwards: 1 }, text, fallback, ...rows);
+    await notify(chatId, fallback, ...rows);
     return false;
   };
 
@@ -261,7 +283,7 @@ export function createApp({ db, bot, config, log = console }) {
     q('UPDATE users SET referrer_id = ? WHERE id = ? AND referrer_id IS NULL').run(owner, userId);
     const terms = affiliateTerms(config);
     if (owner > 0 && terms.enabled) {
-      notify(owner, `🎉 По твоей партнёрской ссылке в Comn Course пришёл новый человек. Когда он поднимет анкету или запрос в топ, Telegram переведёт тебе ${fmtNum(terms.percent)}% его ставки.`, 'earn', 'Мои приглашения');
+      notify(owner, `🎉 <b>По твоей ссылке пришёл новый человек</b>\n\nКогда он поднимет анкету или запрос в топ, Telegram переведёт тебе ${fmtNum(terms.percent)}% его ставки.`, [appButton('Мои приглашения', 'earn')]);
     }
   };
 
@@ -330,7 +352,7 @@ export function createApp({ db, bot, config, log = console }) {
     const fresh = getUser(userId)?.affiliate_link !== url;
     // Не даём собирать чужие ссылки из публичных постов: неподтверждённых ссылок у одного человека не больше пяти
     const claimed = q('SELECT COUNT(*) AS c FROM affiliate_codes WHERE owner_id = ? AND verified = 0 AND code != ?').get(userId, link.param).c;
-    if (claimed >= 5) throw new HttpError(429, 'Ты сохранил уже много разных ссылок. Если нужна ещё одна, напиши нам: /support');
+    if (claimed >= 5) throw new HttpError(429, 'Сохранено уже много разных ссылок. Если нужна ещё одна, напиши команде');
     if (!setAffiliateCode(link.param, userId)) throw new HttpError(409, 'Эту ссылку уже сохранил другой человек. Возьми свою в профиле бота: «Партнёрская программа»');
     q('UPDATE users SET affiliate_link = ? WHERE id = ?').run(url, userId);
     return { url, fresh };
@@ -360,7 +382,7 @@ export function createApp({ db, bot, config, log = console }) {
       user: { ...publicUser(user), university: user.university },
       executor: ex && { ...executorRow(ex), ...(ex.bumped_until > now() ? { bump_rank: bumpPlace('executor_profiles', 'user_id', user.id, ex.bump_stars) } : {}) },
       ratings: { executor: ratingOf(user.id, 'executor'), customer: ratingOf(user.id, 'customer') },
-      stats: { contacts: contactsCount(user.id) },
+      stats: { contacts: contactsCount(user.id), requests: requestsCount(user.id) },
       league: leagueOf(user.id, ex),
       // Лестница лиг и правила очков: экран «Как работают лиги» рисуется по ним
       leagues: { list: LEAGUES.map(({ key, title, points }) => ({ key, title, points })), top: LEGEND_TOP, points: POINTS },
@@ -463,7 +485,7 @@ export function createApp({ db, bot, config, log = console }) {
     return {
       user: { ...publicUser(target), university: target.university, created_at: target.created_at },
       executor: executorRow(ex),
-      stats: { contacts: contactsCount(target.id) },
+      stats: { contacts: contactsCount(target.id), requests: requestsCount(target.id) },
       league: leagueOf(target.id, ex),
       ratings: { executor: ratingOf(target.id, 'executor'), customer: ratingOf(target.id, 'customer') },
       reviews: {
@@ -575,8 +597,9 @@ export function createApp({ db, bot, config, log = console }) {
          AND EXISTS (SELECT 1 FROM json_each(p.subjects) WHERE value = ?)
          AND (? = '' OR p.university = ?)
        ORDER BY (CASE WHEN p.bumped_until > CAST(strftime('%s','now') AS INTEGER) THEN p.bump_stars ELSE 0 END) DESC, p.bumped_until DESC LIMIT 50`).all(user.id, subject, university, university);
-    const text = `🆕 Новый запрос${university ? ' из ' + escapeHtml(university) : ''}\n<b>${escapeHtml(title)}</b>\n${escapeHtml(subject)}${workType ? ' · ' + escapeHtml(workType) : ''}${budget ? ` · до ${budget} ₽` : ''}`;
-    for (const tgt of targets) notify(tgt.user_id, text, `request/${id}`, 'Посмотреть и откликнуться');
+    const terms = [budget ? `бюджет до ${money(budget)} ₽` : 'бюджет договорной', deadline ? `срок: ${escapeHtml(cleanDeadline(deadline))}` : ''].filter(Boolean).join(' · ');
+    const text = `🆕 <b>Новый запрос по твоему предмету</b>\n\n<b>${escapeHtml(title)}</b>\n${[subject, workType, university].filter(Boolean).map(escapeHtml).join(' · ')}\n${capital(terms)}${quote(description, 220)}`;
+    for (const tgt of targets) notify(tgt.user_id, text, [appButton('Посмотреть и откликнуться', `request/${id}`)]);
     return { id: Number(id) };
   });
 
@@ -619,7 +642,15 @@ export function createApp({ db, bot, config, log = console }) {
     if (chosen && !q('SELECT 1 FROM responses WHERE request_id = ? AND executor_id = ?').get(r.id, chosen) && !areConnected(user.id, chosen))
       throw bad('Этот исполнитель не связан с запросом');
     q("UPDATE requests SET status = 'closed', chosen_executor_id = ?, closed_at = ? WHERE id = ?").run(chosen, now(), r.id);
-    if (chosen) notify(chosen, `🤝 ${mention(user)} выбрал тебя исполнителем по запросу «${escapeHtml(r.title)}». Не забудь потом оценить заказчика.`, `user/${user.id}`, 'Профиль заказчика');
+    if (chosen) {
+      // Исполнителя сразу зовём оценить заказчика; если отзыв уже есть, просто сообщаем
+      const reviewed = q("SELECT 1 FROM reviews WHERE author_id = ? AND target_id = ? AND role = 'customer'").get(chosen, user.id);
+      notify(
+        chosen,
+        `🤝 <b>Тебя выбрали исполнителем</b>\n\nЗапрос «${escapeHtml(r.title)}» закрыт. Заказчик: ${mention(user)}.${reviewed ? '' : '\n\nОцени, как всё прошло: отзыв о заказчике увидят другие исполнители.'}`,
+        [reviewed ? appButton('Профиль заказчика', `user/${user.id}`) : appButton('Оценить заказчика', `user/${user.id}/review/customer`)],
+      );
+    }
     return { ok: true };
   });
 
@@ -643,16 +674,12 @@ export function createApp({ db, bot, config, log = console }) {
     try {
       q('INSERT INTO responses (request_id, executor_id, message, price, created_at) VALUES (?, ?, ?, ?, ?)').run(r.id, user.id, message, price, now());
     } catch (e) {
-      if (String(e.message).includes('UNIQUE')) throw bad('Ты уже откликнулся на этот запрос');
+      if (String(e.message).includes('UNIQUE')) throw bad('Отклик на этот запрос уже отправлен');
       throw e;
     }
-    const rating = ratingOf(user.id, 'executor');
-    notify(
-      r.customer_id,
-      `📩 Новый отклик на «${escapeHtml(r.title)}»\n${escapeHtml(displayName(user))}${rating.avg ? ` · ★ ${rating.avg} (${rating.count})` : ''}${price ? ` · ${price} ₽` : ''}\n\n${escapeHtml(message.slice(0, 300))}`,
-      `request/${r.id}`,
-      'Смотреть отклики',
-    );
+    // Кто откликнулся: имя, рейтинг и цена одной строкой, сообщение цитатой
+    const who = [`<b>${escapeHtml(displayName(user))}</b>`, ratingText(ratingOf(user.id, 'executor')), price ? `${money(price)} ₽` : ''].filter(Boolean).join(' · ');
+    notify(r.customer_id, `📩 <b>Новый отклик</b>\nна запрос «${escapeHtml(r.title)}»\n\n${who}${quote(message)}`, [appButton('Посмотреть отклик', `request/${r.id}`)]);
     return { ok: true };
   });
 
@@ -667,12 +694,8 @@ export function createApp({ db, bot, config, log = console }) {
     const price = optInt(body.price, 'Цена');
     q('UPDATE responses SET message = ?, price = ?, updated_at = ? WHERE id = ?').run(message, price, now(), mine.id);
     if (message !== mine.message || price !== mine.price) {
-      notify(
-        r.customer_id,
-        `✏️ ${escapeHtml(displayName(user))} изменил отклик на «${escapeHtml(r.title)}»${price ? ` · ${price} ₽` : ''}\n\n${escapeHtml(message.slice(0, 300))}`,
-        `request/${r.id}`,
-        'Смотреть отклики',
-      );
+      const who = [`<b>${escapeHtml(displayName(user))}</b>`, price ? `${money(price)} ₽` : ''].filter(Boolean).join(' · ');
+      notify(r.customer_id, `✏️ <b>Отклик изменён</b>\nна запрос «${escapeHtml(r.title)}»\n\n${who}${quote(message)}`, [appButton('Посмотреть отклик', `request/${r.id}`)]);
     }
     return { ok: true };
   });
@@ -732,23 +755,27 @@ export function createApp({ db, bot, config, log = console }) {
     // Свежие настройки приватности обоих: от них зависит, какую ссылку можно дать
     [target, user] = await Promise.all([refreshPrivacy(target), refreshPrivacy(user)]);
     const name = (u) => `<b>${escapeHtml(displayName(u))}</b>`;
+    const profile = (u) => [appButton('Профиль', `user/${u.id}`, false)];
 
     // В мини-приложении чат открывается только по t.me-ссылке (она работает при любой приватности).
-    // Без юзернейма шлём кнопку по id в бота, а если профиль скрыт, предупреждаем, что он напишет первым.
+    // Без юзернейма шлём кнопку по id в бота, а если профиль скрыт, предупреждаем, что напишут с той стороны.
     let reachable = true;
     if (!target.username) {
-      reachable = await notifyWithChat(user.id, target, `Нажми «Написать», чтобы открыть чат с ${mention(target)}.`,
-        `У ${name(target)} скрыт профиль в настройках приватности Telegram и нет юзернейма, поэтому открыть с ним чат отсюда нельзя. Мы передали, что ты хочешь связаться: он напишет тебе первым.`,
-        `user/${target.id}`, 'Профиль');
+      reachable = await notifyWithChat(user.id, target,
+        `✉️ <b>Открой чат</b>\n\nНажми «Написать», чтобы начать разговор с ${mention(target)}.`,
+        `🔒 <b>Чат отсюда не открыть</b>\n\nУ ${name(target)} скрыт профиль в настройках приватности Telegram и нет юзернейма. Бот уже передал, что ты хочешь связаться: жди сообщение в личке.`,
+        profile(target));
     }
     if (!recent) {
-      const about = reqRow ? ` по запросу «${escapeHtml(reqRow.title)}»` : '';
-      const head = `👋 ${mention(user)} хочет связаться с тобой${about}.`;
-      const text = reachable ? `${head} Скорее всего, он уже пишет тебе в личку.` : `${head} У тебя скрыт профиль в Telegram, поэтому он не может открыть с тобой чат. Напиши ему первым: нажми «Написать».`;
-      const fallback = `👋 ${name(user)} хочет связаться с тобой${about}. ` + (reachable
-        ? 'У него скрыт профиль в Telegram, поэтому ссылки на чат нет: он напишет тебе сам.'
-        : 'Но у вас обоих скрыт профиль в Telegram, поэтому открыть чат отсюда не получится.');
-      await notifyWithChat(target.id, user, text, fallback, `user/${user.id}`, 'Профиль');
+      const about = reqRow ? `\nпо запросу «${escapeHtml(reqRow.title)}»` : '';
+      const head = (who) => `👋 <b>${who} хочет связаться с тобой</b>${about}\n\n`;
+      const text = head(linkName(user)) + (reachable
+        ? 'Сообщение, скорее всего, уже ждёт тебя в личке.'
+        : 'У тебя скрыт профиль в Telegram, поэтому открыть чат с тобой не получается. Начни разговор: нажми «Написать».');
+      const fallback = head(escapeHtml(displayName(user))) + (reachable
+        ? 'Ссылки на чат нет: профиль в Telegram скрыт. Жди сообщение в личке.'
+        : 'Но у вас обоих скрыт профиль в Telegram, поэтому открыть чат не получится. Чтобы связаться, одному из вас нужно задать юзернейм в настройках Telegram.');
+      await notifyWithChat(target.id, user, text, fallback, profile(user));
     }
     if (target.username) return { link: `https://t.me/${target.username}` };
     return reachable ? { sent_to_bot: true } : { unreachable: true };
@@ -765,7 +792,7 @@ export function createApp({ db, bot, config, log = console }) {
     const target = getUser(targetId);
     if (!target) throw new HttpError(404, 'Пользователь не найден');
     if (role === 'executor' && !getExecutor(targetId)) throw bad('У пользователя нет анкеты исполнителя');
-    if (!areConnected(user.id, targetId)) throw new HttpError(403, 'Отзыв можно оставить только тому, с кем ты связывался через приложение');
+    if (!areConnected(user.id, targetId)) throw new HttpError(403, 'Отзыв можно оставить только тому, с кем была связь через приложение');
     const t = now();
     const existed = q('SELECT 1 FROM reviews WHERE author_id = ? AND target_id = ? AND role = ?').get(user.id, targetId, role);
     const before = role === 'executor' ? leagueOf(targetId) : null;
@@ -774,7 +801,18 @@ export function createApp({ db, bot, config, log = console }) {
       user.id, targetId, role, rating, text, t, t,
     );
     if (before) (resetBoards(), notifyLeagueUp(targetId, before, leagueOf(targetId)));
-    if (!existed) notify(targetId, `⭐ Новый отзыв о тебе как о${role === 'executor' ? 'б исполнителе' : ' заказчике'}: ${'★'.repeat(rating)}${'☆'.repeat(5 - rating)}`, `profile`, 'Мой профиль');
+    if (!existed) {
+      // Автор отзыва был в этой паре другой стороной: на добрый отзыв предлагаем ответить своей оценкой
+      const back = role === 'executor' ? 'customer' : 'executor';
+      const canBack = rating >= 4 && (back === 'customer' || getExecutor(user.id))
+        && !q('SELECT 1 FROM reviews WHERE author_id = ? AND target_id = ? AND role = ?').get(targetId, user.id, back);
+      notify(
+        targetId,
+        `⭐ <b>Новый отзыв о тебе как о${role === 'executor' ? 'б исполнителе' : ' заказчике'}</b>\n\n${starsLine(rating)} · ${escapeHtml(displayName(user))}${quote(text)}`,
+        [appButton('Посмотреть отзыв', `user/${targetId}/${role}`)],
+        canBack ? [appButton(back === 'customer' ? 'Оценить заказчика в ответ' : 'Оценить исполнителя в ответ', `user/${user.id}/review/${back}`, false)] : null,
+      );
+    }
     return { ok: true };
   });
 
@@ -789,11 +827,45 @@ export function createApp({ db, bot, config, log = console }) {
       bot.safe('sendMessage', {
         chat_id: admin,
         parse_mode: 'HTML',
-        text: `🚩 Жалоба от ${mention(user)} (${user.id}) на ${mention(target)} (${target.id})${requestId ? `, запрос #${requestId}` : ''}:\n\n${escapeHtml(text)}\n\nЗаблокировать: /ban ${target.id}`,
+        text: `🚩 <b>Жалоба</b>\n\nОт: ${mention(user)} (<code>${user.id}</code>)\nНа: ${mention(target)} (<code>${target.id}</code>)${requestId ? `\nЗапрос: #${requestId}` : ''}${quote(text, 1500)}\n\nЗаблокировать: <code>/ban ${target.id}</code>`,
       });
     }
     return { ok: true };
   });
+
+  // ---------- сообщения команде ----------
+  // Из приложения («Написать команде») и из чата с ботом. Уходят админам, отвечают человеку в личке
+  // или командой /reply. Не больше шести в час от одного человека.
+  const supportLog = new Map();
+  const supportAllowed = (userId) => {
+    const t = Date.now();
+    const recent = (supportLog.get(userId) || []).filter((x) => x > t - 3600_000);
+    if (recent.length >= 6) return false;
+    supportLog.set(userId, [...recent, t]);
+    return true;
+  };
+  const supportHead = (user, via, topic) =>
+    `🆘 <b>${topic === 'payment' ? 'Вопрос по оплате' : 'Сообщение команде'}</b> · ${via}\nОт: ${mention(user)}${user.username ? ` @${escapeHtml(user.username)}` : ''} (<code>${user.id}</code>)`;
+  const supportFoot = (user) => `\n\nОтветить: <code>/reply ${user.id} </code>`;
+  // true, если сообщение дошло хотя бы до одного админа
+  const toSupport = async (user, text, { via = 'из приложения', topic = '' } = {}) => {
+    let ok = false;
+    for (const admin of config.adminIds) {
+      const sent = await bot.safe('sendMessage', { chat_id: admin, parse_mode: 'HTML', link_preview_options: { is_disabled: true }, text: `${supportHead(user, via, topic)}${quote(text, 3000)}${supportFoot(user)}` });
+      ok = ok || !!sent;
+    }
+    return ok;
+  };
+
+  route('POST', '/api/support', async ({ user, body }) => {
+    const text = str(body.text, 1500, 'Сообщение', { required: true });
+    if (!supportAllowed(user.id)) throw new HttpError(429, 'Слишком много сообщений подряд. Предыдущие уже у команды');
+    if (!(await toSupport(user, text, { topic: body.topic === 'payment' ? 'payment' : '' }))) throw new HttpError(503, 'Не получилось передать сообщение. Напиши его боту в чат');
+    return { ok: true };
+  });
+
+  // Правила: тот же список, что бот присылает по /terms
+  route('GET', '/api/rules', () => ({ title: 'Правила', items: rulesList(config) }));
 
   // ---------- оплата звёздами ----------
   // Платформа бесплатная. За звёзды можно только поднять в топ свою анкету или свой запрос.
@@ -973,10 +1045,9 @@ export function createApp({ db, bot, config, log = console }) {
       const pct = aff.commission_per_mille ? ` ${fmtNum(aff.commission_per_mille / 10)}%` : '';
       notify(
         affUser.id,
-        `💫 <b>+${fmtNum(fromNano(nano))} ⭐</b> по партнёрской программе Comn Course\nПриглашённый тобой человек ${what}, и Telegram начислил тебе${pct} его ставки. Звёзды на твоём балансе: Настройки → Мои звёзды. Потратить их можно через 21 день.` +
+        `💫 <b>+${fmtNum(fromNano(nano))} ⭐ по партнёрской программе</b>\n\nЧеловек, который пришёл по твоей ссылке, ${what}, и Telegram начислил тебе${pct} его ставки.\n\nЗвёзды уже на балансе: Настройки → Мои звёзды. Потратить их можно через 21 день.` +
           (adopted ? `\n\nТвоя партнёрская ссылка теперь сохранена в приложении: делись ей в одно нажатие и смотри, кто по ней пришёл.` : ''),
-        'earn',
-        'Мои приглашения',
+        [appButton('Мои приглашения', 'earn')],
       );
     }
   };
@@ -1110,20 +1181,39 @@ export function createApp({ db, bot, config, log = console }) {
 
   const webhookSecret = () => crypto.createHash('sha256').update('wh:' + config.botToken).digest('hex').slice(0, 48);
 
-  // Раз в несколько минут: попросить оценить после контакта
+  // Раз в несколько минут: через пару дней после первого контакта зовём обоих оценить друг друга.
+  // Паре напоминаем один раз и только тем, кто свою оценку ещё не поставил. Возвращает число напоминаний.
+  const PAIR = '((c2.from_user = c.from_user AND c2.to_user = c.to_user) OR (c2.from_user = c.to_user AND c2.to_user = c.from_user))';
   function tick() {
     const cutoff = now() - config.reviewAskAfterHours * 3600;
+    // Пара, которой уже напоминали (в любую сторону), второй раз не беспокоится
+    q(`UPDATE contacts AS c SET review_asked = 1 WHERE c.review_asked = 0 AND EXISTS (SELECT 1 FROM contacts c2 WHERE c2.review_asked = 1 AND ${PAIR})`).run();
     const due = q(`SELECT c.* FROM contacts c WHERE c.review_asked = 0 AND c.created_at < ?
-      AND NOT EXISTS (SELECT 1 FROM reviews r WHERE r.author_id = c.from_user AND r.target_id = c.to_user)
-      AND c.id = (SELECT MIN(c2.id) FROM contacts c2 WHERE c2.from_user = c.from_user AND c2.to_user = c.to_user) LIMIT 50`).all(cutoff);
+      AND c.id = (SELECT MIN(c2.id) FROM contacts c2 WHERE ${PAIR}) LIMIT 50`).all(cutoff);
+    let asked = 0;
     for (const c of due) {
-      q('UPDATE contacts SET review_asked = 1 WHERE from_user = ? AND to_user = ?').run(c.from_user, c.to_user);
-      const target = getUser(c.to_user);
-      if (!target) continue;
-      notify(c.from_user, `Как прошло общение с ${mention(target)}? Если договорились, оцени, это поможет другим студентам.`, `user/${target.id}/review`, 'Оставить отзыв');
+      q('UPDATE contacts SET review_asked = 1 WHERE (from_user = ? AND to_user = ?) OR (from_user = ? AND to_user = ?)').run(c.from_user, c.to_user, c.to_user, c.from_user);
+      const a = getUser(c.from_user);
+      const b = getUser(c.to_user);
+      if (!a || !b || a.is_banned || b.is_banned) continue;
+      // Кто в паре исполнитель: по запросу это тот, кто не заказчик; без запроса тот, кому написали из каталога
+      const req = c.request_id ? q('SELECT title, customer_id FROM requests WHERE id = ?').get(c.request_id) : null;
+      const execId = req && req.customer_id === b.id ? a.id : req && req.customer_id === a.id ? b.id : getExecutor(b.id) ? b.id : a.id;
+      if (!getExecutor(execId)) continue;
+      const about = req ? `по запросу «${escapeHtml(req.title)}»` : 'через Comn Course';
+      for (const [me, other] of [[a, b], [b, a]]) {
+        const side = other.id === execId ? 'executor' : 'customer';
+        if (q('SELECT 1 FROM reviews WHERE author_id = ? AND target_id = ? AND role = ?').get(me.id, other.id, side)) continue;
+        notify(
+          me.id,
+          `⭐ <b>Как всё прошло с ${linkName(other)}?</b>\n\nВы связались ${about}. Если поработали вместе, оцени ${side === 'executor' ? 'исполнителя' : 'заказчика'}: это полминуты, а другим студентам будет проще выбирать.`,
+          [appButton(side === 'executor' ? 'Оценить исполнителя' : 'Оценить заказчика', `user/${other.id}/review/${side}`)],
+        );
+        asked++;
+      }
     }
-    return due.length;
+    return asked;
   }
 
-  return { handleHttp, applyPayment, checkPromotion, tick, webhookSecret, upsertUser, getUser, notify, webAppButton, trackStart, syncStarTransactions, saveAffiliateLink, affiliateLinkOf };
+  return { handleHttp, applyPayment, checkPromotion, tick, webhookSecret, upsertUser, getUser, notify, appButton, webAppButton, trackStart, syncStarTransactions, saveAffiliateLink, affiliateLinkOf, toSupport, supportAllowed, supportHead, supportFoot, metaGet, metaSet };
 }

@@ -53,6 +53,8 @@ const ICON = {
   hand: '<svg viewBox="0 0 24 24"><path d="M8 13V5.5a1.5 1.5 0 0 1 3 0V11m0-1V4a1.5 1.5 0 0 1 3 0v7m0-5.5a1.5 1.5 0 0 1 3 0V13m0-4a1.5 1.5 0 0 1 3 0v5.5a7 7 0 0 1-7 7h-.5a7 7 0 0 1-5.6-2.8L4 15.5a1.6 1.6 0 0 1 2.4-2.1L8 15"/></svg>',
   arrow: '<svg viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></svg>',
   cap: '<svg viewBox="0 0 24 24"><path d="M2.5 9.5 12 5l9.5 4.5L12 14z"/><path d="M6.5 11.6v4.2c3.3 2.3 7.7 2.3 11 0v-4.2"/><path d="M21.5 9.5v5"/></svg>',
+  tag: '<svg viewBox="0 0 24 24"><path d="M3.5 12.4V5.5a2 2 0 0 1 2-2h6.9a2 2 0 0 1 1.4.6l6.1 6.1a2 2 0 0 1 0 2.8l-6.9 6.9a2 2 0 0 1-2.8 0l-6.1-6.1a2 2 0 0 1-.6-1.4Z"/><path d="M8.2 8.2h.01"/></svg>',
+  book: '<svg viewBox="0 0 24 24"><path d="M4 5.5c3-1 5.5-.6 8 1.2 2.5-1.8 5-2.2 8-1.2V19c-3-1-5.5-.6-8 1.2-2.5-1.8-5-2.2-8-1.2z"/><path d="M12 6.7v13.5"/></svg>',
 };
 
 // ---------- лиги исполнителей ----------
@@ -229,7 +231,7 @@ function leagueSheet(currentKey, { mine = false, season = null } = {}) {
      <div class="opt-head">Очки</div>
      <div class="info-list">
        <div class="info-row"><span class="pt plus">${sign(P.contact)}</span><div class="t">Новый человек нажал «Написать»<small>каждый человек считается один раз за сезон</small></div></div>
-       <div class="info-row"><span class="pt plus">${sign(P.review5)}</span><div class="t">Отзыв на 5★<small>от того, с кем ты связывался через приложение</small></div></div>
+       <div class="info-row"><span class="pt plus">${sign(P.review5)}</span><div class="t">Отзыв на 5★<small>от того, с кем была связь через приложение</small></div></div>
        <div class="info-row"><span class="pt minus">${sign(P.reviewLow)}</span><div class="t">Отзыв на 1–2★</div></div>
      </div>
      <div class="opt-head">Лиги</div>
@@ -299,9 +301,14 @@ async function apiFetch(path, method, body) {
   const headers = { 'content-type': 'application/json' };
   if (tg?.initData) headers.authorization = 'tma ' + tg.initData;
   else headers['x-dev-user'] = devUser;
-  const res = await fetch(path, { method, headers, body: body ? JSON.stringify(body) : undefined });
+  let res;
+  try {
+    res = await fetch(path, { method, headers, body: body ? JSON.stringify(body) : undefined });
+  } catch {
+    throw new Error('Нет связи с сервером. Проверь интернет и попробуй ещё раз.');
+  }
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data.error || 'Что-то пошло не так');
+  if (!res.ok) throw Object.assign(new Error(data.error || 'Что-то пошло не так'), { status: res.status });
   return data;
 }
 
@@ -333,10 +340,11 @@ const routes = [
   [/^request\/(\d+)$/, renderRequest],
   [/^request\/(\d+)\/edit$/, renderRequestForm],
   [/^favorites$/, renderFavorites],
-  [/^user\/(\d+)(?:\/(review|executor|customer))?$/, renderUser],
+  [/^user\/(\d+)(?:\/(review|executor|customer))?(?:\/(executor|customer))?$/, renderUser],
   [/^executor\/edit$/, renderExecutorForm],
   [/^payments$/, renderPayments],
   [/^earn$/, renderEarn],
+  [/^rules$/, renderRules],
 ];
 const TABS = { requests: 'requests', '': 'requests', executors: 'executors', my: 'my', profile: 'profile' };
 const go = (hash) => (location.hash = hash);
@@ -362,8 +370,16 @@ async function router() {
         $app.innerHTML = skeleton(4);
         await fn(m, () => seq === renderSeq);
       } catch (e) {
-        if (seq === renderSeq) $app.innerHTML = `<div class="empty">${sticker('alert', 'var(--c-pink)')}${esc(e.message)}<br><br><button class="btn small" onclick="location.reload()">Обновить</button></div>`;
+        if (seq === renderSeq) {
+          // Запрос или человек не нашёлся: обновлять страницу бесполезно, предлагаем вернуться в ленту
+          $app.innerHTML = e.status === 404
+            ? emptyState({ icon: 'search', color: 'var(--c-sky)', title: esc(e.message), text: 'Возможно, ссылка устарела.', actions: ['<button class="btn small" data-href="requests">К ленте запросов</button>'], center: true })
+            : emptyState({ icon: 'alert', color: 'var(--c-pink)', title: 'Не получилось загрузить', text: esc(e.message), actions: ['<button class="btn small" data-retry>Попробовать ещё раз</button>'], center: true });
+          bindHrefs();
+          $app.querySelector('[data-retry]')?.addEventListener('click', router);
+        }
       }
+      growAll($app);
       window.scrollTo(0, 0);
       return;
     }
@@ -413,6 +429,7 @@ function openSheet(title, html, onMount) {
     if (e.target === bg || e.target.closest('[data-close]')) closeSheet();
   });
   onMount?.(bg.querySelector('.sheet'));
+  growAll(bg);
 }
 function closeSheet() {
   $sheetRoot.innerHTML = '';
@@ -458,7 +475,7 @@ function pickFrom({ title, options, selected, multi = false, allowCustom = true,
         // Сначала то, что начинается с запроса, потом совпадения в середине
         const hits = all().filter((o) => norm(o).includes(f));
         hits.sort((a, b) => Number(!norm(a).startsWith(f)) - Number(!norm(b).startsWith(f)));
-        const custom = allowCustom && !all().some((o) => norm(o) === f) ? `<div class="opt-list"><button data-v="${esc(filter)}"><span>Добавить «${esc(filter)}»</span><span>＋</span></button></div>` : '';
+        const custom = allowCustom && !all().some((o) => norm(o) === f) ? `<div class="opt-list"><button data-v="${esc(filter)}"><span>Добавить «${esc(filter)}»</span><span class="add">${ICON.plus}</span></button></div>` : '';
         list.innerHTML = block('', hits) + custom || '<div class="empty">Ничего не найдено</div>';
       };
       draw();
@@ -493,12 +510,12 @@ async function contact(userId, requestId) {
         if (tg?.openTelegramLink) tg.openTelegramLink(r.link);
         else window.open(r.link, '_blank');
       } else if (r.sent_to_bot) {
-        toast('У пользователя нет юзернейма. Мы прислали ссылку на него в чат с ботом');
+        toast('Кнопка для чата ждёт тебя в переписке с ботом');
         setTimeout(() => tg?.close?.(), 1800);
       } else if (r.unreachable) {
-        openSheet('Он напишет первым',
-          `<p class="sub">У этого человека скрыт профиль в настройках приватности Telegram и нет юзернейма, поэтому открыть с ним чат отсюда нельзя.</p>
-           <p class="sub">Мы отправили ему уведомление, что ты хочешь связаться. Он напишет тебе первым в личку.</p>
+        openSheet('Тебе напишут',
+          `<p class="sub">У этого человека скрыт профиль в настройках приватности Telegram и нет юзернейма, поэтому открыть чат отсюда нельзя.</p>
+           <p class="sub">Бот уже передал, что ты хочешь связаться. Жди сообщение в личке.</p>
            <button class="btn block" data-ok>Понятно</button>`,
           (s) => s.querySelector('[data-ok]').addEventListener('click', closeSheet));
       }
@@ -522,7 +539,7 @@ function reviewSheet({ target, role, existing, onDone }) {
     role === 'executor' ? 'Отзыв об исполнителе' : 'Отзыв о заказчике',
     `<div class="row" style="margin-bottom:6px">${avatar(target)}<div><b>${esc(target.name)}</b><div class="sub">${role === 'executor' ? 'как исполнитель' : 'как заказчик'}</div></div></div>
      ${rateStars(rating)}
-     <label class="field"><span>${role === 'executor' ? 'Как помог? Уложился в срок?' : 'Чётко поставил задачу? Заплатил как договорились?'}</span>
+     <label class="field"><span>${REVIEW_SIDE[role].ask}</span>
      <textarea data-t maxlength="1500" placeholder="Поделись впечатлением">${esc(existing?.text || '')}</textarea></label>
      <button class="btn block" data-send>Отправить</button>`,
     (s) => {
@@ -595,7 +612,7 @@ const leftText = (until) => {
 };
 // Компактная плашка активного продвижения: «Топ · 50 ⭐ · 1 из 2 · 23 ч»
 const promoPlate = (stars, until, rank) =>
-  `<div class="promo-pill"><b>Топ</b><span>${stars} ⭐</span>${rank ? `<span>${rank.place} из ${rank.total}</span>` : ''}<span>${leftText(until)}</span></div>`;
+  `<div class="promo-pill"><b>Топ</b><span>${fmtNum(stars)} ⭐</span>${rank ? `<span>${rank.place} из ${rank.total}</span>` : ''}<span>${leftText(until)}</span></div>`;
 
 // Ставка на продвижение: аукцион, кто поставил больше, тот выше
 async function bidSheet(product, extra = {}) {
@@ -610,24 +627,24 @@ async function bidSheet(product, extra = {}) {
   const what = product === 'bump' ? 'анкету' : 'запрос';
   let amount = Math.max(min, toFirst);
   const status = mine
-    ? `Твоя ставка ${mine.stars} ⭐, в топе до ${fmtDateTime(mine.until)}. Доплата прибавится к ставке и продлит топ на ${hours} ч с момента оплаты.`
-    : `Ставка действует ${hours} ч. Среди поднятых выше тот, кто поставил больше.`;
+    ? `Твоя ставка ${fmtNum(mine.stars)} ⭐, в топе до ${fmtDateTime(mine.until)}. Доплата прибавится к ставке и продлит топ на ${hours} ч с момента оплаты.`
+    : `Ставка действует ${hours} ч. Чья ставка больше, тот и выше.`;
   const lead = top
     ? mine && mine.stars > top
-      ? `Ты сейчас первый. Ближайшая ставка ${top} ⭐.`
-      : `Сейчас первое место: ${top} ⭐. Чтобы встать первым, ${mine ? 'доплати' : 'поставь'} от ${toFirst} ⭐.`
+      ? `Твоя ставка сейчас первая. Следующая за ней: ${fmtNum(top)} ⭐.`
+      : `Первое место сейчас: ${fmtNum(top)} ⭐. Чтобы его занять, ${mine ? 'доплати' : 'поставь'} от ${fmtNum(toFirst)} ⭐.`
     : mine
-      ? 'Ты сейчас первый, других ставок нет.'
-      : 'Ставок пока нет, любая ставка поставит тебя первым.';
+      ? 'Твоя ставка сейчас единственная: первое место твоё.'
+      : 'Ставок пока нет: первое место даст любая ставка.';
   openSheet(
     `Поднять ${what} в топ`,
     `<p class="sub" style="margin:0 0 6px">${status}</p>
      <div class="warn" style="margin:8px 0 12px">${lead}</div>
      <div class="chips" data-presets style="margin-bottom:12px">${[...new Set([...(toFirst > min && !presets.includes(toFirst) ? [toFirst] : []), ...presets])]
        .sort((a, b) => a - b)
-       .map((n) => `<button class="chip" data-v="${n}">${n} ⭐${n === toFirst && top && !(mine && mine.stars > top) ? ' · первое место' : ''}</button>`)
+       .map((n) => `<button class="chip" data-v="${n}">${fmtNum(n)} ⭐${n === toFirst && top && !(mine && mine.stars > top) ? ' · первое место' : ''}</button>`)
        .join('')}</div>
-     <label class="field"><span>Своя сумма, от ${min} до ${max} ⭐</span><input type="number" inputmode="numeric" min="${min}" max="${max}" step="1" data-amount value="${amount}" /></label>
+     <label class="field"><span>Своя сумма, от ${fmtNum(min)} до ${fmtNum(max)} ⭐</span><input type="number" inputmode="numeric" min="${min}" max="${max}" step="1" data-amount value="${amount}" /></label>
      <button class="btn block" data-pay></button>`,
     (s) => {
       const input = s.querySelector('[data-amount]');
@@ -637,7 +654,7 @@ async function bidSheet(product, extra = {}) {
         s.querySelectorAll('[data-v]').forEach((b) => b.classList.toggle('on', Number(b.dataset.v) === n));
         const ok = Number.isInteger(n) && n >= min && n <= max;
         pay.disabled = !ok;
-        pay.textContent = ok ? `🔥 Поставить ${n} ⭐` : n < min ? `Минимум ${min} ⭐` : `Максимум ${max} ⭐ за раз`;
+        pay.innerHTML = ok ? `${ICON.flame}Поставить ${fmtNum(n)} ⭐` : n < min ? `Минимум ${fmtNum(min)} ⭐` : `Максимум ${fmtNum(max)} ⭐ за раз`;
       };
       s.querySelectorAll('[data-v]').forEach((b) => b.addEventListener('click', () => ((input.value = b.dataset.v), sync())));
       input.addEventListener('input', sync);
@@ -728,14 +745,25 @@ function renderWelcome() {
   );
 }
 
+// Срок раньше сохранялся со словом «сегодня» или «завтра», и назавтра оно уже врало: показываем только дату
+const fmtDeadline = (s) => String(s || '').replace(/^(сегодня|завтра),\s*/i, '');
+// Вид помощи: тип работы, а если его не выбрали, то раздел («Подготовка к экзамену»)
+const reqKind = (r) => r.work_type || catTitle(r.category);
+// Факты под заголовком: вуз, срок, вид помощи. У каждого своя иконка, на новую строку факт уходит целиком
+const reqFacts = (r) =>
+  [[ICON.uni, r.university], [ICON.calendar, fmtDeadline(r.deadline)], [ICON.tag, r.subject ? reqKind(r) : '']]
+    .filter(([, v]) => v)
+    .map(([ic, v]) => `<span>${ic}<span>${esc(v)}</span></span>`)
+    .join('');
+const responsesWord = (n) => `${n} ${plural(n, 'отклик', 'отклика', 'откликов')}`;
 const requestCard = (r, { showCustomer = true } = {}) => `
   <div class="card tap req-card" data-href="request/${r.id}">
-    <div class="row between req-top"><span class="ellipsis">${esc(catTitle(r.category))}${r.subject ? ' · ' + esc(r.subject) : ''}</span><span class="row" style="gap:6px;flex:none">${r.is_bumped && r.status === 'open' ? `<span class="badge top">${ICON.flame}Топ</span>` : ''}${r.status === 'closed' && showCustomer ? '<span class="badge grey">Закрыт</span>' : ''}<span>${ago(r.created_at)}</span>${r.is_favorite !== undefined ? favBtn('request', r.id, r.is_favorite) : ''}</span></div>
+    <div class="row between req-top"><span class="ellipsis">${esc(r.subject || reqKind(r))}</span><span class="row" style="gap:6px;flex:none">${r.is_bumped && r.status === 'open' ? `<span class="badge top">${ICON.flame}Топ</span>` : ''}${r.status === 'closed' && showCustomer ? '<span class="badge grey">Закрыт</span>' : ''}<span>${ago(r.created_at)}</span>${r.is_favorite !== undefined ? favBtn('request', r.id, r.is_favorite) : ''}</span></div>
     <div class="title">${esc(r.title)}</div>
-    <div class="req-meta">${[r.university, r.deadline ? 'срок: ' + r.deadline : '', r.work_type].filter(Boolean).map(esc).join(' · ')}</div>
+    <div class="req-facts">${reqFacts(r)}</div>
     <div class="row between req-bottom">
       ${showCustomer && r.customer ? `<div class="row grow" style="gap:8px">${avatar(r.customer, 'sm')}<span class="ellipsis sub">${esc(r.customer.name)}</span></div>` : `<span class="${r.status === 'open' ? 'badge ok' : 'badge grey'}">${r.status === 'open' ? 'Открыт' : 'Закрыт'}</span>`}
-      ${showCustomer && r.is_mine ? `<span class="row" style="gap:8px;flex:none"><span class="badge mine">Ваш запрос</span><b class="price">${r.responses_count} ${plural(r.responses_count, 'отклик', 'отклика', 'откликов')}</b></span>` : showCustomer ? (r.i_responded ? '<span class="sub">✓ ты откликнулся</span>' : r.budget ? `<b class="price">до ${fmtNum(r.budget)} ₽</b>` : '<span class="sub">договорная</span>') : `<b class="price">${r.responses_count} ${plural(r.responses_count, 'отклик', 'отклика', 'откликов')}</b>`}
+      ${showCustomer && r.is_mine ? `<span class="row" style="gap:8px;flex:none"><span class="badge mine">Твой запрос</span><b class="price">${responsesWord(r.responses_count)}</b></span>` : showCustomer ? (r.i_responded ? '<span class="badge ok">Отклик отправлен</span>' : r.budget ? `<b class="price">до ${fmtNum(r.budget)} ₽</b>` : '<span class="sub">цена договорная</span>') : `<b class="price">${responsesWord(r.responses_count)}</b>`}
     </div>
   </div>`;
 
@@ -751,14 +779,25 @@ function bindHrefs(root = $app) {
 
 // Наклейка пустого экрана: плоский цвет, чернильный контур и линейная иконка
 const sticker = (icon, color = 'var(--c-yellow)') => `<div class="em" style="--em:${color}">${ICON[icon] || ''}</div>`;
-const emptyBlock = (icon, html, color) => `<div class="empty center">${sticker(icon, color)}${html}</div>`;
+// Пустой экран: наклейка, заголовок, пояснение и не больше двух действий
+const emptyState = ({ icon, color, title = '', text = '', actions = [], center = false }) =>
+  `<div class="empty${center ? ' center' : ''}">${sticker(icon, color)}${title ? `<b>${title}</b>` : ''}${text ? `<p>${text}</p>` : ''}${actions.length ? `<div class="empty-actions">${actions.join('')}</div>` : ''}</div>`;
+// Поля ввода растут вместе с текстом: без уголка для растягивания и без прокрутки внутри поля
+const grow = (t) => {
+  t.style.height = 'auto';
+  t.style.height = Math.min(t.scrollHeight + 2, Math.round(window.innerHeight * 0.45)) + 'px';
+};
+const growAll = (root) => root.querySelectorAll('textarea').forEach(grow);
+document.addEventListener('input', (e) => e.target.matches?.('textarea') && grow(e.target));
+// Стрелка «дальше» в строках выбора: та же, что в меню профиля
+const CHEV = '<i class="chev-r"></i>';
 const filterIcon = (active) => `<button class="icon-btn" data-filters aria-label="Фильтры"><svg viewBox="0 0 24 24"><path d="M4 6h16M7 12h10M10 18h4"/></svg>${active ? '<span class="dot"></span>' : ''}</button>`;
 
 // Шторка фильтров: поля задаются списком, общий код для запросов и исполнителей не нужен
 function filterSheet({ fields, draft, extra = () => '', onExtra, onApply, onReset }) {
   const d = { ...draft };
   const draw = (s) => {
-    s.innerHTML = fields.map((x) => `<label class="field"><span>${x.title}</span><button class="picker" data-p="${x.key}"><span class="val ${d[x.key] ? '' : 'ph'}">${esc(d[x.key] ? (x.label ? x.label(d[x.key]) : d[x.key]) : x.any)}</span><span>›</span></button></label>`).join('') +
+    s.innerHTML = fields.map((x) => `<label class="field"><span>${x.title}</span><button class="picker" data-p="${x.key}"><span class="val ${d[x.key] ? '' : 'ph'}">${esc(d[x.key] ? (x.label ? x.label(d[x.key]) : d[x.key]) : x.any)}</span>${CHEV}</button></label>`).join('') +
       extra(d) +
       `<div class="row" style="margin-top:14px"><button class="btn soft grow" data-reset>Сбросить</button><button class="btn grow" data-apply>Применить</button></div>`;
     s.querySelectorAll('[data-p]').forEach((b) =>
@@ -820,9 +859,29 @@ async function renderRequests(_, alive) {
     const { items } = await api('/api/requests?' + qs);
     if (!alive()) return;
     const list = $app.querySelector('[data-list]');
-    list.innerHTML = items.length
-      ? items.map((r) => requestCard(r)).join('')
-      : emptyBlock('inbox', `Пока нет открытых запросов${chipsFor.length || state.reqQuery ? ' по этим фильтрам' : ''}.${me.executor ? '' : '<br><br><button class="btn small" data-href="executor/edit">Заполнить анкету исполнителя</button><br><span class="sub">Пришлём пуш, когда появится запрос по твоим предметам</span>'}`);
+    if (items.length) list.innerHTML = items.map((r) => requestCard(r)).join('');
+    else if (state.reqQuery || chipsFor.length) {
+      // чаще всего мешает фильтр по своему вузу, который стоит с первого входа
+      const onlyUni = !state.reqQuery && chipsFor.length === 1 && chipsFor[0] === 'university';
+      list.innerHTML = emptyState({
+        icon: 'inbox', center: true,
+        title: onlyUni ? 'В твоём вузе пока тихо' : 'Ничего не нашлось',
+        text: onlyUni ? `Открытых запросов из «${esc(f.university)}» сейчас нет. Посмотри запросы из других вузов.` : 'Попробуй убрать часть фильтров или изменить поиск.',
+        actions: [`<button class="btn small" data-reset-all>${onlyUni ? 'Показать все вузы' : 'Сбросить фильтры'}</button>`],
+      });
+      list.querySelector('[data-reset-all]').addEventListener('click', () => {
+        for (const k of Object.keys(f)) f[k] = '';
+        state.reqQuery = '';
+        router();
+      });
+    } else {
+      list.innerHTML = emptyState({
+        icon: 'inbox', center: true,
+        title: 'Открытых запросов пока нет',
+        text: me.executor ? 'Бот напишет, когда появится запрос по твоим предметам.' : 'Заполни анкету исполнителя, и бот напишет, когда появится запрос по твоим предметам.',
+        actions: me.executor ? [] : ['<button class="btn small" data-href="executor/edit">Заполнить анкету</button>'],
+      });
+    }
     bindHrefs(list);
   }
   await load();
@@ -846,8 +905,8 @@ async function renderMy(_, alive) {
   list.innerHTML = items.length
     ? items.map((r) => requestCard(r, { showCustomer: seg !== 'mine' })).join('')
     : seg === 'mine'
-      ? emptyBlock('pencil', 'Ты ещё ничего не просил.<br>Опиши задачу, и студенты откликнутся.', 'var(--c-lime)')
-      : emptyBlock('chat', 'Ты пока ни на что не откликался.<br><br><button class="btn small" data-href="requests">Открыть ленту</button>');
+      ? emptyState({ icon: 'pencil', color: 'var(--c-lime)', center: true, title: 'Запросов пока нет', text: 'Опиши задачу, и студенты откликнутся. Это бесплатно.' })
+      : emptyState({ icon: 'chat', center: true, title: 'Откликов пока нет', text: 'Найди в ленте запрос по своему предмету и откликнись: заказчик получит уведомление.', actions: ['<button class="btn small" data-href="requests">Открыть ленту</button>'] });
   bindHrefs(list);
 }
 
@@ -866,11 +925,11 @@ async function renderRequestForm([, editId] = [], alive = () => true) {
       <label class="field"><span>Что нужно</span></label>
       <div class="cat-grid" style="margin-bottom:14px">${me.catalog.categories.map((c) => `<button class="cat ${d.category === c.id ? 'on' : ''}" data-cat="${c.id}"><b>${esc(c.title)}</b><span class="sub">${esc(c.hint)}</span></button>`).join('')}</div>
       <label class="field"><span>Коротко о задаче</span><input type="text" data-k="title" maxlength="120" placeholder="Например: разобрать билеты по матану" value="${esc(d.title)}" /></label>
-      <label class="field"><span>Предмет</span><button class="picker" data-pick="subject"><span class="val ${d.subject ? '' : 'ph'}">${esc(d.subject || 'Выбери предмет')}</span><span>›</span></button></label>
-      <label class="field"><span>Тип работы</span><button class="picker" data-pick="work_type"><span class="val ${d.work_type ? '' : 'ph'}">${esc(d.work_type || 'Не важно')}</span><span>›</span></button></label>
-      <label class="field"><span>Вуз (исполнители из него увидят запрос первыми)</span><button class="picker" data-pick="university"><span class="val ${d.university ? '' : 'ph'}">${esc(d.university || 'Выбери вуз')}</span><span>›</span></button></label>
+      <label class="field"><span>Предмет</span><button class="picker" data-pick="subject"><span class="val ${d.subject ? '' : 'ph'}">${esc(d.subject || 'Выбери предмет')}</span>${CHEV}</button></label>
+      <label class="field"><span>Тип работы</span><button class="picker" data-pick="work_type"><span class="val ${d.work_type ? '' : 'ph'}">${esc(d.work_type || 'Не важно')}</span>${CHEV}</button></label>
+      <label class="field"><span>Вуз (исполнители из него увидят запрос первыми)</span><button class="picker" data-pick="university"><span class="val ${d.university ? '' : 'ph'}">${esc(d.university || 'Выбери вуз')}</span>${CHEV}</button></label>
       <label class="field"><span>Подробности</span><textarea data-k="description" maxlength="3000" placeholder="Тема, преподаватель, требования, что уже есть">${esc(d.description)}</textarea></label>
-      <div class="row"><label class="field grow"><span>Срок</span><button class="picker" data-date><span class="val ${d.deadline ? '' : 'ph'}">${esc(d.deadline || 'Без срока')}</span><svg class="cal-ic" viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="15" rx="4"/><path d="M3.5 10h17M8 3v4M16 3v4"/></svg></button></label>
+      <div class="row"><label class="field grow"><span>Срок</span><button class="picker" data-date><span class="val ${d.deadline ? '' : 'ph'}">${esc(d.deadlineDate ? fmtDay(d.deadlineDate) : fmtDeadline(d.deadline) || 'Без срока')}</span><svg class="cal-ic" viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="15" rx="4"/><path d="M3.5 10h17M8 3v4M16 3v4"/></svg></button></label>
       <label class="field grow"><span>Бюджет, ₽</span><input type="number" inputmode="numeric" data-k="budget" min="0" placeholder="договорная" value="${esc(d.budget)}" /></label></div>
       ${editId ? '<p class="sub">Исполнители, которые уже откликнулись, увидят обновлённый запрос.</p>' : '<p class="sub">Запрос увидят исполнители, они откликнутся, а ты выберешь, кому написать. Платформа не берёт комиссию.</p>'}
       <button class="btn block" data-save>${editId ? 'Сохранить' : 'Опубликовать'}</button>`;
@@ -878,7 +937,7 @@ async function renderRequestForm([, editId] = [], alive = () => true) {
     $app.querySelectorAll('[data-cat]').forEach((b) => b.addEventListener('click', () => ((d.category = b.dataset.cat), draw())));
     $app.querySelector('[data-date]').addEventListener('click', (e) => {
       e.preventDefault();
-      pickDate({ selected: d.deadlineDate, onDone: (dt) => ((d.deadlineDate = dt), (d.deadline = dt ? fmtDay(dt) : ''), draw()) });
+      pickDate({ selected: d.deadlineDate, onDone: (dt) => ((d.deadlineDate = dt), (d.deadline = dt ? fmtDeadline(fmtDay(dt)) : ''), draw()) });
     });
     $app.querySelectorAll('[data-pick]').forEach((b) =>
       b.addEventListener('click', (e) => {
@@ -922,18 +981,20 @@ async function renderRequest([, id], alive) {
   const data = await api('/api/requests/' + id);
   if (!alive()) return;
   const r = data.request;
-  const info = `<div class="card">
+  const fact = (k, v) => `<div class="fact"><span>${k}</span><b>${v}</b></div>`;
+  const info = `<div class="card req-info">
       <div class="row between"><span class="badge">${esc(catTitle(r.category))}</span><span class="row" style="gap:6px"><span class="${r.status === 'open' ? 'badge ok' : 'badge grey'}">${r.status === 'open' ? 'Открыт' : 'Закрыт'}</span>${favBtn('request', r.id, data.is_favorite)}</span></div>
-      <div class="title" style="font-size:19px;margin:10px 0 8px">${esc(r.title)}</div>
-      <div class="chips" style="margin-bottom:10px">${[r.subject, r.work_type].filter(Boolean).map((x) => `<span class="chip accent">${esc(x)}</span>`).join('')}</div>
-      ${r.description ? `<div style="white-space:pre-wrap;margin-bottom:10px">${esc(r.description)}</div>` : ''}
-      <div class="sub">${[r.university, r.deadline ? 'Срок: ' + r.deadline : '', r.budget ? 'Бюджет до ' + fmtNum(r.budget) + ' ₽' : 'Бюджет по договорённости', 'опубликован ' + ago(r.created_at), r.updated_at ? 'изменён ' + ago(r.updated_at) : ''].filter(Boolean).map(esc).join('<br>')}</div>
+      <div class="title">${esc(r.title)}</div>
+      <div class="chips">${[r.subject, r.work_type].filter(Boolean).map((x) => `<span class="chip accent">${esc(x)}</span>`).join('')}</div>
+      ${r.description ? `<div class="req-desc">${esc(r.description)}</div>` : ''}
+      <div class="facts">${fact('Бюджет', r.budget ? `до ${fmtNum(r.budget)} ₽` : 'договорной')}${fact('Срок', r.deadline ? esc(fmtDeadline(r.deadline)) : 'без срока')}</div>
+      <div class="foot">${[r.university, 'опубликован ' + ago(r.created_at), r.updated_at ? 'изменён ' + ago(r.updated_at) : ''].filter(Boolean).map(esc).join(' · ')}</div>
     </div>`;
 
   if (data.is_owner) {
     const resp = data.responses;
     $app.innerHTML = `${info}
-      <h2>Отклики · ${resp.length}</h2>
+      <h2>Отклики${resp.length ? `<span class="n">${resp.length}</span>` : ''}</h2>
       <div class="list-gap">${
         resp.length
           ? resp
@@ -946,11 +1007,11 @@ async function renderRequest([, id], alive) {
         </div>`,
               )
               .join('')
-          : `<div class="empty">${sticker('hourglass', 'var(--c-sky)')}Откликов пока нет. Пришлём уведомление в чат с ботом, как только кто-то откликнется.</div>`
+          : emptyState({ icon: 'hourglass', color: 'var(--c-sky)', title: 'Откликов пока нет', text: 'Бот напишет, как только кто-то откликнется.' })
       }</div>
       ${r.status === 'open' ? `<div class="card" style="margin-top:16px">
         <b>${r.is_bumped ? 'Запрос в топе' : 'Нужно быстрее?'}</b>
-        ${r.is_bumped ? promoPlate(r.bump_stars, r.bumped_until, r.bump_rank) : `<p class="sub" style="margin:6px 0 10px">Подними запрос в топ ленты, и его увидит больше исполнителей. Это аукцион: ставка от ${state.me.config.prices.bumpMinStars} ⭐, кто поставил больше, тот выше. Публикация остаётся бесплатной.</p>`}
+        ${r.is_bumped ? `<div>${promoPlate(r.bump_stars, r.bumped_until, r.bump_rank)}</div>` : `<p class="sub" style="margin:6px 0 10px">Подними запрос в топ ленты, и его увидит больше исполнителей. Это аукцион: ставка от ${fmtNum(state.me.config.prices.bumpMinStars)} ⭐, чья ставка больше, тот и выше. Публикация остаётся бесплатной.</p>`}
         <button class="btn block ${r.is_bumped ? 'soft' : ''}" data-bump-req>${ICON.flame}${r.is_bumped ? 'Поднять ставку' : 'Поднять в топ'}</button>
       </div>` : ''}
       <div class="stack" style="margin-top:16px">
@@ -967,9 +1028,9 @@ async function renderRequest([, id], alive) {
       const opts = resp.map((x) => x.executor);
       openSheet(
         'Закрыть запрос',
-        `<p class="sub">Кто помог с задачей? Он получит уведомление, и вы сможете оценить друг друга.</p>
-         <div class="opt-list">${opts.map((u) => `<button data-u="${u.id}"><span class="row">${avatar(u)}<span>${esc(u.name)}</span></span><span>›</span></button>`).join('')}
-         <button data-u=""><span>Никто / решил сам</span><span>›</span></button></div>`,
+        `<p class="sub">Кто помог с задачей? Исполнитель получит уведомление, и вы сможете оценить друг друга.</p>
+         <div class="opt-list">${opts.map((u) => `<button data-u="${u.id}"><span class="row">${avatar(u)}<span>${esc(u.name)}</span></span>${CHEV}</button>`).join('')}
+         <button data-u=""><span>Никто, просто закрыть</span>${CHEV}</button></div>`,
         (s) =>
           s.querySelectorAll('[data-u]').forEach((b) =>
             b.addEventListener('click', async () => {
@@ -995,24 +1056,24 @@ async function renderRequest([, id], alive) {
   const editing = data.my_response && state.editResponse === r.id && r.status === 'open';
   const responseForm = (mr) => `<h2>${mr ? 'Изменить отклик' : 'Твой отклик'}</h2>
       <label class="field"><span>Сообщение заказчику</span><textarea data-msg maxlength="1000" placeholder="Как поможешь, когда сможешь, был ли у тебя этот преподаватель">${esc(mr?.message || '')}</textarea></label>
-      <label class="field"><span>Твоя цена, ₽ (необязательно)</span><input type="number" inputmode="numeric" data-price min="0" value="${esc(mr?.price ?? '')}" placeholder="${r.budget ? 'бюджет до ' + r.budget : 'по договорённости'}" /></label>
+      <label class="field"><span>Твоя цена, ₽ (необязательно)</span><input type="number" inputmode="numeric" data-price min="0" value="${esc(mr?.price ?? '')}" placeholder="${r.budget ? 'бюджет до ' + fmtNum(r.budget) : 'по договорённости'}" /></label>
       ${mr ? '<div class="row"><button class="btn soft grow" data-cancel-edit>Отмена</button><button class="btn grow" data-respond>Сохранить</button></div>' : '<button class="btn block" data-respond>Откликнуться</button>'}`;
   if (editing) {
     action = responseForm(data.my_response);
   } else if (data.my_response) {
     const mr = data.my_response;
-    action = `<div class="card"><div class="row between"><span class="badge ok">Ты откликнулся ${ago(mr.created_at)}</span>${r.status === 'open' ? '<button class="btn ghost small" data-edit-resp>Изменить</button>' : ''}</div><div style="white-space:pre-wrap;margin-top:8px">${esc(mr.message)}</div>${mr.price ? `<div class="sub">Цена: ${mr.price} ₽</div>` : ''}${mr.updated_at ? `<div class="sub">изменён ${ago(mr.updated_at)}</div>` : ''}</div>
+    action = `<div class="card"><div class="row between"><span class="badge ok">Отклик отправлен ${ago(mr.created_at)}</span>${r.status === 'open' ? '<button class="btn ghost small" data-edit-resp>Изменить</button>' : ''}</div><div style="white-space:pre-wrap;margin-top:8px">${esc(mr.message)}</div>${mr.price ? `<div class="sub" style="margin-top:6px">Цена: ${fmtNum(mr.price)} ₽</div>` : ''}${mr.updated_at ? `<div class="sub">изменён ${ago(mr.updated_at)}</div>` : ''}</div>
       <p class="sub">Заказчик получил уведомление. Если он напишет, ответь ему в личке. Можно написать первым:</p>
       <button class="btn block soft" data-contact>Написать заказчику</button>`;
   } else if (r.status !== 'open') {
-    action = '<div class="empty">Запрос закрыт</div>';
+    action = emptyState({ icon: 'lock', color: 'var(--c-sky)', title: 'Запрос закрыт', text: 'Заказчик уже нашёл помощь или снял запрос.', actions: ['<button class="btn small soft" data-href="requests">К ленте запросов</button>'] });
   } else if (!data.has_executor_profile) {
     action = `<div class="card"><b>Чтобы откликнуться, заполни анкету исполнителя</b><p class="sub">Вуз, предметы и пару слов о себе. Это минута.</p><button class="btn block" data-href="executor/edit">Заполнить анкету</button></div>`;
   } else {
     action = responseForm(null);
   }
   $app.innerHTML = `${info}
-    <div class="card tap" data-href="user/${c.id}" style="margin-top:10px"><div class="row">${avatar(c)}<div class="grow"><div class="title ellipsis">${esc(c.name)}</div><div class="sub">заказчик · ${ratingLine(c.rating, 'новый заказчик')}</div></div><span class="chev-r"></span></div></div>
+    <div class="card tap" data-href="user/${c.id}" style="margin-top:10px"><div class="row">${avatar(c)}<div class="grow"><div class="title ellipsis">${esc(c.name)}</div><div class="sub">заказчик · ${ratingLine(c.rating, 'отзывов пока нет')}</div></div><span class="chev-r"></span></div></div>
     <div style="margin-top:12px">${action}</div>`;
   $app.querySelector('[data-contact]')?.addEventListener('click', () => contact(c.id, r.id));
   $app.querySelector('[data-edit-resp]')?.addEventListener('click', () => ((state.editResponse = r.id), router()));
@@ -1080,10 +1141,10 @@ async function renderExecutors(_, alive) {
     const d = { ...f };
     const draw = (s) => {
       s.innerHTML = `
-        <label class="field"><span>Вуз</span><button class="picker" data-p="university"><span class="val ${d.university ? '' : 'ph'}">${esc(d.university || 'Все вузы')}</span><span>›</span></button></label>
-        <label class="field"><span>Предмет</span><button class="picker" data-p="subject"><span class="val ${d.subject ? '' : 'ph'}">${esc(d.subject || 'Все предметы')}</span><span>›</span></button></label>
-        <label class="field"><span>Тип работы</span><button class="picker" data-p="work_type"><span class="val ${d.work_type ? '' : 'ph'}">${esc(d.work_type || 'Все типы')}</span><span>›</span></button></label>
-        <div class="card switch"><span>★ Рейтинг 4 и выше</span><input type="checkbox" data-r ${d.min_rating ? 'checked' : ''} /></div>
+        <label class="field"><span>Вуз</span><button class="picker" data-p="university"><span class="val ${d.university ? '' : 'ph'}">${esc(d.university || 'Все вузы')}</span>${CHEV}</button></label>
+        <label class="field"><span>Предмет</span><button class="picker" data-p="subject"><span class="val ${d.subject ? '' : 'ph'}">${esc(d.subject || 'Все предметы')}</span>${CHEV}</button></label>
+        <label class="field"><span>Тип работы</span><button class="picker" data-p="work_type"><span class="val ${d.work_type ? '' : 'ph'}">${esc(d.work_type || 'Все типы')}</span>${CHEV}</button></label>
+        <div class="card switch"><span><span class="stars">★</span> Рейтинг 4 и выше</span><input type="checkbox" data-r ${d.min_rating ? 'checked' : ''} /></div>
         <div class="row" style="margin-top:14px"><button class="btn soft grow" data-reset>Сбросить</button><button class="btn grow" data-apply>Применить</button></div>`;
       s.querySelectorAll('[data-p]').forEach((b) =>
         b.addEventListener('click', (e) => {
@@ -1122,12 +1183,21 @@ async function renderExecutors(_, alive) {
     if (!alive()) return;
     const list = $app.querySelector('[data-list]');
     if (!items.length) {
-      const uni = f.university || me.user.university;
-      list.innerHTML = `<div class="empty center">${sticker('search', 'var(--c-sky)')}Никого не нашли${active || state.execQuery ? ' по этим фильтрам' : ''}.
-        ${uni ? `<br><br>Стань первым исполнителем из «${esc(uni)}»!` : ''}
-        ${me.executor ? '' : '<br><br><button class="btn small" data-href="executor/edit">Стать исполнителем</button>'}
-        <br><br><button class="btn small soft" data-href="request/new">Оставить запрос</button>
-        ${me.affiliate ? `<br><br><button class="btn small soft" data-href="earn">${ICON.star}Позвать однокурсников</button><br><span class="sub">и получать ${fmtNum(me.affiliate.percent)}% их звёзд</span>` : ''}</div>`;
+      const filtered = active || state.execQuery;
+      list.innerHTML = emptyState({
+        icon: 'search', color: 'var(--c-sky)', center: true,
+        title: filtered ? 'Никого не нашлось' : 'Исполнителей пока нет',
+        text: filtered ? 'Попробуй убрать часть фильтров или оставь запрос: исполнители откликнутся сами.' : 'Оставь запрос, и студенты, которые разбираются в предмете, откликнутся сами.',
+        actions: [
+          '<button class="btn small" data-href="request/new">Оставить запрос</button>',
+          filtered ? '<button class="btn small soft" data-reset-all>Сбросить фильтры</button>' : me.executor ? '' : '<button class="btn small soft" data-href="executor/edit">Стать исполнителем</button>',
+        ],
+      });
+      list.querySelector('[data-reset-all]')?.addEventListener('click', () => {
+        for (const k of Object.keys(f)) delete f[k];
+        state.execQuery = '';
+        router();
+      });
     } else list.innerHTML = items.map(executorCard).join('');
     list.querySelectorAll('[data-contact]').forEach((b) => b.addEventListener('click', () => contact(Number(b.dataset.contact))));
     bindHrefs(list);
@@ -1139,9 +1209,12 @@ async function renderExecutors(_, alive) {
 const reviewsWord = (n) => `${n} ${plural(n, 'отзыв', 'отзыва', 'отзывов')}`;
 // Плитка рейтинга. href: переход на другой экран, rev: прокрутка к отзывам этой стороны в анкете
 const ratingTile = (r, label, { href, rev } = {}) =>
-  `<div class="stat${href || rev ? ' tap' : ''}"${href ? ` data-href="${href}"` : ''}${rev ? ` data-rev="${rev}" role="button"` : ''}><div class="num">${r.avg != null ? `${fmtRating(r.avg)}<small>★</small>` : '—'}</div><div class="lbl">${label}<span>${r.count ? reviewsWord(r.count) : 'нет отзывов'}</span></div></div>`;
+  `<div class="stat${href || rev ? ' tap' : ''}"${href ? ` data-href="${href}"` : ''}${rev ? ` data-rev="${rev}" role="button"` : ''}><div class="num${r.avg != null ? '' : ' none'}">${r.avg != null ? `${fmtRating(r.avg)}<small>★</small>` : '—'}</div><div class="lbl">${label}<span>${r.count ? reviewsWord(r.count) : 'нет отзывов'}</span></div></div>`;
 const contactsTile = (n) =>
   `<div class="stat"><div class="num">${n}</div><div class="lbl">${plural(n, 'написал', 'написали', 'написали')}<span>в Telegram</span></div></div>`;
+// У того, кто только заказывает, рядом с рейтингом стоит число его запросов: одна плитка в ряду смотрелась обрывком
+const requestsTile = (n, href) =>
+  `<div class="stat${href ? ' tap' : ''}"${href ? ` data-href="${href}"` : ''}><div class="num">${n}</div><div class="lbl">${plural(n, 'запрос', 'запроса', 'запросов')}<span>за всё время</span></div></div>`;
 
 // Звёзды, которыми ставят оценку: наклейки с контуром, как значки лиг
 const RATE_STAR = '<svg viewBox="0 0 32 32" aria-hidden="true"><path d="M16 3.6 19.6 11.6 28.4 12.6 21.9 18.5 23.6 27.1 16 22.8 8.4 27.1 10.1 18.5 3.6 12.6 12.4 11.6Z"/></svg>';
@@ -1156,19 +1229,21 @@ const paintStars = (box, rating) =>
   });
 const RATING_WORD = ['Поставь оценку', 'Плохо', 'Так себе', 'Нормально', 'Хорошо', 'Отлично'];
 const REVIEW_SIDE = {
-  executor: { tab: 'Об исполнителе', title: 'Отзывы об исполнителе', hint: 'как помог, уложился ли в срок', ask: 'Как помог? Уложился в срок?' },
-  customer: { tab: 'О заказчике', title: 'Отзывы о заказчике', hint: 'чётко ли поставил задачу, заплатил ли', ask: 'Чётко поставил задачу? Заплатил как договорились?' },
+  executor: { tab: 'Об исполнителе', title: 'Отзывы об исполнителе', hint: 'как прошла помощь, уложились ли в срок', ask: 'Как прошла помощь? Уложились в срок?' },
+  customer: { tab: 'О заказчике', title: 'Отзывы о заказчике', hint: 'понятна ли была задача, всё ли в порядке с оплатой', ask: 'Задача была понятной? С оплатой всё в порядке?' },
 };
 // Сколько отзывов видно сразу; остальные раскрываются кнопкой
 const REVIEWS_SHOWN = 3;
 
-async function renderUser([, id, tab], alive) {
+async function renderUser([, id, tab, side], alive) {
   let d = await api('/api/users/' + id);
   if (!alive()) return;
   const meId = state.me.user.id;
   const sides = () => (d.executor ? ['executor', 'customer'] : ['customer']);
   // Блок отзывов: какая сторона открыта, раскрыт ли список и черновик отзыва для каждой стороны
-  const rv = { role: sides().includes(tab) ? tab : sides()[0], all: {}, draft: {} };
+  // сторона из ссылки: user/1/customer или user/1/review/customer (из уведомления «оцени заказчика»)
+  const want = tab === 'review' ? side : tab;
+  const rv = { role: sides().includes(want) ? want : sides()[0], all: {}, draft: {} };
   const draftOf = (role) => (rv.draft[role] ||= { open: false, rating: 0, text: '' });
   const startDraft = (role, rating) => {
     const mine = d.my_reviews[role];
@@ -1238,8 +1313,9 @@ async function renderUser([, id, tab], alive) {
       ${ex?.is_bumped ? `<div class="chips"><span class="badge top">${ICON.flame}Топ</span></div>` : ''}
       ${ex ? `<div class="fav-corner">${favBtn('executor', u.id, d.is_favorite)}</div>` : ''}</div>
     <div class="stat-row ${ex ? 'three' : ''}" style="margin-top:16px">
-      ${ex ? ratingTile(d.ratings.executor, 'исполнитель', { rev: 'executor' }) : ''}${ratingTile(d.ratings.customer, 'заказчик', { rev: 'customer' })}${ex ? contactsTile(d.stats.contacts) : ''}
+      ${ex ? ratingTile(d.ratings.executor, 'исполнитель', { rev: 'executor' }) : ''}${ratingTile(d.ratings.customer, 'заказчик', { rev: 'customer' })}${ex ? contactsTile(d.stats.contacts) : requestsTile(d.stats.requests)}
     </div>
+    ${ex ? '' : `<p class="sub since">В Comn Course с ${fmtDate(u.created_at)}</p>`}
     ${ex && d.league ? `<div style="margin-top:10px">${leagueCard(d.league, { compact: true, mine: d.is_me })}</div>` : ''}
     ${ex ? `<div class="card info-card" style="margin-top:10px">
         <div class="k">Предметы</div><div class="v chips">${ex.subjects.map((s) => `<span class="chip accent">${esc(s)}</span>`).join('')}</div>
@@ -1262,7 +1338,7 @@ async function renderUser([, id, tab], alive) {
   // Блок отзывов перерисовывается отдельно: страница не прыгает, когда переключают сторону или раскрывают список
   const bindReviews = () => {
     const box = $app.querySelector('[data-reviews]');
-    const redraw = () => (box.innerHTML = reviewsHtml());
+    const redraw = () => ((box.innerHTML = reviewsHtml()), growAll(box));
     const toBlock = () => box.scrollIntoView({ behavior: 'smooth', block: 'start' });
     // плитки рейтинга наверху ведут к отзывам своей стороны
     $app.querySelectorAll('[data-rev]').forEach((t) =>
@@ -1354,11 +1430,11 @@ async function renderProfile(_, alive) {
   const until = (ts) => fmtDateTime(ts);
   let execBlock;
   if (!ex) {
-    execBlock = `<div class="card"><b>Стань исполнителем</b><p class="sub">Помогай студентам своего вуза с предметами, которые уже сдал. Заказчики пишут тебе напрямую в Telegram. Анкета бесплатная, комиссии нет.</p><button class="btn block" data-href="executor/edit">Заполнить анкету</button></div>`;
+    execBlock = `<div class="card"><b>Помогай и зарабатывай</b><p class="sub" style="margin:6px 0 12px">Заполни анкету исполнителя: студенты твоего вуза будут писать тебе напрямую в Telegram по предметам, в которых ты разбираешься. Анкета бесплатная, комиссии нет.</p><button class="btn block" data-href="executor/edit">Заполнить анкету</button></div>`;
   } else {
     execBlock = `<div class="card">
       <div class="row between"><b>Анкета исполнителя</b>${ex.is_hidden ? '<span class="badge grey">Скрыта</span>' : '<span class="badge ok">В каталоге</span>'}</div>
-      ${!ex.is_hidden && ex.is_bumped ? promoPlate(ex.bump_stars, ex.bumped_until, ex.bump_rank) : `<div class="sub" style="margin:6px 0 10px">${ex.is_hidden ? 'Анкета скрыта: её нет в каталоге, и новые запросы не приходят. Откликаться на запросы можно.' : `Анкета видна заказчикам бесплатно. Подними её в топ, чтобы показываться выше. Это аукцион: ставка от ${p.bumpMinStars} ⭐, кто поставил больше, тот выше.`}</div>`}
+      ${!ex.is_hidden && ex.is_bumped ? promoPlate(ex.bump_stars, ex.bumped_until, ex.bump_rank) : `<div class="sub" style="margin:6px 0 10px">${ex.is_hidden ? 'Анкета скрыта: её нет в каталоге, и новые запросы не приходят. Откликаться на запросы можно.' : `Анкета видна заказчикам бесплатно. Подними её в топ, чтобы показываться выше. Это аукцион: ставка от ${fmtNum(p.bumpMinStars)} ⭐, чья ставка больше, тот и выше.`}</div>`}
       <div class="chips" style="margin-bottom:12px">${ex.subjects.map((s) => `<span class="chip">${esc(s)}</span>`).join('')}</div>
       <div class="stack">
         ${ex.is_hidden ? '' : `<button class="btn block ${ex.is_bumped ? 'soft' : ''}" data-buy="bump">${ICON.flame}${ex.is_bumped ? 'Поднять ставку' : 'Поднять в топ'}</button>`}
@@ -1367,22 +1443,27 @@ async function renderProfile(_, alive) {
       </div></div>`;
   }
   const aff = me.affiliate;
-  // Вход в партнёрку: рекламная плашка в духе афиши с приветствия, чтобы на неё хотелось нажать
+  // Вход в партнёрку: рекламная плашка в духе афиши с приветствия, чтобы на неё хотелось нажать.
+  // Что ссылка уже принесла, стоит меткой рядом с кнопкой; подробности на самом экране партнёрки
+  const affStat = aff && [
+    aff.earned ? `${fmtNum(aff.earned)} ⭐` : '',
+    aff.invited ? `${aff.earned ? '' : plural(aff.invited, 'пришёл ', 'пришло ', 'пришло ')}${aff.invited} ${plural(aff.invited, 'друг', 'друга', 'друзей')}` : '',
+  ].filter(Boolean);
   const affBlock = aff
     ? `<div class="card tap earn-card" data-href="earn">
         ${percentSticker(fmtNum(aff.percent) + '%')}
         <div class="earn-card-title">Звёзды за друзей</div>
         <div class="earn-card-text">Зови однокурсников по своей ссылке: Telegram переведёт тебе ${fmtNum(aff.percent)}% звёзд с их продвижения.</div>
-        <div class="earn-card-foot"><span class="btn small">Позвать друзей${ICON.arrow}</span>${
-          aff.earned || aff.invited ? `<span class="earn-card-stat"><b>${fmtNum(aff.earned)} ⭐</b> начислено · <b>${aff.invited}</b> ${plural(aff.invited, 'друг', 'друга', 'друзей')}</span>` : ''
+        <div class="earn-card-foot${affStat.length ? ' has-stat' : ''}"><span class="btn small">${affStat.length ? 'Позвать ещё' : 'Позвать друзей'}${ICON.arrow}</span>${
+          affStat.length ? `<span class="earn-card-stat">${affStat.map((x) => `<span>${x}</span>`).join('')}</span>` : ''
         }</div>
       </div>`
     : '';
   $app.innerHTML = `
     <div class="profile-head">${leagueAvatar(u, me.league)}<div class="name">${esc(u.name)}</div><div class="sub meta">${[u.username ? '@' + esc(u.username) : '', u.university ? esc(u.university) : ''].filter(Boolean).join(' · ')}</div></div>
-    ${!u.can_open_chat ? '<div class="warn" style="margin:10px 0">У тебя скрыт профиль в настройках приватности Telegram и нет юзернейма, поэтому написать тебе первым не смогут. Когда кто-то захочет связаться, бот пришлёт тебе кнопку, чтобы ты написал сам.</div>' : ''}
+    ${!u.can_open_chat ? '<div class="warn" style="margin:10px 0">У тебя скрыт профиль в настройках приватности Telegram и нет юзернейма, поэтому открыть чат с тобой нельзя. Когда кто-то захочет связаться, бот пришлёт тебе кнопку «Написать».</div>' : ''}
     <div class="stat-row ${ex ? 'three' : ''}" style="margin:16px 0 10px">
-      ${ex ? ratingTile(me.ratings.executor, 'исполнитель', { href: `user/${u.id}/executor` }) : ''}${ratingTile(me.ratings.customer, 'заказчик', { href: `user/${u.id}/customer` })}${ex ? contactsTile(me.stats.contacts) : ''}
+      ${ex ? ratingTile(me.ratings.executor, 'исполнитель', { href: `user/${u.id}/executor` }) : ''}${ratingTile(me.ratings.customer, 'заказчик', { href: `user/${u.id}/customer` })}${ex ? contactsTile(me.stats.contacts) : requestsTile(me.stats.requests, 'my')}
     </div>
     ${me.league ? `<div style="margin-bottom:10px">${leagueCard(me.league)}</div>` : ''}
     ${execBlock}
@@ -1392,17 +1473,12 @@ async function renderProfile(_, alive) {
       <button class="chev" data-href="favorites">Избранное</button>
       <button class="chev" data-href="user/${u.id}">Как меня видят другие</button>
       <button class="chev" data-href="payments">История оплат</button>
-      <button class="chev" data-cmd="support">Написать команде</button>
-      <button class="chev" data-cmd="terms">Правила</button>
+      <button class="chev" data-support>Написать команде</button>
+      <button class="chev" data-href="rules">Правила</button>
     </div>
     <p class="sub" style="text-align:center;margin-top:16px">Comn Course · студенты для студентов</p>`;
   $app.querySelectorAll('[data-buy]').forEach((b) => b.addEventListener('click', () => bidSheet(b.dataset.buy)));
-  $app.querySelectorAll('[data-cmd]').forEach((b) =>
-    b.addEventListener('click', () => {
-      toast(b.dataset.cmd === 'terms' ? 'Отправь боту /terms' : 'Напиши боту /support и свой вопрос');
-      setTimeout(() => tg?.close?.(), 1200);
-    }),
-  );
+  $app.querySelector('[data-support]').addEventListener('click', () => supportSheet());
   $app.querySelector('[data-hide]')?.addEventListener('click', async (e) => {
     const btn = e.currentTarget;
     const hidden = btn.dataset.hide === '1';
@@ -1427,10 +1503,10 @@ function renderExecutorForm() {
     : { university: me.user.university || '', subjects: [], work_types: [], about: '', price_from: '', notify_new: true };
   const draw = () => {
     $app.innerHTML = `<h1>${ex ? 'Анкета исполнителя' : 'Стать исполнителем'}</h1>
-      <label class="field"><span>Вуз</span><button class="picker" data-p="university"><span class="val ${d.university ? '' : 'ph'}">${esc(d.university || 'Выбери вуз')}</span><span>›</span></button></label>
-      <label class="field"><span>Предметы, в которых можешь помочь</span><button class="picker" data-p="subjects"><span class="val ${d.subjects.length ? '' : 'ph'}">${esc(d.subjects.join(', ') || 'Выбери предметы')}</span><span>›</span></button></label>
-      <label class="field"><span>Чем можешь помочь</span><button class="picker" data-p="work_types"><span class="val ${d.work_types.length ? '' : 'ph'}">${esc(d.work_types.join(', ') || 'Выбери типы работ')}</span><span>›</span></button></label>
-      <label class="field"><span>О себе</span><textarea data-k="about" maxlength="1500" placeholder="Курс, факультет, у каких преподавателей сдавал, как обычно помогаешь">${esc(d.about)}</textarea></label>
+      <label class="field"><span>Вуз</span><button class="picker" data-p="university"><span class="val ${d.university ? '' : 'ph'}">${esc(d.university || 'Выбери вуз')}</span>${CHEV}</button></label>
+      <label class="field"><span>Предметы, в которых можешь помочь</span><button class="picker" data-p="subjects"><span class="val ${d.subjects.length ? '' : 'ph'}">${esc(d.subjects.join(', ') || 'Выбери предметы')}</span>${CHEV}</button></label>
+      <label class="field"><span>Чем можешь помочь</span><button class="picker" data-p="work_types"><span class="val ${d.work_types.length ? '' : 'ph'}">${esc(d.work_types.join(', ') || 'Выбери типы работ')}</span>${CHEV}</button></label>
+      <label class="field"><span>О себе</span><textarea data-k="about" maxlength="1500" placeholder="Курс, факультет, какие экзамены уже позади, как обычно помогаешь">${esc(d.about)}</textarea></label>
       <label class="field"><span>Цена от, ₽ (необязательно)</span><input type="number" inputmode="numeric" min="0" data-k="price_from" value="${esc(d.price_from)}" placeholder="по договорённости" /></label>
       <div class="card switch" style="margin-bottom:14px"><span>Присылать новые запросы по моим предметам</span><input type="checkbox" data-n ${d.notify_new ? 'checked' : ''} /></div>
       <button class="btn block" data-save>${ex ? 'Сохранить' : 'Опубликовать анкету'}</button>`;
@@ -1479,8 +1555,8 @@ async function renderFavorites(_, alive) {
   const items = data[seg];
   if (!items.length) {
     list.innerHTML = seg === 'executors'
-      ? `<div class="empty">${sticker('heart', 'var(--c-pink)')}Здесь будут исполнители, которых ты сохранишь.<br>Нажми на сердечко в карточке исполнителя.<br><br><button class="btn small soft" data-href="executors">К исполнителям</button></div>`
-      : `<div class="empty">${sticker('heart', 'var(--c-pink)')}Здесь будут запросы, которые ты сохранишь из ленты.<br><br><button class="btn small soft" data-href="requests">К запросам</button></div>`;
+      ? emptyState({ icon: 'heart', color: 'var(--c-pink)', center: true, title: 'Пока никого', text: 'Нажми на сердечко в карточке исполнителя, и он появится здесь.', actions: ['<button class="btn small soft" data-href="executors">К исполнителям</button>'] })
+      : emptyState({ icon: 'heart', color: 'var(--c-pink)', center: true, title: 'Пока пусто', text: 'Нажми на сердечко в карточке запроса, и он появится здесь.', actions: ['<button class="btn small soft" data-href="requests">К запросам</button>'] });
   } else if (seg === 'executors') {
     list.innerHTML = items.map(executorCard).join('');
     list.querySelectorAll('[data-contact]').forEach((b) => b.addEventListener('click', () => contact(Number(b.dataset.contact))));
@@ -1496,9 +1572,45 @@ async function renderPayments(_, alive) {
   const names = { placement: 'Размещение анкеты', bump: 'Анкета в топе', request_bump: 'Запрос в топе' };
   $app.innerHTML = `<h1>История оплат</h1>${
     items.length
-      ? `<div class="menu">${items.map((p) => `<div class="row between" style="padding:12px 14px"><div><div>${names[p.product] || p.product}</div><div class="sub">${fmtDateTime(p.created_at)}${p.status === 'refunded' ? ' · возвращено' : ''}</div></div><b>−${p.stars} ⭐</b></div>`).join('')}</div>`
-      : `<div class="empty">${sticker('star')}Оплат пока не было. Пользоваться платформой можно бесплатно, звёзды нужны только для продвижения.</div>`
-  }<p class="sub" style="margin-top:14px">Если оплата прошла, а продвижение не включилось, напиши боту /paysupport, и мы вернём звёзды.</p>`;
+      ? `<div class="menu">${items.map((p) => `<div class="row between" style="padding:12px 14px"><div><div>${names[p.product] || esc(p.product)}</div><div class="sub">${fmtDateTime(p.created_at)}${p.status === 'refunded' ? ' · звёзды вернули' : ''}</div></div><b class="${p.status === 'refunded' ? 'muted' : ''}">${p.status === 'refunded' ? '<s>' : ''}−${fmtNum(p.stars)} ⭐${p.status === 'refunded' ? '</s>' : ''}</b></div>`).join('')}</div>`
+      : emptyState({ icon: 'star', title: 'Оплат пока не было', text: 'Пользоваться Comn Course можно бесплатно. Звёзды нужны только для продвижения в топ.' })
+  }<div class="card help-card"><div class="grow"><b>Оплата прошла, а продвижение не включилось?</b><div class="sub">Напиши нам, и мы вернём звёзды.</div></div><button class="btn small soft" data-support>Написать</button></div>`;
+  $app.querySelector('[data-support]').addEventListener('click', () => supportSheet('payment'));
+}
+
+// Написать команде прямо из приложения: сообщение уходит админам, отвечают в личке Telegram
+function supportSheet(topic = '') {
+  openSheet(
+    'Написать команде',
+    `<p class="sub">${topic === 'payment' ? 'Опиши, что случилось с оплатой: когда она была и что не включилось.' : 'Вопрос, идея или проблема: читаем всё.'} Ответим в личке Telegram.</p>
+     <textarea data-t maxlength="1500" placeholder="${topic === 'payment' ? 'Например: звёзды списались, а анкета в топ не поднялась' : 'Напиши сообщение'}"></textarea>
+     <button class="btn block" style="margin-top:12px" data-send>Отправить</button>`,
+    (s) =>
+      s.querySelector('[data-send]').addEventListener('click', async (e) => {
+        const text = s.querySelector('[data-t]').value.trim();
+        if (!text) return toast('Напиши пару слов');
+        e.target.disabled = true;
+        try {
+          await api('/api/support', { method: 'POST', body: { text, topic } });
+          closeSheet();
+          tg?.HapticFeedback?.notificationOccurred?.('success');
+          toast('Передали команде. Ответим в личке');
+        } catch (err) {
+          e.target.disabled = false;
+          toast(err.message);
+        }
+      }),
+  );
+}
+
+// Правила: тот же текст, что бот присылает по /terms
+async function renderRules(_, alive) {
+  const { title, items } = await api('/api/rules');
+  if (!alive()) return;
+  $app.innerHTML = `<h1>${esc(title)}</h1>
+    <div class="card steps">${items.map((t, i) => `<div class="step"><span class="step-n">${i + 1}</span><div class="grow rule">${esc(t)}</div></div>`).join('')}</div>
+    <div class="card help-card"><div class="grow"><b>Остались вопросы?</b><div class="sub">Напиши нам, ответим в личке Telegram.</div></div><button class="btn small soft" data-support>Написать</button></div>`;
+  $app.querySelector('[data-support]').addEventListener('click', () => supportSheet());
 }
 
 // Партнёрская программа Telegram: звёзды за приглашённых друзей
@@ -1506,7 +1618,7 @@ async function renderEarn(_, alive) {
   const d = await api('/api/affiliate');
   if (!alive()) return;
   if (!d.enabled) {
-    $app.innerHTML = `<h1>Звёзды за друзей</h1>${emptyBlock('star', 'Партнёрская программа пока не запущена.<br>Мы напишем в боте, когда она заработает.')}`;
+    $app.innerHTML = `<h1>Звёзды за друзей</h1>${emptyState({ icon: 'star', center: true, title: 'Скоро запустим', text: 'Партнёрская программа пока не работает. Бот напишет, когда она заработает.' })}`;
     return;
   }
   const pct = fmtNum(d.percent);
@@ -1713,7 +1825,12 @@ async function boot() {
   try {
     await loadMe();
   } catch (e) {
-    $app.innerHTML = `<div class="empty">${sticker('lock', 'var(--c-sky)')}${esc(e.message)}</div>`;
+    // 401 и 403 (не из Telegram, блокировка) повтором не лечатся, а обрыв связи лечится
+    $app.innerHTML = emptyState({
+      icon: e.status ? 'lock' : 'alert', color: e.status ? 'var(--c-sky)' : 'var(--c-pink)', center: true,
+      title: e.status ? esc(e.message) : 'Не получилось загрузить', text: e.status ? '' : esc(e.message),
+      actions: e.status ? [] : ['<button class="btn small" onclick="location.reload()">Попробовать ещё раз</button>'],
+    });
     return;
   }
   // Диплинк: t.me/бот/app?startapp=user_123 или request_45

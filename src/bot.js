@@ -1,14 +1,29 @@
-import { escapeHtml, displayName } from './telegram.js';
+import fs from 'node:fs';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import { fileURLToPath } from 'node:url';
+import { escapeHtml } from './telegram.js';
 import { affiliateTerms, findAffiliateLinks, fmtNum, fromNano, monthsText, plural, SHARE_TEXT } from './affiliate.js';
+import { rulesList } from './rules.js';
+
+// Картинки бота лежат в public/bot: обложку приветствия Telegram забирает оттуда по ссылке
+const BOT_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../public/bot');
 
 const PRODUCT_TITLES = { placement: 'размещение анкеты', bump: 'поднятие анкеты в топ', request_bump: 'поднятие запроса в топ' };
+const PAID_TITLES = { placement: 'размещение анкеты', bump: 'анкета в топе', request_bump: 'запрос в топе' };
+const num = (n) => Number(n).toLocaleString('ru-RU');
 
 export function createBotHandler({ db, bot, app, config, log = console }) {
   const isAdmin = (id) => config.adminIds.includes(id);
   const reply = (chatId, text, extra = {}) => bot.safe('sendMessage', { chat_id: chatId, text, parse_mode: 'HTML', link_preview_options: { is_disabled: true }, ...extra });
+  // Ряды кнопок под сообщением: пустые кнопки и ряды пропускаются
+  const keyboard = (...rows) => {
+    const kb = rows.map((r) => (r || []).filter(Boolean)).filter((r) => r.length);
+    return kb.length ? { reply_markup: { inline_keyboard: kb } } : {};
+  };
   // Окно «Поделиться» в Telegram с партнёрской ссылкой и готовым текстом
   const shareUrl = (link) => `https://t.me/share/url?url=${encodeURIComponent(link)}&text=${encodeURIComponent(SHARE_TEXT)}`;
-  const earnButton = () => (config.webappUrl ? [{ text: 'Мои приглашения', web_app: { url: `${config.webappUrl}/#earn` } }] : null);
+  const earnButton = (main = false) => [app.appButton('Мои приглашения', 'earn', main)];
   // Текст сообщения с партнёрской ссылкой: в самом тексте, в подписи или под словом-ссылкой
   const affiliateTextIn = (msg) => {
     const hidden = [...(msg.entities || []), ...(msg.caption_entities || [])].filter((e) => e.type === 'text_link' && e.url).map((e) => e.url);
@@ -29,7 +44,7 @@ export function createBotHandler({ db, bot, app, config, log = console }) {
       // Прислали или переслали партнёрскую ссылку: запоминаем её как ссылку этого человека
       const affText = affiliateTerms(config).enabled ? affiliateTextIn(msg) : null;
       if (affText) return await onAffiliateLink(msg, affText);
-      return await onStart(msg);
+      return await onMessage(msg);
     } catch (e) {
       log.error?.('[bot] update failed', e);
     }
@@ -48,16 +63,86 @@ export function createBotHandler({ db, bot, app, config, log = console }) {
     const res = app.applyPayment(msg.from.id, msg.successful_payment);
     if (!res) return;
     const { product, until } = res;
-    const hash = product === 'request_bump' && res.request_id ? `request/${res.request_id}` : 'profile';
+    const paid = msg.successful_payment.total_amount;
+    const toRequest = product === 'request_bump' && res.request_id;
     const date = until ? new Date(until * 1000).toLocaleString('ru-RU', { timeZone: 'Europe/Moscow', day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' }) : '';
-    await reply(msg.chat.id, `✅ Оплачено: ${PRODUCT_TITLES[product] || product}, ${msg.successful_payment.total_amount} ⭐${res.stars && res.stars !== msg.successful_payment.total_amount ? `\nТвоя ставка теперь ${res.stars} ⭐` : ''}${date ? `\nВ топе до ${date} (МСК)` : ''}\n\nЕсли что-то пошло не так, напиши /paysupport`, config.webappUrl ? { reply_markup: app.webAppButton('Открыть Comn Course', hash) } : {});
+    const lines = [
+      `✅ <b>Оплачено: ${PAID_TITLES[product] || escapeHtml(product)}</b>`,
+      '',
+      res.stars && res.stars !== paid ? `Ставка: ${num(res.stars)} ⭐ (доплата ${num(paid)} ⭐)` : `Ставка: ${num(paid)} ⭐`,
+      ...(date ? [`В топе до ${date} по Москве`] : []),
+      '',
+      'Что-то не так? Напиши сюда, разберёмся.',
+    ];
+    await reply(msg.chat.id, lines.join('\n'), keyboard([app.appButton(toRequest ? 'Открыть запрос' : 'Открыть профиль', toRequest ? `request/${res.request_id}` : 'profile')]));
+  }
+
+  // Приветствие с обложкой. Картинку Telegram забирает по ссылке один раз, дальше шлём её по file_id.
+  // Если картинки нет или она не отправилась, приветствие уходит обычным текстом.
+  let welcomeVer;
+  const welcomePhoto = () => {
+    if (welcomeVer === undefined) {
+      try {
+        welcomeVer = crypto.createHash('sha1').update(fs.readFileSync(path.join(BOT_DIR, 'welcome.png'))).digest('hex').slice(0, 10);
+      } catch {
+        welcomeVer = null;
+      }
+    }
+    if (!welcomeVer || !config.webappUrl.startsWith('https://')) return null;
+    const key = `welcome_photo_${welcomeVer}`;
+    return { key, photo: app.metaGet(key) || `${config.webappUrl}/bot/welcome.png?v=${welcomeVer}` };
+  };
+  async function sendWelcome(chatId, text, markup) {
+    const w = welcomePhoto();
+    if (w) {
+      const res = await bot.safe('sendPhoto', { chat_id: chatId, photo: w.photo, caption: text, parse_mode: 'HTML', ...markup });
+      const fileId = res?.photo?.at?.(-1)?.file_id;
+      if (fileId && fileId !== w.photo) app.metaSet(w.key, fileId);
+      if (res) return res;
+    }
+    return reply(chatId, text, markup);
   }
 
   async function onStart(msg) {
     const aff = affiliateTerms(config);
-    const earn = aff.enabled ? `\n\n💫 Зови друзей и получай ${fmtNum(aff.percent)}% звёзд, которые они тратят на продвижение: /earn` : '';
-    const text = `Привет, ${escapeHtml(msg.from.first_name || '')}! Это <b>Comn Course</b>: студенты помогают студентам.\n\n• Нужна помощь с учёбой? Опиши запрос, и студенты из твоего вуза откликнутся.\n• Хорошо разбираешься в предмете? Заполни анкету исполнителя и бери запросы.\n\nПользоваться можно бесплатно. Договариваетесь напрямую в личке Telegram, платформа в расчётах не участвует и комиссию не берёт.${earn}`;
-    await reply(msg.chat.id, text, config.webappUrl ? { reply_markup: app.webAppButton('Открыть Comn Course') } : {});
+    const name = escapeHtml((msg.from.first_name || '').trim());
+    const text = [
+      `<b>Привет${name ? ', ' + name : ''}!</b> Это Comn Course: студенты помогают студентам.`,
+      '',
+      '<b>Нужна помощь с учёбой?</b>',
+      'Опиши задачу, и откликнутся те, кто уже сдал этот предмет в твоём вузе.',
+      '',
+      '<b>Разбираешься в предмете?</b>',
+      'Заполни анкету исполнителя и получай запросы по своим предметам.',
+      '',
+      'Всё бесплатно и без комиссии: о цене и сроках договариваетесь напрямую в личке Telegram.',
+    ].join('\n');
+    await sendWelcome(msg.chat.id, text, keyboard([app.appButton('Открыть Comn Course')], aff.enabled ? [app.appButton(`Звёзды за друзей: ${fmtNum(aff.percent)}%`, 'earn', false)] : null));
+  }
+
+  // Обычное сообщение боту (не команда) читает команда: человеку не нужно знать про /support.
+  // Текст уходит админам цитатой, фото, файл или голосовое пересылаются как есть.
+  const SUPPORT_OK = '✉️ <b>Сообщение у команды Comn Course</b>\n\nОтветим здесь или в личке. Исполнителям и заказчикам пиши напрямую: кнопка «Написать» в приложении и под уведомлениями.';
+  async function passToTeam(msg, text, { topic = '' } = {}) {
+    const user = app.getUser(msg.from.id) || msg.from;
+    if (!config.adminIds.length) return reply(msg.chat.id, 'Команда сейчас не на связи. Попробуй написать позже.');
+    if (!app.supportAllowed(user.id)) return reply(msg.chat.id, 'Сообщений слишком много подряд. Предыдущие уже у команды: ответим здесь или в личке.');
+    const media = msg.photo || msg.document || msg.video || msg.voice || msg.video_note || msg.audio;
+    let ok = false;
+    if (media) {
+      for (const admin of config.adminIds) {
+        await reply(admin, app.supportHead(user, 'из чата с ботом', topic) + app.supportFoot(user));
+        ok = !!(await bot.safe('forwardMessage', { chat_id: admin, from_chat_id: msg.chat.id, message_id: msg.message_id })) || ok;
+      }
+    } else ok = await app.toSupport(user, text, { via: 'из чата с ботом', topic });
+    return reply(msg.chat.id, ok ? SUPPORT_OK : 'Не получилось передать сообщение. Попробуй ещё раз чуть позже.');
+  }
+  async function onMessage(msg) {
+    const text = (msg.text || msg.caption || '').trim();
+    const media = msg.photo || msg.document || msg.video || msg.voice || msg.video_note || msg.audio;
+    // стикер, гифка или пустое сообщение: показываем, с чего начать
+    if ((!text && !media) || isAdmin(msg.from.id)) return onStart(msg);
+    return passToTeam(msg, text);
   }
 
   // Партнёрская программа Telegram: как получить ссылку и сколько платит Telegram.
@@ -75,17 +160,14 @@ export function createBotHandler({ db, bot, app, config, log = console }) {
         `3. Скопируй ссылку и пришли её мне сюда, в чат. Я её запомню: в приложении ей можно будет поделиться в одно нажатие, и я буду писать о каждом приглашённом.\n` +
         `4. Отправь ссылку однокурсникам, в чат группы или в свой канал.`;
     const text =
-      `💫 <b>Зарабатывай звёзды с Comn Course</b>\n\n` +
-      `Приглашай друзей по своей партнёрской ссылке. Когда приглашённый поднимает анкету или запрос в топ, Telegram сам переводит тебе <b>${fmtNum(t.percent)}%</b> его ставки. ` +
-      `${t.months ? `Так ${monthsText(t.months)} с момента, как друг впервые открыл бота.` : 'Без ограничения по сроку.'} ` +
-      `Например, друг поставил ${t.example.bid} ⭐, тебе придёт ${fmtNum(t.example.reward)} ⭐.\n\n` +
-      `${how}\n\n` +
-      `Засчитываются только те, кто впервые открыл бота по твоей ссылке. Звёзды приходят на баланс Telegram (Настройки → Мои звёзды), потратить их можно через 21 день. Не рассылай ссылку незнакомым: за спам Telegram ограничивает аккаунт.`;
-    const kb = [];
-    if (link) kb.push([{ text: '📤 Поделиться ссылкой', url: shareUrl(link) }]);
-    else if (t.join_url) kb.push([{ text: '🔗 Получить ссылку', url: t.join_url }]);
-    if (earnButton()) kb.push(earnButton());
-    return reply(msg.chat.id, text, kb.length ? { reply_markup: { inline_keyboard: kb } } : {});
+      `💫 <b>Звёзды за друзей</b>\n\n` +
+      `Зови друзей по своей партнёрской ссылке. Когда приглашённый поднимает анкету или запрос в топ, Telegram сам переводит тебе <b>${fmtNum(t.percent)}%</b> его ставки. ` +
+      `${t.months ? `Так ${monthsText(t.months)} с момента, как друг впервые открыл бота.` : 'Без ограничения по сроку.'}\n` +
+      `Например: ставка друга ${num(t.example.bid)} ⭐, тебе ${fmtNum(t.example.reward)} ⭐.\n\n` +
+      `${how}\n` +
+      `<blockquote>Засчитываются только те, кто впервые открыл бота по твоей ссылке. Звёзды приходят на баланс Telegram (Настройки → Мои звёзды), потратить их можно через 21 день. Не рассылай ссылку незнакомым: за спам Telegram ограничивает аккаунт.</blockquote>`;
+    const main = link ? { text: '📤 Поделиться ссылкой', url: shareUrl(link), style: 'primary' } : t.join_url ? { text: '🔗 Получить ссылку', url: t.join_url, style: 'primary' } : null;
+    return reply(msg.chat.id, text, keyboard([main], earnButton(!main)));
   }
 
   // Человек прислал боту свою партнёрскую ссылку (вставил или переслал из профиля бота)
@@ -93,7 +175,7 @@ export function createBotHandler({ db, bot, app, config, log = console }) {
     // Пересланное сообщение другого человека: ссылка в нём, скорее всего, не его
     const o = msg.forward_origin;
     if (o?.type === 'user' && o.sender_user?.id !== msg.from.id) {
-      return reply(msg.chat.id, 'Это ссылка из чужого сообщения, сохранять её как твою не буду: звёзды по ней получает её владелец. Свою ссылку можно получить здесь: /earn');
+      return reply(msg.chat.id, 'Это ссылка из чужого сообщения. Сохранять её как твою не буду: звёзды по ней получает её владелец. Свою ссылку можно получить здесь: /earn');
     }
     let res;
     try {
@@ -103,11 +185,9 @@ export function createBotHandler({ db, bot, app, config, log = console }) {
       return reply(msg.chat.id, escapeHtml(e.message));
     }
     const text = res.fresh
-      ? `✅ Сохранил твою партнёрскую ссылку:\n${escapeHtml(res.url)}\n\nТеперь в приложении ей можно поделиться в одно нажатие. Я напишу, когда по ней придёт новый человек и когда Telegram начислит звёзды.`
-      : `✅ Эта ссылка уже сохранена:\n${escapeHtml(res.url)}`;
-    const kb = [[{ text: '📤 Поделиться ссылкой', url: shareUrl(res.url) }]];
-    if (earnButton()) kb.push(earnButton());
-    return reply(msg.chat.id, text, { reply_markup: { inline_keyboard: kb } });
+      ? `✅ <b>Ссылка сохранена</b>\n${escapeHtml(res.url)}\n\nТеперь в приложении ей можно поделиться в одно нажатие. Я напишу, когда по ней придёт новый человек и когда Telegram начислит звёзды.`
+      : `✅ <b>Эта ссылка уже сохранена</b>\n${escapeHtml(res.url)}`;
+    return reply(msg.chat.id, text, keyboard([{ text: '📤 Поделиться ссылкой', url: shareUrl(res.url), style: 'primary' }], earnButton()));
   }
 
   async function onCommand(msg, { isNew = false } = {}) {
@@ -128,20 +208,34 @@ export function createBotHandler({ db, bot, app, config, log = console }) {
       case '/partner':
         return onEarn(msg);
       case '/help':
-        return reply(msg.chat.id, `Открой приложение кнопкой в меню. Вопросы и предложения: /support\nПроблемы с оплатой: /paysupport\nПравила: /terms${affiliateTerms(config).enabled ? '\nЗвёзды за приглашённых друзей: /earn' : ''}`);
+        return reply(
+          msg.chat.id,
+          [
+            '<b>Как пользоваться Comn Course</b>',
+            '',
+            'Всё происходит в приложении: открой его кнопкой под этим сообщением или кнопкой «Открыть» рядом с полем ввода.',
+            '',
+            '• Нужна помощь: опиши задачу, исполнители откликнутся сами.',
+            '• Хочешь помогать: заполни анкету и получай запросы.',
+            '• Вопрос к команде: просто напиши его сюда обычным сообщением.',
+            '',
+            ...(affiliateTerms(config).enabled ? ['/earn: звёзды за приглашённых друзей'] : []),
+            '/terms: правила',
+            '/paysupport: проблема с оплатой',
+          ].join('\n'),
+          keyboard([app.appButton('Открыть Comn Course')]),
+        );
       case '/support':
-      case '/paysupport':
-        for (const a of config.adminIds) await reply(a, `🆘 ${cmd} от <a href="tg://user?id=${from}">${escapeHtml(displayName(msg.from))}</a> (${from}): ${escapeHtml(args.join(' ') || 'без текста')}`);
-        return reply(msg.chat.id, cmd === '/paysupport'
-          ? 'Мы получили обращение по оплате и ответим в личке. Если оплата прошла, а услуга не включилась, вернём звёзды.'
-          : 'Сообщение передано команде. Можно добавить текст сразу после команды, например: /support не открывается профиль');
-      case '/terms': {
-        const aff = affiliateTerms(config);
-        const affRule = aff.enabled
-          ? `\n6. Партнёрская программа работает через Telegram. Вступить в неё можно в профиле бота: партнёр получает ${fmtNum(aff.percent)}% звёзд, которые приглашённые по его ссылке тратят на продвижение. Срок: ${aff.months ? monthsText(aff.months) + ' с первого запуска бота приглашённым' : 'без ограничения'}. Звёзды начисляет Telegram по своим правилам: telegram.org/tos/affiliate-program. Рассылать ссылку незнакомым и спамить ей запрещено.`
-          : '';
-        return reply(msg.chat.id, '<b>Правила Comn Course</b>\n\n1. Платформа помогает найти студента, который поможет разобраться с учёбой. Договорённости, сроки и оплата обсуждаются напрямую между пользователями, платформа в расчётах не участвует и комиссию не берёт.\n2. Публиковать запросы и анкеты бесплатно. Платно только продвижение: поднять свою анкету или запрос в топ. Это аукцион в звёздах Telegram: ставка от ' + config.prices.bumpMinStars + ' ⭐, кто поставил больше, тот выше. Если продвижение не включилось, напиши /paysupport, и мы вернём звёзды.\n3. Не плати 100% вперёд незнакомым людям, договаривайся о предоплате частями.\n4. Запрещены помощь во время экзамена в реальном времени, мошенничество и спам. За это блокируем.\n5. Отзывы можно оставить только тому, с кем ты связывался через приложение.' + affRule);
+      case '/paysupport': {
+        const pay = cmd === '/paysupport';
+        const text = msg.text.trim().replace(/^\S+\s*/, '');
+        if (text) return passToTeam(msg, text, { topic: pay ? 'payment' : '' });
+        return reply(msg.chat.id, pay
+          ? '✍️ <b>Опиши, что случилось с оплатой</b>\n\nНапиши следующим сообщением, когда была оплата и что не включилось. Если продвижение не сработало, вернём звёзды.'
+          : '✍️ <b>Напиши вопрос следующим сообщением</b>\n\nВсё, что ты отправишь в этот чат, прочитает команда. Ответим здесь или в личке.');
       }
+      case '/terms':
+        return reply(msg.chat.id, `<b>Правила Comn Course</b>\n\n${rulesList(config).map((t, i) => `${i + 1}. ${escapeHtml(t)}`).join('\n\n')}`);
       // ---- админ ----
       case '/refund': {
         if (!isAdmin(from)) return;
@@ -152,7 +246,7 @@ export function createBotHandler({ db, bot, app, config, log = console }) {
         try {
           await bot.call('refundStarPayment', { user_id: p.user_id, telegram_payment_charge_id: chargeId });
           db.prepare("UPDATE payments SET status = 'refunded' WHERE id = ?").run(p.id);
-          await reply(p.user_id, `↩️ Вернули ${p.stars} ⭐ за ${PRODUCT_TITLES[p.product] || p.product}.`);
+          await reply(p.user_id, `↩️ <b>Вернули ${num(p.stars)} ⭐</b>\n\nЗа ${PRODUCT_TITLES[p.product] || escapeHtml(p.product)}. Звёзды уже на твоём балансе в Telegram.`);
           return reply(msg.chat.id, `Возвращено ${p.stars} ⭐ пользователю ${p.user_id}`);
         } catch (e) {
           return reply(msg.chat.id, `Ошибка возврата: ${escapeHtml(e.message)}`);
@@ -164,6 +258,27 @@ export function createBotHandler({ db, bot, app, config, log = console }) {
         const rows = db.prepare(`SELECT * FROM payments ${uid ? 'WHERE user_id = ?' : ''} ORDER BY id DESC LIMIT 20`).all(...(uid ? [uid] : []));
         const affOf = (p) => (p.affiliate_nanostars != null ? ` · партнёру ${p.affiliate_user_id || p.affiliate_chat_id}: ${fmtNum(fromNano(p.affiliate_nanostars))}⭐` : '');
         return reply(msg.chat.id, rows.length ? rows.map((p) => `${new Date(p.created_at * 1000).toISOString().slice(0, 16)} · ${p.user_id} · ${p.product} · ${p.stars}⭐ · ${p.status}${affOf(p)}\n<code>${p.charge_id}</code>`).join('\n\n') : 'Платежей нет');
+      }
+      // Ответить человеку на обращение от имени команды: /reply 123456 текст
+      case '/reply': {
+        if (!isAdmin(from)) return;
+        const uid = Number(args[0]);
+        const text = msg.text.trim().replace(/^\S+\s+\S+\s*/, '');
+        if (!uid || !text) return reply(msg.chat.id, 'Использование: /reply &lt;user_id&gt; текст ответа');
+        const ok = await reply(uid, `💬 <b>Ответ команды Comn Course</b>\n\n${escapeHtml(text)}\n\n<i>Чтобы ответить, просто напиши сюда.</i>`);
+        return reply(msg.chat.id, ok ? `Ответ отправлен пользователю ${uid}` : `Не получилось: пользователь ${uid} не открывал бота или заблокировал его`);
+      }
+      // Поставить боту аватарку из репозитория (public/bot/avatar.jpg). Описание, картинку над ним
+      // и скриншоты мини-приложения владелец заполняет сам в @BotFather: файлы лежат в deploy/brand.
+      case '/avatar': {
+        if (!isAdmin(from)) return;
+        try {
+          const data = fs.readFileSync(path.join(BOT_DIR, 'avatar.jpg'));
+          await bot.upload('setMyProfilePhoto', { photo: { type: 'static', photo: 'attach://avatar' } }, { avatar: { data, name: 'avatar.jpg', type: 'image/jpeg' } });
+          return reply(msg.chat.id, '✅ Аватарка бота обновлена. В списке чатов она сменится в течение пары минут.');
+        } catch (e) {
+          return reply(msg.chat.id, `⚠️ Аватарку поставить не получилось: ${escapeHtml(e.message)}\n\nЕё можно загрузить вручную в @BotFather: Edit Bot → Edit Botpic, файл deploy/brand/bot-avatar-640.png.`);
+        }
       }
       case '/ban':
       case '/unban': {
@@ -222,11 +337,11 @@ export function createBotHandler({ db, bot, app, config, log = console }) {
     await bot.safe('setMyCommands', {
       commands: [
         { command: 'start', description: 'Открыть Comn Course' },
-        ...(affiliateTerms(config).enabled ? [{ command: 'earn', description: 'Звёзды за приглашённых друзей' }] : []),
-        { command: 'help', description: 'Помощь' },
+        ...(affiliateTerms(config).enabled ? [{ command: 'earn', description: 'Звёзды за друзей' }] : []),
+        { command: 'help', description: 'Как это работает' },
         { command: 'terms', description: 'Правила' },
-        { command: 'paysupport', description: 'Проблема с оплатой' },
         { command: 'support', description: 'Написать команде' },
+        { command: 'paysupport', description: 'Проблема с оплатой' },
       ],
     });
     if (config.webappUrl.startsWith('https://')) {
