@@ -44,6 +44,30 @@ const strList = (v, maxItems, name) => {
 export function createApp({ db, bot, config, log = console }) {
   const q = (sql) => db.prepare(sql);
 
+  // Поднятия, купленные до аукциона, остались со ставкой 0. Считаем их ставкой реально
+  // оплаченную сумму за последнюю неделю, но не меньше минимальной ставки.
+  {
+    const t = now();
+    const min = config.prices.bumpMinStars;
+    const paid = (sql, ...a) => q(sql).get(...a).s || 0;
+    for (const ex of q('SELECT user_id FROM executor_profiles WHERE bumped_until > ? AND bump_stars < ?').all(t, min)) {
+      const s = paid("SELECT SUM(stars) AS s FROM payments WHERE user_id = ? AND product = 'bump' AND status = 'paid' AND created_at > ?", ex.user_id, t - 7 * DAY);
+      q('UPDATE executor_profiles SET bump_stars = ? WHERE user_id = ?').run(Math.max(min, s), ex.user_id);
+    }
+    for (const r of q('SELECT id FROM requests WHERE bumped_until > ? AND bump_stars < ?').all(t, min)) {
+      const s = paid("SELECT SUM(stars) AS s FROM payments WHERE request_id = ? AND product = 'request_bump' AND status = 'paid' AND created_at > ?", r.id, t - 7 * DAY);
+      q('UPDATE requests SET bump_stars = ? WHERE id = ?').run(Math.max(min, s), r.id);
+    }
+  }
+
+  // Место в топе: 1 + сколько активных ставок больше твоей
+  const bumpPlace = (table, idCol, id, stars, t = now()) => {
+    const extra = table === 'requests' ? " AND status = 'open'" : '';
+    const above = q(`SELECT COUNT(*) AS c FROM ${table} WHERE bumped_until > ? AND bump_stars > ? AND ${idCol} != ?${extra}`).get(t, stars, id).c;
+    const total = q(`SELECT COUNT(*) AS c FROM ${table} WHERE bumped_until > ?${extra}`).get(t).c;
+    return { place: above + 1, total };
+  };
+
   // ---------- пользователи ----------
   const upsertUser = (u) => {
     const t = now();
@@ -293,7 +317,7 @@ export function createApp({ db, bot, config, log = console }) {
     const ex = getExecutor(user.id);
     return {
       user: { ...publicUser(user), university: user.university },
-      executor: executorRow(ex),
+      executor: ex && { ...executorRow(ex), ...(ex.bumped_until > now() ? { bump_rank: bumpPlace('executor_profiles', 'user_id', user.id, ex.bump_stars) } : {}) },
       ratings: { executor: ratingOf(user.id, 'executor'), customer: ratingOf(user.id, 'customer') },
       stats: { contacts: contactsCount(user.id) },
       league: leagueOf(user.id, ex),
@@ -518,6 +542,7 @@ export function createApp({ db, bot, config, log = console }) {
     const isOwner = r.customer_id === user.id;
     const out = { request: requestRow(r), is_owner: isOwner, chosen_executor_id: r.chosen_executor_id };
     if (isOwner) {
+      if (r.bumped_until > now() && r.status === 'open') out.request.bump_rank = bumpPlace('requests', 'id', r.id, r.bump_stars);
       out.responses = q(`SELECT r.*, u.id AS uid, u.first_name, u.last_name, u.username, u.photo_url FROM responses r
           JOIN users u ON u.id = r.executor_id WHERE r.request_id = ? ORDER BY r.created_at ASC`)
         .all(r.id)

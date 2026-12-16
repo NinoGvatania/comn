@@ -389,6 +389,20 @@ async function buy(product, extra = {}) {
   }
 }
 
+// Плашка активного продвижения: ставка, место, сколько осталось
+const leftText = (until) => {
+  const m = Math.max(0, Math.round((until - Date.now() / 1000) / 60));
+  if (m < 60) return `${m} мин`;
+  const h = Math.floor(m / 60);
+  return h < 24 ? `${h} ч${h < 10 && m % 60 ? ` ${m % 60} мин` : ''}` : `${Math.floor(h / 24)} д ${h % 24} ч`;
+};
+const promoPlate = (stars, until, rank) => `
+  <div class="promo-plate">
+    <div><div class="num">${stars} ⭐</div><div class="lbl">ставка</div></div>
+    <div><div class="num">${rank ? `${rank.place}<small> из ${rank.total}</small>` : '—'}</div><div class="lbl">место в топе</div></div>
+    <div><div class="num">${leftText(until)}</div><div class="lbl">до ${new Date(until * 1000).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' })}</div></div>
+  </div>`;
+
 // Ставка на продвижение: аукцион, кто поставил больше, тот выше
 async function bidSheet(product, extra = {}) {
   let info;
@@ -739,7 +753,7 @@ async function renderRequest([, id], alive) {
       }</div>
       ${r.status === 'open' ? `<div class="card" style="margin-top:16px">
         <b>${r.is_bumped ? '🔥 Запрос в топе' : 'Нужно быстрее?'}</b>
-        <p class="sub" style="margin:6px 0 10px">${r.is_bumped ? `Твоя ставка ${r.bump_stars} ⭐, в топе до ${fmtDateTime(r.bumped_until)}. Можно поднять ставку, чтобы стоять выше.` : `Подними запрос в топ ленты, и его увидит больше исполнителей. Это аукцион: ставка от ${state.me.config.prices.bumpMinStars} ⭐, кто поставил больше, тот выше. Публикация остаётся бесплатной.`}</p>
+        ${r.is_bumped ? promoPlate(r.bump_stars, r.bumped_until, r.bump_rank) : `<p class="sub" style="margin:6px 0 10px">Подними запрос в топ ленты, и его увидит больше исполнителей. Это аукцион: ставка от ${state.me.config.prices.bumpMinStars} ⭐, кто поставил больше, тот выше. Публикация остаётся бесплатной.</p>`}
         <button class="btn block ${r.is_bumped ? 'soft' : ''}" data-bump-req>🔥 ${r.is_bumped ? 'Поднять ставку' : 'Поднять в топ'}</button>
       </div>` : ''}
       <div class="stack" style="margin-top:16px">
@@ -967,7 +981,7 @@ async function renderProfile(_, alive) {
   } else {
     execBlock = `<div class="card">
       <div class="row between"><b>Анкета исполнителя</b>${ex.is_hidden ? '<span class="badge grey">Скрыта</span>' : '<span class="badge ok">В каталоге</span>'}</div>
-      <div class="sub" style="margin:6px 0 10px">${ex.is_hidden ? 'Анкета скрыта: её нет в каталоге, и новые запросы не приходят. Откликаться на запросы можно.' : ex.is_bumped ? `🔥 В топе до ${until(ex.bumped_until)}, твоя ставка ${ex.bump_stars} ⭐` : `Анкета видна заказчикам бесплатно. Подними её в топ, чтобы показываться выше. Это аукцион: ставка от ${p.bumpMinStars} ⭐, кто поставил больше, тот выше.`}</div>
+      ${!ex.is_hidden && ex.is_bumped ? promoPlate(ex.bump_stars, ex.bumped_until, ex.bump_rank) : `<div class="sub" style="margin:6px 0 10px">${ex.is_hidden ? 'Анкета скрыта: её нет в каталоге, и новые запросы не приходят. Откликаться на запросы можно.' : `Анкета видна заказчикам бесплатно. Подними её в топ, чтобы показываться выше. Это аукцион: ставка от ${p.bumpMinStars} ⭐, кто поставил больше, тот выше.`}</div>`}
       <div class="chips" style="margin-bottom:12px">${ex.subjects.map((s) => `<span class="chip">${esc(s)}</span>`).join('')}</div>
       <div class="stack">
         ${ex.is_hidden ? '' : `<button class="btn block ${ex.is_bumped ? 'soft' : ''}" data-buy="bump">🔥 ${ex.is_bumped ? 'Поднять ставку' : 'Поднять в топ'}</button>`}

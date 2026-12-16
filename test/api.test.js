@@ -287,6 +287,10 @@ test('продвижение запроса — аукцион: ставка о�
     r = await exec('GET', '/api/requests?scope=feed');
     assert.equal(r.data.items[0].id, mReq);
     assert.equal(r.data.items[0].bump_stars, 110);
+    r = await masha('GET', `/api/requests/${mReq}`);
+    assert.deepEqual(r.data.request.bump_rank, { place: 1, total: 2 });
+    r = await vasya('GET', `/api/requests/${vReq}`);
+    assert.deepEqual(r.data.request.bump_rank, { place: 2, total: 2 });
 
     // Ставка сгорает через сутки: после этого запрос снова обычный
     db.prepare('UPDATE requests SET bumped_until = 1 WHERE id = ?').run(mReq);
@@ -305,6 +309,23 @@ test('продвижение запроса — аукцион: ставка о�
   } finally {
     server.close();
   }
+});
+
+test('старые поднятия без ставки получают оплаченную сумму, но не меньше минимума', () => {
+  const db = openDb(':memory:');
+  const t = Math.floor(Date.now() / 1000);
+  for (const id of [1, 2]) db.prepare("INSERT INTO users (id, first_name, created_at, last_seen_at) VALUES (?, 'A', 0, 0)").run(id);
+  const ins = db.prepare("INSERT INTO executor_profiles (user_id, university, created_at, updated_at, bumped_until, bump_stars) VALUES (?, 'ВШЭ', 0, 0, ?, 0)");
+  ins.run(1, t + 3600);
+  ins.run(2, t + 3600);
+  db.prepare("INSERT INTO payments (user_id, product, stars, charge_id, created_at) VALUES (1, 'bump', 25, 'a', ?)").run(t - 100);
+  db.prepare("INSERT INTO payments (user_id, product, stars, charge_id, created_at) VALUES (2, 'bump', 25, 'b', ?), (2, 'bump', 50, 'c', ?)").run(t - 200, t - 100);
+  db.prepare("INSERT INTO requests (customer_id, category, title, created_at, bumped_until, bump_stars) VALUES (1, 'work', 'x', 0, ?, 0)").run(t + 3600);
+  createApp({ db, bot: { call() {}, safe() {} }, config, log: { warn() {}, error() {} } });
+  const st = (id) => db.prepare('SELECT bump_stars s FROM executor_profiles WHERE user_id = ?').get(id).s;
+  assert.equal(st(1), 50, '25 ⭐ поднимаем до минимума');
+  assert.equal(st(2), 75, 'оплачено 75 ⭐');
+  assert.equal(db.prepare('SELECT bump_stars s FROM requests').get().s, 50);
 });
 
 test('статика отдаётся, выход за пределы public запрещён', async () => {
