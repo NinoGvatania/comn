@@ -164,6 +164,9 @@ export function openDb(file) {
   if (!userCols.includes('referrer_id')) db.exec('ALTER TABLE users ADD COLUMN referrer_id INTEGER');
   // Своя партнёрская ссылка, которую пользователь сохранил, чтобы делиться ей из приложения
   if (!userCols.includes('affiliate_link')) db.exec('ALTER TABLE users ADD COLUMN affiliate_link TEXT');
+  // Закрыта ли ссылка на аккаунт в приватности Telegram (getChat → has_private_forwards): 1/0, NULL — не проверяли
+  if (!userCols.includes('private_forwards')) db.exec('ALTER TABLE users ADD COLUMN private_forwards INTEGER');
+  if (!userCols.includes('privacy_checked_at')) db.exec('ALTER TABLE users ADD COLUMN privacy_checked_at INTEGER');
   const payCols = cols('payments');
   // Когда платёж сверен с транзакциями бота в Telegram (getStarTransactions)
   if (!payCols.includes('tx_checked_at')) db.exec('ALTER TABLE payments ADD COLUMN tx_checked_at INTEGER');

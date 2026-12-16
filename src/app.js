@@ -57,6 +57,18 @@ export function createApp({ db, bot, config, log = console }) {
   };
   const getUser = (id) => q('SELECT * FROM users WHERE id = ?').get(id);
 
+  // Проверяем через getChat, закрыта ли у человека ссылка на аккаунт, и заодно обновляем юзернейм
+  const setPrivate = (id, pf) => q('UPDATE users SET private_forwards = ?, privacy_checked_at = ? WHERE id = ?').run(pf, now(), id);
+  const refreshPrivacy = async (u) => {
+    const chat = await bot.safe('getChat', { chat_id: u.id });
+    if (!chat || typeof chat !== 'object') return u;
+    const pf = chat.has_private_forwards ? 1 : 0;
+    const username = chat.username || null;
+    q('UPDATE users SET private_forwards = ?, privacy_checked_at = ?, username = ? WHERE id = ?').run(pf, now(), username, u.id);
+    return { ...u, private_forwards: pf, username };
+  };
+  const PRIVACY_TTL = 12 * 3600;
+
   const ratingOf = (userId, role) => {
     const r = q('SELECT COUNT(*) AS count, AVG(rating) AS avg FROM reviews WHERE target_id = ? AND role = ?').get(userId, role);
     return { count: r.count, avg: r.count ? Math.round(r.avg * 10) / 10 : null };
@@ -127,6 +139,7 @@ export function createApp({ db, bot, config, log = console }) {
     username: u.username,
     photo_url: u.photo_url,
     has_username: !!u.username,
+    can_open_chat: !!chatUrl(u),
   };
 
   const executorRow = (p, t = now()) => p && {
@@ -178,12 +191,15 @@ export function createApp({ db, bot, config, log = console }) {
     });
   };
 
-  // Уведомление с кнопкой «Написать» человеку person. Если у него нет юзернейма и закрыта ссылка
-  // на аккаунт, Telegram отклоняет кнопку (BUTTON_USER_PRIVACY_RESTRICTED): тогда шлём fallback без ссылок.
+  // Уведомление с кнопкой «Написать» человеку person. Если Telegram всё же отклонил кнопку по id
+  // (BUTTON_USER_PRIVACY_RESTRICTED: приватность поменяли после проверки), запоминаем это и шлём fallback.
   // Возвращает true, если чат с person можно открыть.
   const notifyWithChat = async (chatId, person, text, fallback, hash, buttonText) => {
-    if (await notify(chatId, text, hash, buttonText, [{ text: '✉️ Написать', url: chatUrl(person) }])) return true;
-    if (person.username) return true; // t.me-ссылка рабочая, сообщение не дошло по другой причине
+    const url = chatUrl(person);
+    if (url && await notify(chatId, text, hash, buttonText, [{ text: '✉️ Написать', url }])) return true;
+    if (url && !url.startsWith('tg:')) return true; // t.me-ссылка рабочая, сообщение не дошло по другой причине
+    if (url) setPrivate(person.id, 1);
+    if (url && person.username) return notifyWithChat(chatId, { ...person, private_forwards: 1 }, text, fallback, hash, buttonText);
     await notify(chatId, fallback, hash, buttonText);
     return false;
   };
@@ -202,6 +218,7 @@ export function createApp({ db, bot, config, log = console }) {
     const isNew = !getUser(tgUser.id);
     const user = upsertUser(tgUser);
     if (user.is_banned) throw new HttpError(403, 'Аккаунт заблокирован');
+    if (!user.privacy_checked_at || user.privacy_checked_at < now() - PRIVACY_TTL) refreshPrivacy(user).catch(() => {});
     if (isNew && valid?.startParam) trackStart(user.id, valid.startParam);
     return user;
   };
@@ -629,7 +646,7 @@ export function createApp({ db, bot, config, log = console }) {
 
   // ---------- связь ----------
   route('POST', '/api/contact', async ({ user, body }) => {
-    const target = getUser(Number(body.user_id));
+    let target = getUser(Number(body.user_id));
     if (!target || target.id === user.id) throw bad('Некому писать');
     const requestId = body.request_id ? Number(body.request_id) : null;
     const reqRow = requestId ? q('SELECT * FROM requests WHERE id = ?').get(requestId) : null;
@@ -638,26 +655,29 @@ export function createApp({ db, bot, config, log = console }) {
     if (!recent) q('INSERT INTO contacts (from_user, to_user, request_id, created_at) VALUES (?, ?, ?, ?)').run(user.id, target.id, reqRow ? reqRow.id : null, now());
     if (before) (resetBoards(), notifyLeagueUp(target.id, before, leagueOf(target.id)));
 
-    // Без юзернейма t.me-ссылки нет: присылаем инициатору кнопку на чат в бота
+    // Свежие настройки приватности обоих: от них зависит, какую ссылку можно дать
+    [target, user] = await Promise.all([refreshPrivacy(target), refreshPrivacy(user)]);
+    const name = (u) => `<b>${escapeHtml(displayName(u))}</b>`;
+
+    // В мини-приложении чат открывается только по t.me-ссылке (она работает при любой приватности).
+    // Без юзернейма шлём кнопку по id в бота, а если профиль скрыт, предупреждаем, что он напишет первым.
     let reachable = true;
     if (!target.username) {
-      const name = `<b>${escapeHtml(displayName(target))}</b>`;
-      const tip = user.username ? '' : '\n\nЧтобы тебе точно смогли ответить, задай себе имя пользователя: Настройки Telegram → Имя пользователя.';
       reachable = await notifyWithChat(user.id, target, `Нажми «Написать», чтобы открыть чат с ${mention(target)}.`,
-        `У ${name} нет имени пользователя и закрыт профиль в настройках приватности Telegram, поэтому открыть с ним чат отсюда нельзя. Мы передали, что ты хочешь связаться: он напишет тебе первым.${tip}`,
+        `У ${name(target)} скрыт профиль в настройках приватности Telegram и нет юзернейма, поэтому открыть с ним чат отсюда нельзя. Мы передали, что ты хочешь связаться: он напишет тебе первым.`,
         `user/${target.id}`, 'Профиль');
     }
     if (!recent) {
       const about = reqRow ? ` по запросу «${escapeHtml(reqRow.title)}»` : '';
       const head = `👋 ${mention(user)} хочет связаться с тобой${about}.`;
-      const text = reachable ? `${head} Скорее всего, он уже пишет тебе в личку.` : `${head} Telegram не даёт ему открыть чат с тобой, поэтому напиши ему первым: нажми «Написать».`;
-      const fallback = `👋 <b>${escapeHtml(displayName(user))}</b> хочет связаться с тобой${about}. ` + (reachable
-        ? 'Он напишет тебе в личку.'
-        : 'Но у вас обоих скрыт профиль в Telegram, и открыть чат не получается. Задай себе имя пользователя (Настройки Telegram → Имя пользователя) и снова нажми «Написать» в его профиле.');
+      const text = reachable ? `${head} Скорее всего, он уже пишет тебе в личку.` : `${head} У тебя скрыт профиль в Telegram, поэтому он не может открыть с тобой чат. Напиши ему первым: нажми «Написать».`;
+      const fallback = `👋 ${name(user)} хочет связаться с тобой${about}. ` + (reachable
+        ? 'У него скрыт профиль в Telegram, поэтому ссылки на чат нет: он напишет тебе сам.'
+        : 'Но у вас обоих скрыт профиль в Telegram, поэтому открыть чат отсюда не получится.');
       await notifyWithChat(target.id, user, text, fallback, `user/${user.id}`, 'Профиль');
     }
     if (target.username) return { link: `https://t.me/${target.username}` };
-    return { sent_to_bot: true, reachable };
+    return reachable ? { sent_to_bot: true } : { unreachable: true };
   });
 
   route('POST', '/api/reviews', ({ user, body }) => {

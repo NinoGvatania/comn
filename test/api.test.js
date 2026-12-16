@@ -14,7 +14,7 @@ const config = {
 };
 
 // stars: транзакции бота для getStarTransactions (массив в том порядке, в каком их отдаёт Telegram)
-function setup({ cfg = config, stars = null, rejectSafe } = {}) {
+function setup({ cfg = config, stars = null, rejectSafe, chats = {} } = {}) {
   const db = openDb(':memory:');
   const sent = [];
   const bot = {
@@ -24,7 +24,11 @@ function setup({ cfg = config, stars = null, rejectSafe } = {}) {
       if (method === 'getStarTransactions' && stars) return { transactions: stars.slice(body.offset || 0, (body.offset || 0) + (body.limit || 100)) };
       return true;
     },
-    async safe(method, body) { sent.push({ method, body }); return rejectSafe?.(method, body) ? null : true; },
+    async safe(method, body) {
+      sent.push({ method, body });
+      if (method === 'getChat') return chats[body.chat_id] || true;
+      return rejectSafe?.(method, body) ? null : true;
+    },
   };
   const log = { warn() {}, error(e) { console.error(e); } };
   const app = createApp({ db, bot, config: cfg, log });
@@ -134,13 +138,12 @@ test('полный сценарий: запрос → отклик → конт�
     sent.length = 0;
     r = await customer('POST', '/api/contact', { user_id: 20, request_id: reqId });
     assert.equal(r.data.sent_to_bot, true);
-    assert.equal(r.data.reachable, true);
-    const toCustomer = sent.find((m) => m.body.chat_id === 10);
+    const toCustomer = sent.find((m) => m.method === 'sendMessage' && m.body.chat_id === 10);
     assert.match(toCustomer.body.text, /tg:\/\/user\?id=20/);
     assert.deepEqual(toCustomer.body.reply_markup.inline_keyboard[0], [{ text: '✉️ Написать', url: 'tg://user?id=20' }]);
-    const toExec = sent.find((m) => m.body.chat_id === 20);
-    assert.match(toExec.body.text, /href="https:\/\/t\.me\/masha"/, 'у кого есть юзернейм, ссылка через t.me');
-    assert.deepEqual(toExec.body.reply_markup.inline_keyboard[0], [{ text: '✉️ Написать', url: 'https://t.me/masha' }]);
+    const toExec = sent.find((m) => m.method === 'sendMessage' && m.body.chat_id === 20);
+    assert.match(toExec.body.text, /href="tg:\/\/user\?id=10"/, 'сначала ссылка по id');
+    assert.deepEqual(toExec.body.reply_markup.inline_keyboard[0], [{ text: '✉️ Написать', url: 'tg://user?id=10' }]);
     r = await exec('POST', '/api/contact', { user_id: 10 });
     assert.equal(r.data.link, 'https://t.me/masha');
 
@@ -506,35 +509,49 @@ test('лента запросов: запросы заказчиков с хор
   }
 });
 
-test('контакт: у человека без юзернейма закрыт профиль, просим написать первым', async () => {
-  // Telegram отклоняет кнопки tg://user?id для пользователей с закрытой ссылкой на аккаунт
-  const blocked = new Set(['tg://user?id=31', 'tg://user?id=32']);
-  const { sent, server, port } = await setup({ rejectSafe: (m, b) => (b.reply_markup?.inline_keyboard || []).flat().some((x) => blocked.has(x.url)) });
+test('контакт: id, если приватность позволяет, иначе юзернейм, иначе предупреждение', async () => {
+  const chats = {
+    30: { id: 30, has_private_forwards: true, username: 'anya' },
+    31: { id: 31, has_private_forwards: true },
+    32: { id: 32, has_private_forwards: true },
+    33: { id: 33 },
+  };
+  const { sent, server, port } = await setup({ chats });
+  const lastTo = (id) => sent.filter((m) => m.method === 'sendMessage' && m.body.chat_id === id).at(-1);
+  const btn = (m) => m.body.reply_markup.inline_keyboard[0][0].url;
   try {
     const a = client(port, { id: 30, first_name: 'Аня', username: 'anya' });
     const b = client(port, { id: 31, first_name: 'Боря' });
     const c = client(port, { id: 32, first_name: 'Вера' });
-    await a('GET', '/api/me'); await b('GET', '/api/me'); await c('GET', '/api/me');
+    const d = client(port, { id: 33, first_name: 'Гоша' });
+    for (const x of [a, b, c, d]) await x('GET', '/api/me');
 
+    // Скрытый профиль без юзернейма: ссылки нет, Аню предупреждаем, Борю просим написать первым
     sent.length = 0;
     let r = await a('POST', '/api/contact', { user_id: 31 });
-    assert.deepEqual(r.data, { sent_to_bot: true, reachable: false });
-    const toA = sent.filter((m) => m.body.chat_id === 30).at(-1);
-    assert.match(toA.body.text, /напишет тебе первым/);
-    assert.doesNotMatch(toA.body.text, /tg:\/\//);
-    const toB = sent.filter((m) => m.body.chat_id === 31);
-    assert.equal(toB.length, 1);
-    assert.match(toB[0].body.text, /напиши ему первым/);
-    assert.deepEqual(toB[0].body.reply_markup.inline_keyboard[0], [{ text: '✉️ Написать', url: 'https://t.me/anya' }]);
+    assert.deepEqual(r.data, { unreachable: true });
+    assert.match(lastTo(30).body.text, /напишет тебе первым/);
+    assert.doesNotMatch(lastTo(30).body.text, /tg:\/\//);
+    assert.match(lastTo(31).body.text, /Напиши ему первым/);
+    assert.equal(btn(lastTo(31)), 'https://t.me/anya', 'у Ани профиль скрыт, но есть юзернейм');
+    assert.equal((await a('GET', '/api/users/31')).data.user.can_open_chat, false);
+    assert.equal((await b('GET', '/api/users/30')).data.user.can_open_chat, true);
 
-    // У обоих нет юзернейма и закрыт профиль: подсказываем завести юзернейм
+    // Скрыт у обоих: ссылок нет никому
     sent.length = 0;
     r = await c('POST', '/api/contact', { user_id: 31 });
-    assert.equal(r.data.reachable, false);
-    assert.match(sent.find((m) => m.body.chat_id === 32 && /нельзя/.test(m.body.text)).body.text, /Имя пользователя/);
-    const toB2 = sent.filter((m) => m.body.chat_id === 31).at(-1);
-    assert.match(toB2.body.text, /Имя пользователя/);
-    assert.doesNotMatch(toB2.body.text, /tg:\/\//);
+    assert.deepEqual(r.data, { unreachable: true });
+    assert.match(lastTo(31).body.text, /у вас обоих скрыт профиль/);
+    assert.ok(!sent.some((m) => /tg:\/\//.test(JSON.stringify(m.body))));
+
+    // Открытый профиль без юзернейма: ссылка по id в бота
+    sent.length = 0;
+    r = await a('POST', '/api/contact', { user_id: 33 });
+    assert.deepEqual(r.data, { sent_to_bot: true });
+    assert.equal(btn(lastTo(30)), 'tg://user?id=33');
+    r = await d('POST', '/api/contact', { user_id: 30 });
+    assert.equal(r.data.link, 'https://t.me/anya');
+    assert.equal(btn(lastTo(30)), 'tg://user?id=33');
   } finally {
     server.close();
   }
