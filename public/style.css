@@ -65,6 +65,7 @@ html.dark {
 html[data-screen="executors"] { --b1: var(--c-red); --b2: var(--c-sky); --b3: var(--c-orange); }
 html[data-screen="profile"], html[data-screen="user"], html[data-screen="payments"] { --b1: var(--c-indigo); --b2: var(--c-pink); --b3: var(--c-sky); }
 html[data-screen="welcome"] { --b1: var(--c-orange); --b2: var(--c-sky); --b3: var(--c-indigo); }
+html[data-screen="earn"] { --b1: var(--c-orange); --b2: var(--c-indigo); --b3: var(--c-pink); }
 
 * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
 html { background: var(--bg); }
@@ -311,3 +312,21 @@ textarea { resize: vertical; min-height: 110px; }
 .profile-head { position: relative; }
 .fav-corner { position: absolute; top: 8px; right: 8px; }
 .fav-corner .fav-btn { width: 44px; height: 44px; margin: 0; }
+
+/* Звёзды за друзей (партнёрская программа Telegram) */
+.earn-hero { position: relative; overflow: hidden; border-radius: 28px; padding: 20px 20px 18px; color: var(--c-ink);
+  background: var(--grain), radial-gradient(80% 70% at 100% 100%, var(--c-indigo), transparent 70%), radial-gradient(60% 60% at 0% 110%, var(--c-sky), transparent 70%), linear-gradient(160deg, var(--c-orange) 35%, #ffb347);
+  background-blend-mode: soft-light, normal, normal, normal; box-shadow: 0 20px 44px -24px rgba(255, 120, 20, .7); }
+.earn-big { font: 700 58px/1 var(--display); letter-spacing: -.01em; }
+.earn-lead { font-size: 16px; font-weight: 600; line-height: 1.3; margin-top: 8px; max-width: 300px; }
+.earn-ex { display: inline-block; margin-top: 16px; font: 600 12.5px/1.2 var(--display); padding: 9px 14px; border-radius: 999px; background: var(--c-ink); color: #fff; }
+.steps { padding: 4px 16px; }
+.step { display: flex; gap: 12px; padding: 14px 0; }
+.step + .step { border-top: 1px solid var(--line); }
+.step-n { flex: none; width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center; font: 700 13px/1 var(--display); background: var(--c-ink); color: #fff; }
+html.dark .step-n { background: #fff; color: var(--c-ink); }
+.step .sub { margin: 4px 0 10px; }
+.step input { margin-bottom: 8px; font-size: 14px; }
+.earn-rules p { margin: 0; }
+.earn-rules p + p { margin-top: 8px; }
+.earn-card .badge { font-size: 12px; }
