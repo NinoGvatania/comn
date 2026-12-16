@@ -173,21 +173,24 @@ html.dark .badge.lvl-headman { background: #4d4012; color: #ffe27a; }
 html.dark .badge.lvl-postgrad { background: #173f2e; color: #bdf0d6; }
 html.dark .badge.lvl-professor { background: #2b2a66; color: #d9d8ff; }
 
-/* Ректор: кольцо и лучи вокруг аватарки */
-.rector-aura { position: relative; width: 104px; height: 104px; margin: 34px auto 16px; }
-.profile-head .rector-aura .avatar { margin: 0; position: relative; z-index: 2; box-shadow: 0 0 0 4px var(--bg); }
-.rector-aura .ring {
+/* Оформление аватарки в профиле по лиге */
+.league-ava { position: relative; width: 104px; height: 104px; margin: 30px auto 28px; }
+.profile-head .league-ava .avatar { margin: 0; position: relative; z-index: 2; }
+.league-ava .decor { position: absolute; inset: -40px; width: 184px; height: 184px; pointer-events: none; overflow: visible; }
+.league-ava .decor.back { z-index: 1; }
+.league-ava .decor.front { z-index: 3; filter: drop-shadow(0 6px 10px rgba(0, 0, 0, .18)); }
+.league-ava.lvl-postgrad .decor { animation: orbit-wobble 6s ease-in-out infinite; }
+.league-ava.lvl-rector .decor.front { animation: crown-sway 5s ease-in-out infinite; transform-origin: 70% 25%; }
+.league-ava.lvl-rector .avatar { box-shadow: 0 0 0 4px var(--bg); }
+.league-ava .ring {
   position: absolute; inset: -8px; border-radius: 50%; z-index: 1;
   background: conic-gradient(from 0deg, var(--c-orange), var(--c-red), var(--c-indigo), var(--c-sky), var(--c-orange));
   animation: rector-spin 9s linear infinite;
   box-shadow: 0 0 36px -4px rgba(255, 110, 40, .6);
 }
-.rector-aura .rays { position: absolute; left: 50%; top: -40px; width: 168px; z-index: 0; overflow: visible;
-  transform: translateX(-50%); transform-origin: 50% 100%; animation: rector-glow 3.2s ease-in-out infinite; }
-.rector-aura .rays rect { fill: var(--c-orange); }
-.rector-aura .rays rect:nth-child(even) { fill: var(--c-red); }
 @keyframes rector-spin { to { transform: rotate(1turn); } }
-@keyframes rector-glow { 0%, 100% { opacity: .8; transform: translateX(-50%) scale(.97); } 50% { opacity: 1; transform: translateX(-50%) scale(1.04); } }
+@keyframes crown-sway { 0%, 100% { transform: rotate(0deg); } 50% { transform: rotate(-3deg); } }
+@keyframes orbit-wobble { 0%, 100% { transform: rotate(0deg); } 50% { transform: rotate(6deg); } }
 .profile-head.is-rector .name {
   background: linear-gradient(100deg, var(--c-orange), var(--c-red) 50%, var(--c-indigo));
   -webkit-background-clip: text; background-clip: text; color: transparent;
@@ -201,7 +204,7 @@ html.dark .badge.lvl-professor { background: #2b2a66; color: #d9d8ff; }
   background: radial-gradient(90% 120% at 100% 0%, color-mix(in srgb, var(--c-orange) 40%, transparent), transparent 60%),
     radial-gradient(70% 100% at 0% 100%, color-mix(in srgb, var(--c-indigo) 30%, transparent), transparent 60%);
 }
-@media (prefers-reduced-motion: reduce) { .rector-aura .ring, .rector-aura .rays, .badge.lvl-rector::after { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .league-ava .ring, .league-ava .decor, .badge.lvl-rector::after { animation: none; } }
 .level-card details summary { cursor: pointer; }
 .badge.grey { background: var(--line); color: var(--hint); }
 

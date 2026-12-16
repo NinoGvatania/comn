@@ -40,10 +40,37 @@ const LEAGUE_ICONS = {
 };
 const leagueIcon = (key) => `<svg class="lvl-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${LEAGUE_ICONS[key] || ''}</svg>`;
 const leagueBadge = (l, all = false) => (l && (all || l.rank > 0) ? `<span class="badge lvl lvl-${l.key}">${leagueIcon(l.key)}${esc(l.title)}</span>` : '');
-// Оформление аватарки Ректора: вращающееся кольцо из градиента и лучи над головой, как у солнца с постеров
-const rectorAura = (html) => `<div class="rector-aura"><svg class="rays" viewBox="0 0 160 70" aria-hidden="true">${[-60, -38, -18, 0, 18, 38, 60]
-  .map((a, i) => `<rect x="${i % 2 ? 77.5 : 76}" y="${i % 2 ? 14 : 4}" width="${i % 2 ? 5 : 8}" height="${i % 2 ? 14 : 22}" rx="${i % 2 ? 2.5 : 4}" transform="rotate(${a} 80 78)"/>`)
-  .join('')}</svg><div class="ring"></div>${html}</div>`;
+// Оформление аватарки в профиле по лиге: нарисованные аксессуары поверх аватарки.
+// Система координат 184×184, аватарка — круг с центром (92, 92) и радиусом 52.
+const INK = 'stroke="#16161d" stroke-width="2.6" stroke-linejoin="round" stroke-linecap="round"';
+const ORBIT = 'transform="rotate(-22 92 92)"';
+const AVA_DECOR = {
+  applicant: {
+    front: `<g transform="translate(140 138) rotate(-38)"><rect x="-34" y="-7" width="56" height="14" rx="2" fill="#ffd84d" ${INK}/><path d="M22 -7 L38 0 L22 7 Z" fill="#f3d2b0" ${INK}/><path d="M33 -2 L38 0 L33 2 Z" fill="#16161d"/><rect x="-42" y="-7" width="9" height="14" rx="3" fill="#f7b9b2" ${INK}/><path d="M-33 -7 v14 M-29 -7 v14" ${INK}/></g>`,
+  },
+  student: {
+    front: `<g transform="translate(46 146) rotate(-9)"><rect x="-28" y="2" width="56" height="13" rx="3" fill="#5d5cf2" ${INK}/><rect x="-24" y="-12" width="50" height="13" rx="3" fill="#ff9a1a" ${INK}/><path d="M-20 -6 h40 M-24 8 h44" stroke="#fff" stroke-width="2" opacity=".7"/></g>`,
+  },
+  headman: {
+    front: `<g transform="translate(140 134)"><path d="M-9 8 L-15 34 L-7 29 L-3 37 L1 12 Z" fill="#ff5220" ${INK}/><path d="M9 8 L15 34 L7 29 L3 37 L-1 12 Z" fill="#5d5cf2" ${INK}/><path d="M0 -19 L5.6 -7.7 L18 -5.9 L9 2.9 L11.1 15.3 L0 9.4 L-11.1 15.3 L-9 2.9 L-18 -5.9 L-5.6 -7.7 Z" fill="#ffd84d" ${INK}/></g>`,
+  },
+  postgrad: {
+    back: `<g ${ORBIT}><ellipse cx="92" cy="92" rx="80" ry="24" fill="none" stroke="#5d5cf2" stroke-width="4"/></g>`,
+    front: `<defs><clipPath id="orb-front"><rect x="0" y="92" width="184" height="92"/></clipPath></defs><g ${ORBIT}><ellipse cx="92" cy="92" rx="80" ry="24" fill="none" stroke="#5d5cf2" stroke-width="4" clip-path="url(#orb-front)"/><circle cx="40" cy="110" r="8" fill="#d4f05a" ${INK}/><circle cx="160" cy="80" r="5" fill="#ff9a1a" ${INK}/></g>`,
+  },
+  professor: {
+    front: `<g transform="translate(96 44) rotate(-12)"><path d="M-26 4 v16 q26 12 52 0 v-16" fill="#26263a" ${INK}/><path d="M-50 0 L0 -20 L50 0 L0 20 Z" fill="#33334d" ${INK}/><path d="M-30 -2 L0 -14 L20 -6" stroke="#5d5cf2" stroke-width="3" fill="none" opacity=".9"/><circle cx="0" cy="0" r="4" fill="#ff9a1a" ${INK}/><path d="M0 0 L40 4 L42 28" fill="none" stroke="#ff9a1a" stroke-width="3" stroke-linecap="round"/><path d="M37 26 h10 l-2 14 h-6 Z" fill="#ff9a1a" ${INK}/></g>`,
+  },
+  rector: {
+    front: `<defs><linearGradient id="crown-g" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffd84d"/><stop offset="1" stop-color="#ff9a1a"/></linearGradient></defs><g transform="translate(124 50) rotate(32)"><path d="M-34 16 L-38 -14 L-18 2 L0 -26 L18 2 L38 -14 L34 16 Z" fill="url(#crown-g)" ${INK}/><path d="M-34 16 h68 v10 q-34 7 -68 0 Z" fill="#ff5220" ${INK}/><circle cx="-38" cy="-16" r="4.5" fill="#5d5cf2" ${INK}/><circle cx="0" cy="-28" r="5" fill="#ff5220" ${INK}/><circle cx="38" cy="-16" r="4.5" fill="#5d5cf2" ${INK}/><circle cx="-14" cy="21" r="3" fill="#d4f05a"/><circle cx="0" cy="21.5" r="3" fill="#a9cde4"/><circle cx="14" cy="21" r="3" fill="#d4f05a"/><path d="M-26 6 L-24 -2" stroke="#fff" stroke-width="3" stroke-linecap="round" opacity=".7"/></g>`,
+  },
+};
+const leagueAvatar = (u, l) => {
+  const d = l && AVA_DECOR[l.key];
+  if (!d) return avatar(u, 'lg');
+  const svg = (part, cls) => (part ? `<svg class="decor ${cls}" viewBox="0 0 184 184" aria-hidden="true">${part}</svg>` : '');
+  return `<div class="league-ava lvl-${l.key}">${svg(d.back, 'back')}${l.key === 'rector' ? '<div class="ring"></div>' : ''}${avatar(u, 'lg')}${svg(d.front, 'front')}</div>`;
+};
 const leagueCard = (l) => {
   if (!l) return '';
   const pts = (n) => `${n} ${plural(n, 'очко', 'очка', 'очков')}`;
@@ -905,7 +932,7 @@ async function renderUser([, id, review], alive) {
           .join('')
       : `<div class="card sub">Отзывов ${role === 'executor' ? 'об исполнителе' : 'о заказчике'} пока нет</div>`;
   $app.innerHTML = `
-    <div class="profile-head${d.league?.key === 'rector' ? ' is-rector' : ''}">${d.league?.key === 'rector' ? rectorAura(avatar(u, 'lg')) : avatar(u, 'lg')}<div class="name">${esc(u.name)}</div>
+    <div class="profile-head${d.league?.key === 'rector' ? ' is-rector' : ''}">${leagueAvatar(u, d.league)}<div class="name">${esc(u.name)}</div>
       ${u.username ? `<div class="sub">@${esc(u.username)}</div>` : ''}
       <div class="chips" style="margin-top:6px;justify-content:center">${ex?.is_bumped ? '<span class="badge top">🔥 Топ</span>' : ''}${ex ? '<span class="badge">Исполнитель</span>' : ''}${leagueBadge(d.league)}</div>
       ${ex && !d.is_me ? `<div class="fav-corner">${favBtn('executor', u.id, d.is_favorite)}</div>` : ''}</div>
@@ -955,7 +982,7 @@ async function renderProfile(_, alive) {
       </div></div>`;
   }
   $app.innerHTML = `
-    <div class="profile-head${me.league?.key === 'rector' ? ' is-rector' : ''}">${me.league?.key === 'rector' ? rectorAura(avatar(u, 'lg')) : avatar(u, 'lg')}<div class="name">${esc(u.name)}</div>${u.username ? `<div class="sub">@${esc(u.username)}</div>` : ''}${u.university ? `<div class="sub">${esc(u.university)}</div>` : ''}</div>
+    <div class="profile-head${me.league?.key === 'rector' ? ' is-rector' : ''}">${leagueAvatar(u, me.league)}<div class="name">${esc(u.name)}</div>${u.username ? `<div class="sub">@${esc(u.username)}</div>` : ''}${u.university ? `<div class="sub">${esc(u.university)}</div>` : ''}</div>
     ${!u.has_username ? '<div class="warn" style="margin:10px 0">У тебя нет юзернейма в Telegram, поэтому тебе неудобно писать. Задай его: Настройки → Имя пользователя.</div>' : ''}
     <div class="stat-row" style="margin:12px 0">
       <div class="stat tap" data-href="user/${u.id}"><div class="num">${me.ratings.executor.avg ?? '—'}</div><div class="lbl">рейтинг исполнителя · ${me.ratings.executor.count}</div></div>
