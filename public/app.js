@@ -371,7 +371,7 @@ async function renderRequests(_, alive) {
   const seg = state.reqSeg;
   const f = state.feedFilters;
   const qs = new URLSearchParams({ scope: seg, ...(seg === 'feed' ? Object.fromEntries(Object.entries(f).filter(([, v]) => v)) : {}) });
-  $app.innerHTML = `<h1>Запросы</h1>
+  $app.innerHTML = `
     <div class="seg"><button data-seg="feed">Лента</button><button data-seg="mine">Мои запросы</button><button data-seg="responded">Мои отклики</button></div>
     ${seg === 'feed' ? `<div class="chips" style="margin-bottom:12px">
        <button class="chip ${f.university ? 'on' : ''}" data-f="university">${esc(f.university || 'Все вузы')} ▾</button>
@@ -580,7 +580,7 @@ async function renderExecutors(_, alive) {
   const me = state.me;
   const f = state.execFilters;
   const active = ['university', 'subject', 'work_type', 'min_rating'].filter((k) => f[k]).length;
-  $app.innerHTML = `<h1>Исполнители</h1>
+  $app.innerHTML = `
     <div class="search"><input type="search" placeholder="Поиск по имени, предмету" value="${esc(state.execQuery)}" data-q />
     <button class="icon-btn" data-filters><svg viewBox="0 0 24 24"><path d="M4 6h16M7 12h10M10 18h4"/></svg>${active ? '<span class="dot"></span>' : ''}</button></div>
     ${active ? `<div class="chips" style="margin-bottom:12px">${['university', 'subject', 'work_type'].filter((k) => f[k]).map((k) => `<button class="chip on" data-clear="${k}">${esc(f[k])} ✕</button>`).join('')}${f.min_rating ? '<button class="chip on" data-clear="min_rating">★ 4+ ✕</button>' : ''}</div>` : ''}
