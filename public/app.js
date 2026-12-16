@@ -29,16 +29,30 @@ const avatar = (u, cls = '') => {
 };
 const stars = (n) => `<span class="stars">${'★'.repeat(Math.round(n))}${'☆'.repeat(5 - Math.round(n))}</span>`;
 // Лига исполнителя. Абитуриента (стартовую) в списках не показываем, чтобы не шуметь
-const leagueBadge = (l, all = false) => (l && (all || l.rank > 0) ? `<span class="badge lvl lvl-${l.key}">${l.emoji} ${esc(l.title)}</span>` : '');
+// Нарисованные значки лиг: простые линейные глифы в один цвет, без эмодзи
+const LEAGUE_ICONS = {
+  applicant: '<path d="M6 8.5a6 6 0 0 1 12 0V20H6z"/><path d="M9 8.5V6a3 3 0 0 1 6 0v2.5"/><path d="M9 13h6"/>',
+  student: '<path d="M4 5.5c3-1 5.5-.6 8 1.2 2.5-1.8 5-2.2 8-1.2V19c-3-1-5.5-.6-8 1.2-2.5-1.8-5-2.2-8-1.2z"/><path d="M12 6.7v13.5"/>',
+  headman: '<path d="M12 3.5 14.4 9l5.6.5-4.3 3.7 1.3 5.6L12 15.9l-5 2.9 1.3-5.6L4 9.5 9.6 9z"/>',
+  postgrad: '<circle cx="12" cy="12" r="2.2"/><ellipse cx="12" cy="12" rx="9" ry="3.6"/><ellipse cx="12" cy="12" rx="9" ry="3.6" transform="rotate(60 12 12)"/><ellipse cx="12" cy="12" rx="9" ry="3.6" transform="rotate(120 12 12)"/>',
+  professor: '<path d="M2.5 9.5 12 5l9.5 4.5L12 14z"/><path d="M6.5 11.6v4.2c3.3 2.3 7.7 2.3 11 0v-4.2"/><path d="M21.5 9.5v5"/>',
+  rector: '<path d="M6.5 18a5.5 5.5 0 0 1 11 0z" fill="currentColor"/><path d="M12 4.5v3M5.3 7.3l2 2M18.7 7.3l-2 2M2.5 13h2.6M18.9 13h2.6M3 18h18"/>',
+};
+const leagueIcon = (key) => `<svg class="lvl-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${LEAGUE_ICONS[key] || ''}</svg>`;
+const leagueBadge = (l, all = false) => (l && (all || l.rank > 0) ? `<span class="badge lvl lvl-${l.key}">${leagueIcon(l.key)}${esc(l.title)}</span>` : '');
+// Оформление аватарки Ректора: вращающееся кольцо из градиента и лучи над головой, как у солнца с постеров
+const rectorAura = (html) => `<div class="rector-aura"><svg class="rays" viewBox="0 0 160 70" aria-hidden="true">${[-60, -38, -18, 0, 18, 38, 60]
+  .map((a, i) => `<rect x="${i % 2 ? 77.5 : 76}" y="${i % 2 ? 14 : 4}" width="${i % 2 ? 5 : 8}" height="${i % 2 ? 14 : 22}" rx="${i % 2 ? 2.5 : 4}" transform="rotate(${a} 80 78)"/>`)
+  .join('')}</svg><div class="ring"></div>${html}</div>`;
 const leagueCard = (l) => {
   if (!l) return '';
   const pts = (n) => `${n} ${plural(n, 'очко', 'очка', 'очков')}`;
   const next = !l.next
     ? `Ты в топ-10 своего вуза. Удержи место до конца сезона.`
     : l.next.need_top
-      ? `До ${l.next.emoji} ${esc(l.next.title)}: ${l.next.need_points ? `ещё ${pts(l.next.need_points)} и ` : ''}войти в топ-${l.next.need_top} вуза.`
-      : `До ${l.next.emoji} ${esc(l.next.title)}: ещё ${pts(l.next.need_points)}.`;
-  return `<div class="card level-card">
+      ? `До ${esc(l.next.title)}: ${l.next.need_points ? `ещё ${pts(l.next.need_points)} и ` : ''}войти в топ-${l.next.need_top} вуза.`
+      : `До ${esc(l.next.title)}: ещё ${pts(l.next.need_points)}.`;
+  return `<div class="card level-card${l.key === 'rector' ? ' is-rector' : ''}">
     <div class="row between"><span class="sub">Лига исполнителя</span>${leagueBadge(l, true)}</div>
     <div class="row" style="gap:16px;margin-top:10px">
       <div><div class="title" style="font-size:22px">${l.points}</div><div class="sub">${plural(l.points, 'очко', 'очка', 'очков')} в сезоне</div></div>
@@ -47,7 +61,7 @@ const leagueCard = (l) => {
     <div style="margin-top:10px">${next}</div>
     <details style="margin-top:8px"><summary class="sub">Как это работает</summary><div class="sub" style="margin-top:6px">
       +3 очка за каждого нового человека, который нажал «Написать» в этом сезоне.<br>+5 за отзыв на 5★, −5 за отзыв на 1–2★.<br>
-      Лиги: 🎒 Абитуриент, 📚 Студент (15), 📋 Староста (40), 🔬 Аспирант (80), 🎓 Профессор (150). 👑 Ректор: топ-10 вуза среди Профессоров.<br>
+      Лиги: Абитуриент, Студент (15), Староста (40), Аспирант (80), Профессор (150). Ректор: топ-10 вуза среди Профессоров.<br>
       Сезон: ${esc(l.season.title)}, до ${fmtDate(l.season.ends_at - 1)}. В новом сезоне очки обнуляются, а лига опускается на одну.
     </div></details>
   </div>`;
@@ -795,7 +809,7 @@ async function renderRequest([, id], alive) {
 
 const executorCard = (x) => `
   <div class="card tap" data-href="user/${x.user.id}">
-    <div class="row">${avatar(x.user)}<div class="grow"><div class="title ellipsis">${esc(x.user.name)}</div>${ratingLine(x.rating, 'новый исполнитель')}</div>${leagueBadge(x.league)}${x.executor.is_bumped ? '<span class="badge top">🔥 Топ</span>' : ''}${x.is_favorite !== undefined && x.user.id !== state.me.user.id ? favBtn('executor', x.user.id, x.is_favorite) : ''}</div>
+    <div class="row">${x.league?.key === 'rector' ? `<div class="rector-mini">${avatar(x.user)}</div>` : avatar(x.user)}<div class="grow"><div class="title ellipsis">${esc(x.user.name)}</div>${ratingLine(x.rating, 'новый исполнитель')}</div>${leagueBadge(x.league)}${x.executor.is_bumped ? '<span class="badge top">🔥 Топ</span>' : ''}${x.is_favorite !== undefined && x.user.id !== state.me.user.id ? favBtn('executor', x.user.id, x.is_favorite) : ''}</div>
     <div class="sub" style="margin:8px 0">${esc(x.executor.university)}</div>
     <div class="chips">${x.executor.subjects.slice(0, 6).map((s) => `<span class="chip">${esc(s)}</span>`).join('')}${x.executor.subjects.length > 6 ? `<span class="chip">+${x.executor.subjects.length - 6}</span>` : ''}</div>
     ${x.executor.about ? `<div class="sub" style="margin-top:8px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden">${esc(x.executor.about)}</div>` : ''}
@@ -891,7 +905,7 @@ async function renderUser([, id, review], alive) {
           .join('')
       : `<div class="card sub">Отзывов ${role === 'executor' ? 'об исполнителе' : 'о заказчике'} пока нет</div>`;
   $app.innerHTML = `
-    <div class="profile-head">${avatar(u, 'lg')}<div class="name">${esc(u.name)}</div>
+    <div class="profile-head${d.league?.key === 'rector' ? ' is-rector' : ''}">${d.league?.key === 'rector' ? rectorAura(avatar(u, 'lg')) : avatar(u, 'lg')}<div class="name">${esc(u.name)}</div>
       ${u.username ? `<div class="sub">@${esc(u.username)}</div>` : ''}
       <div class="chips" style="margin-top:6px;justify-content:center">${ex?.is_bumped ? '<span class="badge top">🔥 Топ</span>' : ''}${ex ? '<span class="badge">Исполнитель</span>' : ''}${leagueBadge(d.league)}</div>
       ${ex && !d.is_me ? `<div class="fav-corner">${favBtn('executor', u.id, d.is_favorite)}</div>` : ''}</div>
@@ -941,7 +955,7 @@ async function renderProfile(_, alive) {
       </div></div>`;
   }
   $app.innerHTML = `
-    <div class="profile-head">${avatar(u, 'lg')}<div class="name">${esc(u.name)}</div>${u.username ? `<div class="sub">@${esc(u.username)}</div>` : ''}${u.university ? `<div class="sub">${esc(u.university)}</div>` : ''}</div>
+    <div class="profile-head${me.league?.key === 'rector' ? ' is-rector' : ''}">${me.league?.key === 'rector' ? rectorAura(avatar(u, 'lg')) : avatar(u, 'lg')}<div class="name">${esc(u.name)}</div>${u.username ? `<div class="sub">@${esc(u.username)}</div>` : ''}${u.university ? `<div class="sub">${esc(u.university)}</div>` : ''}</div>
     ${!u.has_username ? '<div class="warn" style="margin:10px 0">У тебя нет юзернейма в Telegram, поэтому тебе неудобно писать. Задай его: Настройки → Имя пользователя.</div>' : ''}
     <div class="stat-row" style="margin:12px 0">
       <div class="stat tap" data-href="user/${u.id}"><div class="num">${me.ratings.executor.avg ?? '—'}</div><div class="lbl">рейтинг исполнителя · ${me.ratings.executor.count}</div></div>

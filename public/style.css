@@ -149,13 +149,59 @@ button.chip { cursor: pointer; padding: 7px 13px; }
 .badge.top { background: var(--c-orange); color: var(--c-ink); }
 .badge.ok { background: var(--c-lime); color: var(--c-ink); }
 .badge.mine { background: var(--c-orange); color: var(--c-ink); }
-.badge.lvl { background: var(--line); color: var(--text); text-transform: none; }
-.badge.lvl-applicant { background: #e9c9a6; color: var(--c-ink); }
-.badge.lvl-student { background: #dfe3ea; color: var(--c-ink); }
-.badge.lvl-headman { background: #ffd84d; color: var(--c-ink); }
-.badge.lvl-postgrad { background: #b9e6e0; color: var(--c-ink); }
-.badge.lvl-professor { background: #9fd3ff; color: var(--c-ink); }
-.badge.lvl-rector { background: var(--c-indigo); color: #fff; }
+.badge.lvl { background: var(--line); color: var(--text); text-transform: none; display: inline-flex; align-items: center; gap: 5px; }
+.lvl-ico { width: 14px; height: 14px; flex: none; margin-left: -2px; }
+.badge.lvl-applicant { background: #f1dcc4; color: #6b3f12; }
+.badge.lvl-student { background: #d8e6f2; color: #23466a; }
+.badge.lvl-headman { background: #ffe27a; color: #5c4300; }
+.badge.lvl-postgrad { background: #c7ecd9; color: #135a3a; }
+.badge.lvl-professor { background: #d9d8ff; color: #2e2c9e; }
+.badge.lvl-rector {
+  color: #fff; position: relative; overflow: hidden;
+  background: linear-gradient(115deg, var(--c-orange), var(--c-red) 45%, var(--c-indigo));
+  box-shadow: 0 4px 14px -4px rgba(255, 82, 32, .55);
+}
+.badge.lvl-rector::after {
+  content: ''; position: absolute; inset: 0; transform: translateX(-120%);
+  background: linear-gradient(100deg, transparent 30%, rgba(255, 255, 255, .55) 50%, transparent 70%);
+  animation: lvl-shine 3.6s ease-in-out infinite;
+}
+@keyframes lvl-shine { 0%, 55% { transform: translateX(-120%); } 85%, 100% { transform: translateX(120%); } }
+html.dark .badge.lvl-applicant { background: #4a3522; color: #f6d9b8; }
+html.dark .badge.lvl-student { background: #22364a; color: #cfe3f6; }
+html.dark .badge.lvl-headman { background: #4d4012; color: #ffe27a; }
+html.dark .badge.lvl-postgrad { background: #173f2e; color: #bdf0d6; }
+html.dark .badge.lvl-professor { background: #2b2a66; color: #d9d8ff; }
+
+/* Ректор: кольцо и лучи вокруг аватарки */
+.rector-aura { position: relative; width: 104px; height: 104px; margin: 34px auto 16px; }
+.profile-head .rector-aura .avatar { margin: 0; position: relative; z-index: 2; box-shadow: 0 0 0 4px var(--bg); }
+.rector-aura .ring {
+  position: absolute; inset: -8px; border-radius: 50%; z-index: 1;
+  background: conic-gradient(from 0deg, var(--c-orange), var(--c-red), var(--c-indigo), var(--c-sky), var(--c-orange));
+  animation: rector-spin 9s linear infinite;
+  box-shadow: 0 0 36px -4px rgba(255, 110, 40, .6);
+}
+.rector-aura .rays { position: absolute; left: 50%; top: -40px; width: 168px; z-index: 0; overflow: visible;
+  transform: translateX(-50%); transform-origin: 50% 100%; animation: rector-glow 3.2s ease-in-out infinite; }
+.rector-aura .rays rect { fill: var(--c-orange); }
+.rector-aura .rays rect:nth-child(even) { fill: var(--c-red); }
+@keyframes rector-spin { to { transform: rotate(1turn); } }
+@keyframes rector-glow { 0%, 100% { opacity: .8; transform: translateX(-50%) scale(.97); } 50% { opacity: 1; transform: translateX(-50%) scale(1.04); } }
+.profile-head.is-rector .name {
+  background: linear-gradient(100deg, var(--c-orange), var(--c-red) 50%, var(--c-indigo));
+  -webkit-background-clip: text; background-clip: text; color: transparent;
+}
+.rector-mini { border-radius: 50%; padding: 3px; box-shadow: 0 0 14px -3px rgba(255, 110, 40, .6); flex: none; display: flex;
+  background: conic-gradient(var(--c-orange), var(--c-red), var(--c-indigo), var(--c-orange)); }
+.rector-mini .avatar { box-shadow: 0 0 0 2px var(--bg); }
+.level-card.is-rector { position: relative; overflow: hidden; isolation: isolate; }
+.level-card.is-rector::before {
+  content: ''; position: absolute; inset: 0; z-index: -1;
+  background: radial-gradient(90% 120% at 100% 0%, color-mix(in srgb, var(--c-orange) 40%, transparent), transparent 60%),
+    radial-gradient(70% 100% at 0% 100%, color-mix(in srgb, var(--c-indigo) 30%, transparent), transparent 60%);
+}
+@media (prefers-reduced-motion: reduce) { .rector-aura .ring, .rector-aura .rays, .badge.lvl-rector::after { animation: none; } }
 .level-card details summary { cursor: pointer; }
 .badge.grey { background: var(--line); color: var(--hint); }
 
