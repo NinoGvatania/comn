@@ -334,7 +334,10 @@ test('статика отдаётся, выход за пределы public з�
   try {
     let res = await fetch(`http://127.0.0.1:${port}/`);
     assert.equal(res.status, 200);
-    assert.match(await res.text(), /Comn Course/);
+    const html = await res.text();
+    assert.match(html, /Comn Course/);
+    assert.match(html, /src="app\.js\?v=[0-9a-f]{10}"/, 'app.js с хешем против кэша Telegram');
+    assert.match(html, /href="style\.css\?v=[0-9a-f]{10}"/);
     res = await fetch(`http://127.0.0.1:${port}/..%2fsrc%2fconfig.js`);
     assert.equal(res.status, 404);
   } finally {

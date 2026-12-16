@@ -1071,7 +1071,15 @@ export function createApp({ db, bot, config, log = console }) {
       res.writeHead(404, { 'content-type': 'text/plain; charset=utf-8' });
       return res.end('Not found');
     }
-    res.writeHead(200, { 'content-type': MIME[path.extname(file)] || 'application/octet-stream', 'cache-control': rel === 'index.html' ? 'no-cache' : 'public, max-age=300' });
+    if (rel === 'index.html') {
+      // Ссылки на app.js и style.css с хешем содержимого: Telegram держит старые файлы в кэше,
+      // и после деплоя люди видели старую версию. Новый хеш = новый адрес = свежий файл.
+      const ver = (f) => crypto.createHash('sha1').update(fs.readFileSync(path.join(PUBLIC_DIR, f))).digest('hex').slice(0, 10);
+      const html = fs.readFileSync(file, 'utf8').replace(/(src|href)="(app\.js|style\.css)"/g, (_, a, f) => `${a}="${f}?v=${ver(f)}"`);
+      res.writeHead(200, { 'content-type': MIME['.html'], 'cache-control': 'no-store' });
+      return res.end(html);
+    }
+    res.writeHead(200, { 'content-type': MIME[path.extname(file)] || 'application/octet-stream', 'cache-control': 'public, max-age=300' });
     fs.createReadStream(file).pipe(res);
   };
 

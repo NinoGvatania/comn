@@ -398,12 +398,9 @@ const leftText = (until) => {
   const h = Math.floor(m / 60);
   return h < 24 ? `${h} ч${h < 10 && m % 60 ? ` ${m % 60} мин` : ''}` : `${Math.floor(h / 24)} д ${h % 24} ч`;
 };
-const promoPlate = (stars, until, rank) => `
-  <div class="promo-plate">
-    <div><div class="num">${stars} ⭐</div><div class="lbl">ставка</div></div>
-    <div><div class="num">${rank ? `${rank.place}<small> из ${rank.total}</small>` : '—'}</div><div class="lbl">место в топе</div></div>
-    <div><div class="num">${leftText(until)}</div><div class="lbl">до ${new Date(until * 1000).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' })}</div></div>
-  </div>`;
+// Компактная плашка активного продвижения: «Топ · 50 ⭐ · 1 из 2 · 23 ч»
+const promoPlate = (stars, until, rank) =>
+  `<div class="promo-pill"><b>Топ</b><span>${stars} ⭐</span>${rank ? `<span>${rank.place} из ${rank.total}</span>` : ''}<span>${leftText(until)}</span></div>`;
 
 // Ставка на продвижение: аукцион, кто поставил больше, тот выше
 async function bidSheet(product, extra = {}) {
@@ -754,7 +751,7 @@ async function renderRequest([, id], alive) {
           : '<div class="empty"><div class="em">⏳</div>Откликов пока нет. Пришлём уведомление в чат с ботом, как только кто-то откликнется.</div>'
       }</div>
       ${r.status === 'open' ? `<div class="card" style="margin-top:16px">
-        <b>${r.is_bumped ? '🔥 Запрос в топе' : 'Нужно быстрее?'}</b>
+        <b>${r.is_bumped ? 'Запрос в топе' : 'Нужно быстрее?'}</b>
         ${r.is_bumped ? promoPlate(r.bump_stars, r.bumped_until, r.bump_rank) : `<p class="sub" style="margin:6px 0 10px">Подними запрос в топ ленты, и его увидит больше исполнителей. Это аукцион: ставка от ${state.me.config.prices.bumpMinStars} ⭐, кто поставил больше, тот выше. Публикация остаётся бесплатной.</p>`}
         <button class="btn block ${r.is_bumped ? 'soft' : ''}" data-bump-req>🔥 ${r.is_bumped ? 'Поднять ставку' : 'Поднять в топ'}</button>
       </div>` : ''}
