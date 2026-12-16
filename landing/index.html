@@ -150,7 +150,7 @@
 
   <div class="hero">
     <div class="hero-copy">
-      <span class="pill">бесплатно для тех, кому нужна помощь</span>
+      <span class="pill">бесплатно для всех</span>
       <h1>Студенты <em>твоего вуза</em> помогут с&nbsp;учёбой</h1>
       <p class="lead">Сессия на носу, а тема не идёт? Опиши, с чем нужна помощь. Откликнутся старшекурсники и выпускники, которые сдавали этот предмет у тех же преподавателей.</p>
       <div class="ctas">
@@ -220,7 +220,7 @@
 <section id="faq">
   <div class="wrap">
     <h2>Вопросы</h2>
-    <details class="glass"><summary>Сколько это стоит?</summary><p>Для тех, кому нужна помощь, сервис бесплатный. Цену занятия или консультации вы обсуждаете с помощником напрямую, сервис в этом не участвует.</p></details>
+    <details class="glass"><summary>Сколько это стоит?</summary><p>Сервис бесплатный и для тех, кому нужна помощь, и для помощников: оставить запрос и разместить анкету ничего не стоит. Платно только продвижение, если хочешь поднять свой запрос или анкету в топ. Цену занятия или консультации вы обсуждаете напрямую, сервис в этом не участвует.</p></details>
     <details class="glass"><summary>Почему студенты моего вуза?</summary><p>Они проходили тот же курс, знают, как устроены экзамены у конкретных преподавателей, и могут объяснить материал так, как его будут спрашивать.</p></details>
     <details class="glass"><summary>Когда запуск?</summary><p>Мы собираем первых участников по вузам. Как только в твоём вузе наберутся помощники, пришлём ссылку в Telegram.</p></details>
     <details class="glass"><summary>Мы делаем работы за студентов?</summary><p>Нет. Сервис помогает разобраться в предмете и подготовиться к экзаменам: объяснения, разбор тем, занятия со старшекурсниками.</p></details>
@@ -275,9 +275,9 @@
         <label><input type="checkbox" name="help" value="Регулярные занятия">Регулярные занятия</label>
       </div>
     </div>
-    <div class="f"><label for="e-pay">Сколько готов платить в месяц за анкету в каталоге своего вуза</label>
-      <select id="e-pay" name="pay"><option>Только бесплатно</option><option>До 199 ₽</option><option>199–499 ₽</option><option>500–999 ₽</option><option>1 000 ₽ и больше, если будут заказы</option></select>
-      <div class="hint">Для тех, кому нужна помощь, сервис бесплатный, а помощники платят только за размещение, без процентов с заработка.</div></div>
+    <div class="f"><label for="e-pay">Сколько готов платить в месяц за продвижение анкеты в топ каталога</label>
+      <select id="e-pay" name="pay"><option>Не буду продвигать</option><option>До 199 ₽</option><option>199–499 ₽</option><option>500–999 ₽</option><option>1 000 ₽ и больше, если будут заказы</option></select>
+      <div class="hint">Анкета в каталоге бесплатная. Платить можно только за поднятие в топ, процентов с заработка нет.</div></div>
     <div class="f"><label for="e-tg">Telegram для связи</label><input id="e-tg" name="contact" required placeholder="@username"></div>
     <button class="btn btn-primary" type="submit" style="width:100%;justify-content:center">Записаться в первые помощники</button>
     <div class="err">Не получилось отправить. Попробуй ещё раз через минуту.</div>
@@ -352,7 +352,7 @@ async function submit(e){
     goal("submit_"+data.kind);
     body.innerHTML = data.kind==="client"
       ? '<div class="done"><div class="big">🙌</div><h3>Запрос принят</h3><p>Как только найдём помощника из твоего вуза, напишем в Telegram. Обычно это занимает 1–2 дня.</p></div>'
-      : '<div class="done"><div class="big">🎓</div><h3>Ты в списке первых помощников</h3><p>Напишем в Telegram, когда в твоём вузе откроется каталог. Первые помощники получат размещение бесплатно.</p></div>';
+      : '<div class="done"><div class="big">🎓</div><h3>Ты в списке первых помощников</h3><p>Напишем в Telegram, когда в твоём вузе откроется каталог. Анкета в каталоге бесплатная.</p></div>';
   }catch(err){
     btn.disabled=false; btn.textContent="Отправить ещё раз";
     form.querySelector(".err").style.display="block";
