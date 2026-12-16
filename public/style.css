@@ -280,3 +280,13 @@ textarea { resize: vertical; min-height: 110px; }
 @keyframes fade { from { opacity: 0; } }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
 [hidden] { display: none !important; }
+
+/* Избранное */
+.fav-btn { flex: none; width: 34px; height: 34px; margin: -6px -6px -6px 0; display: grid; place-items: center; border: 0; border-radius: 999px; background: transparent; color: var(--hint); cursor: pointer; transition: transform .2s cubic-bezier(.3, .7, .4, 1.6), color .2s; }
+.fav-btn svg { width: 21px; height: 21px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linejoin: round; }
+.fav-btn:active { transform: scale(.85); }
+.fav-btn.on { color: var(--c-red); }
+.fav-btn.on svg { fill: currentColor; }
+.profile-head { position: relative; }
+.fav-corner { position: absolute; top: 8px; right: 8px; }
+.fav-corner .fav-btn { width: 44px; height: 44px; margin: 0; }

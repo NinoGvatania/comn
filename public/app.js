@@ -38,6 +38,10 @@ const toast = (text) => {
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => ($toast.hidden = true), 2600);
 };
+// Избранное: кнопка-сердечко и одно делегированное нажатие на весь экран
+const HEART = '<svg viewBox="0 0 24 24"><path d="M12 20.5s-7.5-4.6-7.5-10.4A4.3 4.3 0 0 1 12 7.4a4.3 4.3 0 0 1 7.5 2.7c0 5.8-7.5 10.4-7.5 10.4Z"/></svg>';
+const favBtn = (kind, id, on) =>
+  `<button class="fav-btn ${on ? 'on' : ''}" data-fav="${kind}:${id}" aria-label="${on ? 'Убрать из избранного' : 'В избранное'}" aria-pressed="${on ? 'true' : 'false'}">${HEART}</button>`;
 const catTitle = (id) => state.me?.catalog.categories.find((c) => c.id === id)?.title || id;
 
 // ---------- API ----------
@@ -78,6 +82,8 @@ const routes = [
   [/^profile$/, renderProfile],
   [/^request\/new$/, renderRequestForm],
   [/^request\/(\d+)$/, renderRequest],
+  [/^request\/(\d+)\/edit$/, renderRequestForm],
+  [/^favorites$/, renderFavorites],
   [/^user\/(\d+)(\/review)?$/, renderUser],
   [/^executor\/edit$/, renderExecutorForm],
   [/^payments$/, renderPayments],
@@ -90,6 +96,7 @@ async function router() {
   closeSheet();
   const hash = location.hash.replace(/^#\/?/, '');
   const seq = ++renderSeq;
+  if (!hash.startsWith('request/')) state.editResponse = null;
   const tab = TABS[hash];
   $tabbar.hidden = hash === 'welcome';
   document.documentElement.dataset.screen = tab || hash.split('/')[0] || 'requests';
@@ -112,6 +119,26 @@ async function router() {
   }
   go('requests');
 }
+
+$app.addEventListener('click', async (e) => {
+  const b = e.target.closest('[data-fav]');
+  if (!b) return;
+  e.stopPropagation();
+  const [kind, id] = b.dataset.fav.split(':');
+  const on = !b.classList.contains('on');
+  b.classList.toggle('on', on); // сразу, без ожидания сервера
+  b.setAttribute('aria-pressed', String(on));
+  haptic(on ? 'medium' : 'soft');
+  try {
+    await api(`/api/favorites/${kind}/${id}`, { method: on ? 'POST' : 'DELETE' });
+    if (on) toast(kind === 'executor' ? 'Исполнитель в избранном' : 'Запрос в избранном');
+    if (location.hash === '#favorites' && !on) router();
+  } catch (err) {
+    b.classList.toggle('on', !on);
+    b.setAttribute('aria-pressed', String(!on));
+    toast(err.message);
+  }
+});
 
 $tabbar.addEventListener('click', (e) => {
   const b = e.target.closest('button[data-tab]');
@@ -370,7 +397,7 @@ function renderWelcome() {
 
 const requestCard = (r, { showCustomer = true } = {}) => `
   <div class="card tap req-card" data-href="request/${r.id}">
-    <div class="row between req-top"><span class="ellipsis">${esc(catTitle(r.category))}${r.subject ? ' · ' + esc(r.subject) : ''}</span><span class="row" style="gap:6px;flex:none">${r.is_bumped && r.status === 'open' ? '<span class="badge top">топ</span>' : ''}<span>${ago(r.created_at)}</span></span></div>
+    <div class="row between req-top"><span class="ellipsis">${esc(catTitle(r.category))}${r.subject ? ' · ' + esc(r.subject) : ''}</span><span class="row" style="gap:6px;flex:none">${r.is_bumped && r.status === 'open' ? '<span class="badge top">топ</span>' : ''}${r.status === 'closed' && showCustomer ? '<span class="badge grey">закрыт</span>' : ''}<span>${ago(r.created_at)}</span>${r.is_favorite !== undefined ? favBtn('request', r.id, r.is_favorite) : ''}</span></div>
     <div class="title">${esc(r.title)}</div>
     <div class="req-meta">${[r.university, r.deadline ? 'срок: ' + r.deadline : '', r.work_type].filter(Boolean).map(esc).join(' · ')}</div>
     <div class="row between req-bottom">
@@ -488,11 +515,18 @@ async function renderMy(_, alive) {
   bindHrefs(list);
 }
 
-function renderRequestForm() {
+async function renderRequestForm([, editId] = [], alive = () => true) {
   const me = state.me;
   const d = { category: 'work', title: '', description: '', subject: '', work_type: '', university: me.user.university || '', deadline: '', budget: '' };
+  if (editId) {
+    const data = await api('/api/requests/' + editId);
+    if (!alive()) return;
+    if (!data.is_owner) return go('request/' + editId);
+    const r = data.request;
+    Object.assign(d, { category: r.category, title: r.title, description: r.description, subject: r.subject, work_type: r.work_type, university: r.university, deadline: r.deadline, budget: r.budget ?? '' });
+  }
   const draw = () => {
-    $app.innerHTML = `<h1>Новый запрос</h1>
+    $app.innerHTML = `<h1>${editId ? 'Редактировать запрос' : 'Новый запрос'}</h1>
       <label class="field"><span>Что нужно</span></label>
       <div class="cat-grid" style="margin-bottom:14px">${me.catalog.categories.map((c) => `<button class="cat ${d.category === c.id ? 'on' : ''}" data-cat="${c.id}"><b>${esc(c.title)}</b><span class="sub">${esc(c.hint)}</span></button>`).join('')}</div>
       <label class="field"><span>Коротко о задаче</span><input type="text" data-k="title" maxlength="120" placeholder="Например: разобрать билеты по матану" value="${esc(d.title)}" /></label>
@@ -502,8 +536,8 @@ function renderRequestForm() {
       <label class="field"><span>Подробности</span><textarea data-k="description" maxlength="3000" placeholder="Тема, преподаватель, требования, что уже есть">${esc(d.description)}</textarea></label>
       <div class="row"><label class="field grow"><span>Срок</span><button class="picker" data-date><span class="val ${d.deadline ? '' : 'ph'}">${esc(d.deadline || 'Без срока')}</span><svg class="cal-ic" viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="15" rx="4"/><path d="M3.5 10h17M8 3v4M16 3v4"/></svg></button></label>
       <label class="field grow"><span>Бюджет, ₽</span><input type="number" inputmode="numeric" data-k="budget" min="0" placeholder="договорная" value="${esc(d.budget)}" /></label></div>
-      <p class="sub">Запрос увидят исполнители, они откликнутся, а ты выберешь, кому написать. Платформа не берёт комиссию.</p>
-      <button class="btn block" data-save>Опубликовать</button>`;
+      ${editId ? '<p class="sub">Исполнители, которые уже откликнулись, увидят обновлённый запрос.</p>' : '<p class="sub">Запрос увидят исполнители, они откликнутся, а ты выберешь, кому написать. Платформа не берёт комиссию.</p>'}
+      <button class="btn block" data-save>${editId ? 'Сохранить' : 'Опубликовать'}</button>`;
     $app.querySelectorAll('[data-k]').forEach((i) => i.addEventListener('input', () => (d[i.dataset.k] = i.value)));
     $app.querySelectorAll('[data-cat]').forEach((b) => b.addEventListener('click', () => ((d.category = b.dataset.cat), draw())));
     $app.querySelector('[data-date]').addEventListener('click', (e) => {
@@ -524,6 +558,13 @@ function renderRequestForm() {
       e.target.disabled = true;
       try {
         const { deadlineDate, ...body } = d;
+        if (editId) {
+          await api('/api/requests/' + editId, { method: 'PUT', body });
+          tg?.HapticFeedback?.notificationOccurred?.('success');
+          toast('Запрос сохранён');
+          history.replaceState(null, '', '#request/' + editId);
+          return router();
+        }
         const { id } = await api('/api/requests', { method: 'POST', body });
         tg?.HapticFeedback?.notificationOccurred?.('success');
         state.reqSeg = 'mine';
@@ -546,11 +587,11 @@ async function renderRequest([, id], alive) {
   if (!alive()) return;
   const r = data.request;
   const info = `<div class="card">
-      <div class="row between"><span class="badge">${esc(catTitle(r.category))}</span><span class="${r.status === 'open' ? 'badge ok' : 'badge grey'}">${r.status === 'open' ? 'Открыт' : 'Закрыт'}</span></div>
+      <div class="row between"><span class="badge">${esc(catTitle(r.category))}</span><span class="row" style="gap:6px"><span class="${r.status === 'open' ? 'badge ok' : 'badge grey'}">${r.status === 'open' ? 'Открыт' : 'Закрыт'}</span>${data.is_owner ? '' : favBtn('request', r.id, data.is_favorite)}</span></div>
       <div class="title" style="font-size:19px;margin:10px 0 8px">${esc(r.title)}</div>
       <div class="chips" style="margin-bottom:10px">${[r.subject, r.work_type].filter(Boolean).map((x) => `<span class="chip accent">${esc(x)}</span>`).join('')}</div>
       ${r.description ? `<div style="white-space:pre-wrap;margin-bottom:10px">${esc(r.description)}</div>` : ''}
-      <div class="sub">${[r.university, r.deadline ? 'Срок: ' + r.deadline : '', r.budget ? 'Бюджет до ' + r.budget + ' ₽' : 'Бюджет по договорённости', 'опубликован ' + ago(r.created_at)].filter(Boolean).map(esc).join('<br>')}</div>
+      <div class="sub">${[r.university, r.deadline ? 'Срок: ' + r.deadline : '', r.budget ? 'Бюджет до ' + r.budget + ' ₽' : 'Бюджет по договорённости', 'опубликован ' + ago(r.created_at), r.updated_at ? 'изменён ' + ago(r.updated_at) : ''].filter(Boolean).map(esc).join('<br>')}</div>
     </div>`;
 
   if (data.is_owner) {
@@ -563,7 +604,7 @@ async function renderRequest([, id], alive) {
               .map(
                 (x) => `<div class="card">
           <div class="row tap" data-href="user/${x.executor.id}">${avatar(x.executor)}<div class="grow"><div class="title ellipsis">${esc(x.executor.name)}</div>${ratingLine(x.executor.rating, 'новый исполнитель')}<div class="sub ellipsis">${esc(x.executor.profile?.university || '')}</div></div>${x.price ? `<b>${x.price} ₽</b>` : ''}</div>
-          <div style="white-space:pre-wrap;margin:10px 0">${esc(x.message)}</div>
+          <div style="white-space:pre-wrap;margin:10px 0">${esc(x.message)}</div>${x.updated_at ? `<div class="sub" style="margin:-4px 0 10px">изменён ${ago(x.updated_at)}</div>` : ''}
           <div class="row"><button class="btn small grow" data-contact="${x.executor.id}">Написать в Telegram</button><button class="btn small soft" data-href="user/${x.executor.id}">Профиль</button></div>
           ${data.chosen_executor_id === x.executor.id ? '<div class="badge ok" style="margin-top:8px">Выбран исполнителем</div>' : ''}
         </div>`,
@@ -576,11 +617,10 @@ async function renderRequest([, id], alive) {
         <p class="sub" style="margin:6px 0 10px">${r.is_bumped ? `Показывается первым в ленте до ${fmtDateTime(r.bumped_until)}. Можно продлить.` : 'Подними запрос в топ ленты, и его увидит больше исполнителей. Публикация остаётся бесплатной.'}</p>
         <button class="btn block ${r.is_bumped ? 'soft' : ''}" data-bump-req>🔥 ${r.is_bumped ? 'Продлить' : 'Поднять'} на ${state.me.config.prices.requestBumpHours} ч · ${state.me.config.prices.requestBumpStars} ⭐</button>
       </div>` : ''}
-      <div style="margin-top:16px">${
-        r.status === 'open'
-          ? `<button class="btn block outline" data-close-req>Закрыть запрос</button>`
-          : `<button class="btn block soft" data-reopen>Открыть снова</button>`
-      }</div>`;
+      <div class="stack" style="margin-top:16px">
+        <button class="btn block soft" data-href="request/${r.id}/edit">Редактировать запрос</button>
+        ${r.status === 'open' ? `<button class="btn block outline" data-close-req>Закрыть запрос</button>` : `<button class="btn block soft" data-reopen>Открыть снова</button>`}
+      </div>`;
     $app.querySelectorAll('[data-contact]').forEach((b) => b.addEventListener('click', () => contact(Number(b.dataset.contact), r.id)));
     $app.querySelector('[data-bump-req]')?.addEventListener('click', () => buy('request_bump', { request_id: r.id }));
     $app.querySelector('[data-reopen]')?.addEventListener('click', async () => {
@@ -616,8 +656,16 @@ async function renderRequest([, id], alive) {
   // Смотрит исполнитель
   const c = r.customer;
   let action;
-  if (data.my_response) {
-    action = `<div class="card"><div class="badge ok">Ты откликнулся ${ago(data.my_response.created_at)}</div><div style="white-space:pre-wrap;margin-top:8px">${esc(data.my_response.message)}</div>${data.my_response.price ? `<div class="sub">Цена: ${data.my_response.price} ₽</div>` : ''}</div>
+  const editing = data.my_response && state.editResponse === r.id && r.status === 'open';
+  const responseForm = (mr) => `<h2>${mr ? 'Изменить отклик' : 'Твой отклик'}</h2>
+      <label class="field"><span>Сообщение заказчику</span><textarea data-msg maxlength="1000" placeholder="Как поможешь, когда сможешь, был ли у тебя этот преподаватель">${esc(mr?.message || '')}</textarea></label>
+      <label class="field"><span>Твоя цена, ₽ (необязательно)</span><input type="number" inputmode="numeric" data-price min="0" value="${esc(mr?.price ?? '')}" placeholder="${r.budget ? 'бюджет до ' + r.budget : 'по договорённости'}" /></label>
+      ${mr ? '<div class="row"><button class="btn soft grow" data-cancel-edit>Отмена</button><button class="btn grow" data-respond>Сохранить</button></div>' : '<button class="btn block" data-respond>Откликнуться</button>'}`;
+  if (editing) {
+    action = responseForm(data.my_response);
+  } else if (data.my_response) {
+    const mr = data.my_response;
+    action = `<div class="card"><div class="row between"><span class="badge ok">Ты откликнулся ${ago(mr.created_at)}</span>${r.status === 'open' ? '<button class="btn ghost small" data-edit-resp>Изменить</button>' : ''}</div><div style="white-space:pre-wrap;margin-top:8px">${esc(mr.message)}</div>${mr.price ? `<div class="sub">Цена: ${mr.price} ₽</div>` : ''}${mr.updated_at ? `<div class="sub">изменён ${ago(mr.updated_at)}</div>` : ''}</div>
       <p class="sub">Заказчик получил уведомление. Если он напишет, ответь ему в личке. Можно написать первым:</p>
       <button class="btn block soft" data-contact>Написать заказчику</button>`;
   } else if (r.status !== 'open') {
@@ -625,23 +673,23 @@ async function renderRequest([, id], alive) {
   } else if (!data.has_executor_profile) {
     action = `<div class="card"><b>Чтобы откликнуться, заполни анкету исполнителя</b><p class="sub">Вуз, предметы и пару слов о себе. Это минута.</p><button class="btn block" data-href="executor/edit">Заполнить анкету</button></div>`;
   } else {
-    action = `<h2>Твой отклик</h2>
-      <label class="field"><span>Сообщение заказчику</span><textarea data-msg maxlength="1000" placeholder="Как поможешь, когда сможешь, был ли у тебя этот преподаватель"></textarea></label>
-      <label class="field"><span>Твоя цена, ₽ (необязательно)</span><input type="number" inputmode="numeric" data-price min="0" placeholder="${r.budget ? 'бюджет до ' + r.budget : 'по договорённости'}" /></label>
-      <button class="btn block" data-respond>Откликнуться</button>`;
+    action = responseForm(null);
   }
   $app.innerHTML = `${info}
     <div class="card tap" data-href="user/${c.id}" style="margin-top:10px"><div class="row">${avatar(c)}<div class="grow"><div class="title ellipsis">${esc(c.name)}</div><div class="sub">заказчик · ${ratingLine(c.rating, 'новый заказчик')}</div></div><span class="muted">›</span></div></div>
     <div style="margin-top:12px">${action}</div>`;
   $app.querySelector('[data-contact]')?.addEventListener('click', () => contact(c.id, r.id));
+  $app.querySelector('[data-edit-resp]')?.addEventListener('click', () => ((state.editResponse = r.id), router()));
+  $app.querySelector('[data-cancel-edit]')?.addEventListener('click', () => ((state.editResponse = null), router()));
   $app.querySelector('[data-respond]')?.addEventListener('click', async (e) => {
     const message = $app.querySelector('[data-msg]').value.trim();
     if (!message) return toast('Напиши пару слов заказчику');
     e.target.disabled = true;
     try {
-      await api(`/api/requests/${r.id}/responses`, { method: 'POST', body: { message, price: $app.querySelector('[data-price]').value } });
+      await api(`/api/requests/${r.id}/responses`, { method: editing ? 'PUT' : 'POST', body: { message, price: $app.querySelector('[data-price]').value } });
       tg?.HapticFeedback?.notificationOccurred?.('success');
-      toast('Отклик отправлен');
+      toast(editing ? 'Отклик изменён' : 'Отклик отправлен');
+      state.editResponse = null;
       router();
     } catch (err) {
       e.target.disabled = false;
@@ -653,7 +701,7 @@ async function renderRequest([, id], alive) {
 
 const executorCard = (x) => `
   <div class="card tap" data-href="user/${x.user.id}">
-    <div class="row">${avatar(x.user)}<div class="grow"><div class="title ellipsis">${esc(x.user.name)}</div>${ratingLine(x.rating, 'новый исполнитель')}</div>${x.executor.is_bumped ? '<span class="badge top">🔥 Топ</span>' : ''}</div>
+    <div class="row">${avatar(x.user)}<div class="grow"><div class="title ellipsis">${esc(x.user.name)}</div>${ratingLine(x.rating, 'новый исполнитель')}</div>${x.executor.is_bumped ? '<span class="badge top">🔥 Топ</span>' : ''}${x.is_favorite !== undefined && x.user.id !== state.me.user.id ? favBtn('executor', x.user.id, x.is_favorite) : ''}</div>
     <div class="sub" style="margin:8px 0">${esc(x.executor.university)}</div>
     <div class="chips">${x.executor.subjects.slice(0, 6).map((s) => `<span class="chip">${esc(s)}</span>`).join('')}${x.executor.subjects.length > 6 ? `<span class="chip">+${x.executor.subjects.length - 6}</span>` : ''}</div>
     ${x.executor.about ? `<div class="sub" style="margin-top:8px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden">${esc(x.executor.about)}</div>` : ''}
@@ -751,7 +799,8 @@ async function renderUser([, id, review], alive) {
   $app.innerHTML = `
     <div class="profile-head">${avatar(u, 'lg')}<div class="name">${esc(u.name)}</div>
       ${u.username ? `<div class="sub">@${esc(u.username)}</div>` : ''}
-      <div style="margin-top:6px">${ex?.is_bumped ? '<span class="badge top">🔥 Топ</span> ' : ''}${ex ? '<span class="badge">Исполнитель</span>' : ''}</div></div>
+      <div style="margin-top:6px">${ex?.is_bumped ? '<span class="badge top">🔥 Топ</span> ' : ''}${ex ? '<span class="badge">Исполнитель</span>' : ''}</div>
+      ${ex && !d.is_me ? `<div class="fav-corner">${favBtn('executor', u.id, d.is_favorite)}</div>` : ''}</div>
     <div class="stat-row" style="margin-top:12px">
       <div class="stat"><div class="num">${d.ratings.executor.avg ?? '—'}</div><div class="lbl">как исполнитель · ${d.ratings.executor.count} ${plural(d.ratings.executor.count, 'отзыв', 'отзыва', 'отзывов')}</div></div>
       <div class="stat"><div class="num">${d.ratings.customer.avg ?? '—'}</div><div class="lbl">как заказчик · ${d.ratings.customer.count} ${plural(d.ratings.customer.count, 'отзыв', 'отзыва', 'отзывов')}</div></div>
@@ -808,6 +857,7 @@ async function renderProfile(_, alive) {
     ${execBlock}
     <h2>Ещё</h2>
     <div class="menu">
+      <button class="chev" data-href="favorites">Избранное</button>
       <button class="chev" data-href="user/${u.id}">Как меня видят другие</button>
       <button class="chev" data-href="payments">История оплат</button>
       <button class="chev" data-cmd="support">Написать команде</button>
@@ -867,6 +917,32 @@ function renderExecutorForm() {
     });
   };
   draw();
+}
+
+async function renderFavorites(_, alive) {
+  const seg = state.favSeg || 'executors';
+  $app.innerHTML = `<h1>Избранное</h1>
+    <div class="seg"><button data-seg="executors">Исполнители</button><button data-seg="requests">Запросы</button></div>
+    <div data-list class="list-gap"><div class="empty">Загрузка…</div></div>`;
+  $app.querySelectorAll('[data-seg]').forEach((b) => {
+    b.classList.toggle('on', b.dataset.seg === seg);
+    b.addEventListener('click', () => ((state.favSeg = b.dataset.seg), router()));
+  });
+  const data = await api('/api/favorites');
+  if (!alive()) return;
+  const list = $app.querySelector('[data-list]');
+  const items = data[seg];
+  if (!items.length) {
+    list.innerHTML = seg === 'executors'
+      ? '<div class="empty"><div class="em">🤍</div>Здесь будут исполнители, которых ты сохранишь.<br>Нажми на сердечко в карточке исполнителя.<br><br><button class="btn small soft" data-href="executors">К исполнителям</button></div>'
+      : '<div class="empty"><div class="em">🤍</div>Здесь будут запросы, которые ты сохранишь из ленты.<br><br><button class="btn small soft" data-href="requests">К запросам</button></div>';
+  } else if (seg === 'executors') {
+    list.innerHTML = items.map(executorCard).join('');
+    list.querySelectorAll('[data-contact]').forEach((b) => b.addEventListener('click', () => contact(Number(b.dataset.contact))));
+  } else {
+    list.innerHTML = items.map((r) => requestCard(r)).join('');
+  }
+  bindHrefs(list);
 }
 
 async function renderPayments(_, alive) {

@@ -104,6 +104,15 @@ export function openDb(file) {
       created_at INTEGER NOT NULL
     );
 
+    -- Избранное: kind = executor (target_id = users.id) | request (target_id = requests.id)
+    CREATE TABLE IF NOT EXISTS favorites (
+      user_id INTEGER NOT NULL REFERENCES users(id),
+      kind TEXT NOT NULL,
+      target_id INTEGER NOT NULL,
+      created_at INTEGER NOT NULL,
+      PRIMARY KEY (user_id, kind, target_id)
+    );
+
     CREATE TABLE IF NOT EXISTS complaints (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       author_id INTEGER NOT NULL REFERENCES users(id),
@@ -116,6 +125,8 @@ export function openDb(file) {
   // Миграции для баз, созданных до этих колонок
   const cols = (t) => db.prepare(`PRAGMA table_info(${t})`).all().map((c) => c.name);
   if (!cols('requests').includes('bumped_until')) db.exec('ALTER TABLE requests ADD COLUMN bumped_until INTEGER NOT NULL DEFAULT 0');
+  if (!cols('requests').includes('updated_at')) db.exec('ALTER TABLE requests ADD COLUMN updated_at INTEGER');
+  if (!cols('responses').includes('updated_at')) db.exec('ALTER TABLE responses ADD COLUMN updated_at INTEGER');
   if (!cols('payments').includes('request_id')) db.exec('ALTER TABLE payments ADD COLUMN request_id INTEGER');
   return db;
 }
