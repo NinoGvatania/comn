@@ -91,6 +91,10 @@ export function createApp({ db, bot, config, log = console }) {
     return !!r;
   };
 
+  // Избранное
+  const favSet = (userId, kind) => new Set(q('SELECT target_id FROM favorites WHERE user_id = ? AND kind = ?').all(userId, kind).map((r) => r.target_id));
+  const isFav = (userId, kind, id) => !!q('SELECT 1 FROM favorites WHERE user_id = ? AND kind = ? AND target_id = ?').get(userId, kind, id);
+
   const webAppButton = (text, hash = '') => ({
     inline_keyboard: [[{ text, web_app: { url: `${config.webappUrl}/${hash ? '#' + hash : ''}` } }]],
   });
@@ -188,6 +192,7 @@ export function createApp({ db, bot, config, log = console }) {
       args.push(like, like, like);
     }
     const minRating = Number(query.min_rating) || 0;
+    const favs = favSet(user.id, 'executor');
     const rows = q(`
       SELECT u.*, p.*, p.user_id AS uid,
         (SELECT AVG(rating) FROM reviews r WHERE r.target_id = p.user_id AND r.role = 'executor') AS avg_rating,
@@ -204,6 +209,7 @@ export function createApp({ db, bot, config, log = console }) {
           user: publicUser({ ...r, id: r.uid }),
           executor: executorRow(r, t),
           rating: { avg: r.avg_rating ? Math.round(r.avg_rating * 10) / 10 : null, count: r.reviews_count },
+          is_favorite: favs.has(r.uid),
         })),
     };
   });
@@ -233,6 +239,7 @@ export function createApp({ db, bot, config, log = console }) {
       can_review: user.id !== target.id && areConnected(user.id, target.id),
       my_reviews: { executor: my('executor'), customer: my('customer') },
       is_me: user.id === target.id,
+      is_favorite: isFav(user.id, 'executor', target.id),
     };
   });
 
@@ -249,6 +256,7 @@ export function createApp({ db, bot, config, log = console }) {
     budget: r.budget,
     status: r.status,
     created_at: r.created_at,
+    updated_at: r.updated_at || null,
     bumped_until: r.bumped_until,
     is_bumped: r.bumped_until > now(),
     responses_count: r.responses_count ?? undefined,
@@ -275,19 +283,27 @@ export function createApp({ db, bot, config, log = console }) {
     }
     const rows = q(`${REQ_SELECT} WHERE ${where.join(' AND ')} ORDER BY (rq.bumped_until > ${now()}) DESC, rq.created_at DESC, rq.id DESC LIMIT 100`).all(...args);
     const mineResp = new Set(q('SELECT request_id FROM responses WHERE executor_id = ?').all(user.id).map((r) => r.request_id));
-    return { items: rows.map((r) => ({ ...requestRow(r), i_responded: mineResp.has(r.id) })) };
+    const favs = favSet(user.id, 'request');
+    return { items: rows.map((r) => ({ ...requestRow(r), i_responded: mineResp.has(r.id), is_favorite: favs.has(r.id) })) };
   });
 
-  route('POST', '/api/requests', ({ user, body }) => {
+  const requestFields = (body) => {
     const category = str(body.category, 20, 'Категория', { required: true });
     if (!CATEGORIES.some((c) => c.id === category)) throw bad('Неизвестная категория');
-    const title = str(body.title, 120, 'Что нужно', { required: true });
-    const description = str(body.description, 3000, 'Подробности');
-    const subject = str(body.subject, 60, 'Предмет', { required: true });
-    const workType = str(body.work_type, 60, 'Тип работы');
-    const university = str(body.university, 120, 'Вуз');
-    const deadline = str(body.deadline, 40, 'Срок');
-    const budget = optInt(body.budget, 'Бюджет');
+    return {
+      category,
+      title: str(body.title, 120, 'Что нужно', { required: true }),
+      description: str(body.description, 3000, 'Подробности'),
+      subject: str(body.subject, 60, 'Предмет', { required: true }),
+      workType: str(body.work_type, 60, 'Тип работы'),
+      university: str(body.university, 120, 'Вуз'),
+      deadline: str(body.deadline, 40, 'Срок'),
+      budget: optInt(body.budget, 'Бюджет'),
+    };
+  };
+
+  route('POST', '/api/requests', ({ user, body }) => {
+    const { category, title, description, subject, workType, university, deadline, budget } = requestFields(body);
     const recent = q('SELECT COUNT(*) AS c FROM requests WHERE customer_id = ? AND created_at > ?').get(user.id, now() - DAY).c;
     if (recent >= 10) throw new HttpError(429, 'Не больше 10 запросов в сутки');
     const t = now();
@@ -316,14 +332,26 @@ export function createApp({ db, bot, config, log = console }) {
           JOIN users u ON u.id = r.executor_id WHERE r.request_id = ? ORDER BY r.created_at ASC`)
         .all(r.id)
         .map((x) => ({
-          id: x.id, message: x.message, price: x.price, created_at: x.created_at,
+          id: x.id, message: x.message, price: x.price, created_at: x.created_at, updated_at: x.updated_at || null,
           executor: { ...publicUser({ ...x, id: x.uid }), rating: ratingOf(x.uid, 'executor'), profile: executorRow(getExecutor(x.uid)) },
         }));
     } else {
-      out.my_response = q('SELECT message, price, created_at FROM responses WHERE request_id = ? AND executor_id = ?').get(r.id, user.id) || null;
+      out.my_response = q('SELECT message, price, created_at, updated_at FROM responses WHERE request_id = ? AND executor_id = ?').get(r.id, user.id) || null;
+      out.is_favorite = isFav(user.id, 'request', r.id);
       out.has_executor_profile = !!getExecutor(user.id);
     }
     return out;
+  });
+
+  // Редактирование своего запроса. Пуш исполнителям повторно не шлём.
+  route('PUT', '/api/requests/:id', ({ user, params, body }) => {
+    const r = q('SELECT * FROM requests WHERE id = ?').get(params.id);
+    if (!r || r.customer_id !== user.id) throw new HttpError(404, 'Запрос не найден');
+    const f = requestFields(body);
+    q(`UPDATE requests SET category=?, title=?, description=?, subject=?, work_type=?, university=?, deadline=?, budget=?, updated_at=? WHERE id=?`).run(
+      f.category, f.title, f.description, f.subject, f.workType, f.university, f.deadline, f.budget, now(), r.id,
+    );
+    return { ok: true };
   });
 
   route('POST', '/api/requests/:id/close', ({ user, params, body }) => {
@@ -368,6 +396,69 @@ export function createApp({ db, bot, config, log = console }) {
       'Смотреть отклики',
     );
     return { ok: true };
+  });
+
+  // Изменить свой отклик, пока запрос открыт
+  route('PUT', '/api/requests/:id/responses', ({ user, params, body }) => {
+    const r = q('SELECT * FROM requests WHERE id = ?').get(params.id);
+    if (!r) throw new HttpError(404, 'Запрос не найден');
+    const mine = q('SELECT * FROM responses WHERE request_id = ? AND executor_id = ?').get(r.id, user.id);
+    if (!mine) throw new HttpError(404, 'Отклик не найден');
+    if (r.status !== 'open') throw bad('Запрос уже закрыт');
+    const message = str(body.message, 1000, 'Сообщение', { required: true });
+    const price = optInt(body.price, 'Цена');
+    q('UPDATE responses SET message = ?, price = ?, updated_at = ? WHERE id = ?').run(message, price, now(), mine.id);
+    if (message !== mine.message || price !== mine.price) {
+      notify(
+        r.customer_id,
+        `✏️ ${escapeHtml(displayName(user))} изменил отклик на «${escapeHtml(r.title)}»${price ? ` · ${price} ₽` : ''}\n\n${escapeHtml(message.slice(0, 300))}`,
+        `request/${r.id}`,
+        'Смотреть отклики',
+      );
+    }
+    return { ok: true };
+  });
+
+  // ---------- избранное ----------
+  route('GET', '/api/favorites', ({ user }) => {
+    const t = now();
+    const executors = q(`
+      SELECT u.*, p.*, p.user_id AS uid,
+        (SELECT AVG(rating) FROM reviews r WHERE r.target_id = p.user_id AND r.role = 'executor') AS avg_rating,
+        (SELECT COUNT(*) FROM reviews r WHERE r.target_id = p.user_id AND r.role = 'executor') AS reviews_count
+      FROM favorites f JOIN executor_profiles p ON p.user_id = f.target_id JOIN users u ON u.id = p.user_id
+      WHERE f.user_id = ? AND f.kind = 'executor' AND u.is_banned = 0
+      ORDER BY f.created_at DESC LIMIT 200`).all(user.id).map((r) => ({
+      user: publicUser({ ...r, id: r.uid }),
+      executor: executorRow(r, t),
+      rating: { avg: r.avg_rating ? Math.round(r.avg_rating * 10) / 10 : null, count: r.reviews_count },
+      is_favorite: true,
+    }));
+    const requests = q(`${REQ_SELECT} JOIN favorites f ON f.target_id = rq.id AND f.kind = 'request' AND f.user_id = ?
+      WHERE u.is_banned = 0 ORDER BY rq.status = 'open' DESC, f.created_at DESC LIMIT 200`).all(user.id)
+      .map((r) => ({ ...requestRow(r), is_favorite: true }));
+    return { executors, requests };
+  });
+
+  const favRoute = (kind, check) => {
+    route('POST', `/api/favorites/${kind}/:id`, ({ user, params }) => {
+      check(user, params.id);
+      q('INSERT OR IGNORE INTO favorites (user_id, kind, target_id, created_at) VALUES (?, ?, ?, ?)').run(user.id, kind, params.id, now());
+      return { ok: true, is_favorite: true };
+    });
+    route('DELETE', `/api/favorites/${kind}/:id`, ({ user, params }) => {
+      q('DELETE FROM favorites WHERE user_id = ? AND kind = ? AND target_id = ?').run(user.id, kind, params.id);
+      return { ok: true, is_favorite: false };
+    });
+  };
+  favRoute('executor', (user, id) => {
+    if (id === user.id) throw bad('Нельзя добавить себя в избранное');
+    if (!getExecutor(id)) throw new HttpError(404, 'Исполнитель не найден');
+  });
+  favRoute('request', (user, id) => {
+    const r = q('SELECT customer_id FROM requests WHERE id = ?').get(id);
+    if (!r) throw new HttpError(404, 'Запрос не найден');
+    if (r.customer_id === user.id) throw bad('Это твой запрос');
   });
 
   // ---------- связь ----------
