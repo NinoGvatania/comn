@@ -176,12 +176,29 @@
     .cta-band .btn{width:100%}
   }
   @media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}.btn{transition:none}}
+
+  /* квадратные формы как в Mini App: карточки 14–16px, кнопки 12px, метки 8px */
+  :root{--radius:16px;--radius-sm:12px}
+  .bar{position:sticky;top:10px;z-index:20;margin-top:10px;padding:10px 12px 10px 14px;border-radius:14px;
+       background:rgba(255,255,255,.6);-webkit-backdrop-filter:blur(22px) saturate(180%);backdrop-filter:blur(22px) saturate(180%);
+       border:1px solid rgba(255,255,255,.85);box-shadow:0 10px 30px -18px rgba(20,20,19,.35),0 0 0 1px var(--line),inset 0 1px 0 #fff}
+  .logo img{border-radius:8px}
+  .pill,.poster .tags span{border-radius:8px}
+  .poster,.side,.cta-band{border-radius:18px}
+  .em{border-radius:14px}
+  .reply{border-radius:10px}
+  .ava{border-radius:10px}
+  summary::after{border-radius:8px}
+  .chips label{border-radius:10px}
+  .sheet{border-radius:18px 18px 0 0}
+  @media(min-width:700px){.sheet{border-radius:18px}}
+  .x{border-radius:10px}
 </style>
 </head>
 <body>
 
 <div class="wrap">
-  <header>
+  <header class="bar">
     <a class="logo" href="#"><img src="logo.svg" alt="" width="34" height="34">Comn Course</a>
     <nav class="nav">
       <a href="#how">Как это работает</a>
