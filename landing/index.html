@@ -1,0 +1,337 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Comn Course — студенты твоего вуза помогут с учёбой</title>
+<meta name="claude:search" content="Одностраничный лендинг сервиса взаимопомощи студентов: студенты и выпускники вуза помогают с подготовкой к экзаменам. Две кнопки открывают формы: оставить запрос на помощь или записаться помощником с выбором вуза. Светлый фон, синие и жёлтые акценты.">
+<meta name="description" content="Опиши, с чем нужна помощь: подготовка к экзамену, разбор темы, репетитор. Откликнутся студенты и выпускники твоего вуза. Без комиссий.">
+<meta property="og:title" content="Comn Course — студенты твоего вуза помогут с учёбой">
+<meta property="og:description" content="Подготовка к экзаменам и разбор сложных тем со старшекурсниками твоего вуза. Без комиссий.">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<style>
+  :root{
+    --bg:#f6f4ef; --ink:#16161a; --muted:#5d5d66; --card:#ffffff; --line:#e4e0d6;
+    --accent:#2f5bff; --accent-ink:#ffffff; --accent2:#ffcf3f; --ok:#1f9d55;
+    --r:18px;
+  }
+  *{box-sizing:border-box}
+  html{scroll-behavior:smooth}
+  body{margin:0;font-family:system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;background:var(--bg);color:var(--ink);line-height:1.5;-webkit-font-smoothing:antialiased}
+  a{color:inherit}
+  .wrap{max-width:1080px;margin:0 auto;padding:0 20px}
+  header{display:flex;align-items:center;justify-content:space-between;padding:18px 0}
+  .logo{font-weight:800;font-size:20px;letter-spacing:-.02em;text-decoration:none}
+  .logo span{background:var(--accent2);padding:0 6px;border-radius:6px;margin-left:2px}
+  .nav a{font-size:15px;color:var(--muted);text-decoration:none;margin-left:18px}
+  .nav a:hover{color:var(--ink)}
+
+  .hero{padding:48px 0 40px;display:grid;grid-template-columns:1.15fr .85fr;gap:40px;align-items:center}
+  .pill{display:inline-block;font-size:13px;font-weight:600;padding:6px 12px;border-radius:99px;background:#e7ecff;color:var(--accent);margin-bottom:18px}
+  h1{font-size:clamp(34px,5.2vw,58px);line-height:1.04;letter-spacing:-.035em;margin:0 0 18px;font-weight:800}
+  h1 em{font-style:normal;background:linear-gradient(transparent 62%,var(--accent2) 62%)}
+  .lead{font-size:19px;color:var(--muted);max-width:560px;margin:0 0 28px}
+  .ctas{display:flex;flex-wrap:wrap;gap:12px}
+  .btn{appearance:none;border:0;cursor:pointer;font:inherit;font-weight:700;font-size:17px;padding:16px 24px;border-radius:14px;text-decoration:none;display:inline-flex;align-items:center;gap:8px;transition:transform .08s ease, box-shadow .2s}
+  .btn:active{transform:translateY(1px)}
+  .btn-primary{background:var(--accent);color:var(--accent-ink);box-shadow:0 8px 24px -10px rgba(47,91,255,.7)}
+  .btn-primary:hover{box-shadow:0 12px 28px -10px rgba(47,91,255,.9)}
+  .btn-ghost{background:transparent;color:var(--ink);border:2px solid var(--ink)}
+  .btn-ghost:hover{background:var(--ink);color:#fff}
+  .fine{font-size:14px;color:var(--muted);margin-top:14px}
+
+  .mock{background:var(--card);border:1px solid var(--line);border-radius:24px;padding:18px;box-shadow:0 30px 60px -30px rgba(0,0,0,.25)}
+  .req{border:1px solid var(--line);border-radius:14px;padding:14px 16px;margin-bottom:12px}
+  .req .t{font-weight:700}
+  .req .m{font-size:13px;color:var(--muted)}
+  .tag{display:inline-block;font-size:12px;font-weight:600;padding:3px 8px;border-radius:8px;background:#f1efe8;margin:6px 6px 0 0}
+  .reply{display:flex;gap:10px;align-items:center;font-size:14px;padding:10px 12px;border-radius:12px;background:#f3f6ff;margin-top:8px}
+  .ava{width:30px;height:30px;border-radius:50%;background:var(--accent2);display:grid;place-items:center;font-weight:800;font-size:13px;flex:none}
+
+  section{padding:56px 0}
+  h2{font-size:clamp(26px,3.4vw,38px);letter-spacing:-.03em;line-height:1.1;margin:0 0 28px}
+  .grid3{display:grid;grid-template-columns:repeat(3,1fr);gap:16px}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:var(--r);padding:22px}
+  .card .n{font-size:13px;font-weight:800;color:var(--accent);margin-bottom:8px}
+  .card h3{margin:0 0 6px;font-size:19px;letter-spacing:-.01em}
+  .card p{margin:0;color:var(--muted);font-size:15px}
+
+  .split{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+  .side{border-radius:24px;padding:30px}
+  .side.c{background:var(--ink);color:#fff}
+  .side.c p,.side.c li{color:#c9c9d2}
+  .side.e{background:var(--accent2)}
+  .side h3{font-size:26px;letter-spacing:-.02em;margin:0 0 10px}
+  .side ul{padding-left:20px;margin:14px 0 24px}
+  .side li{margin:6px 0}
+  .side.c .btn-primary{background:#fff;color:var(--ink);box-shadow:none}
+  .side.e .btn-primary{background:var(--ink);color:#fff;box-shadow:none}
+
+  details{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px 20px;margin-bottom:10px}
+  summary{cursor:pointer;font-weight:700;list-style:none}
+  summary::-webkit-details-marker{display:none}
+  summary::after{content:"+";float:right;font-weight:800;color:var(--accent)}
+  details[open] summary::after{content:"–"}
+  details p{color:var(--muted);margin:10px 0 0}
+
+  footer{padding:36px 0 60px;color:var(--muted);font-size:14px;border-top:1px solid var(--line)}
+
+  /* modal */
+  .modal{position:fixed;inset:0;background:rgba(10,10,20,.55);display:none;align-items:flex-end;justify-content:center;z-index:50;padding:0}
+  .modal.open{display:flex}
+  .sheet{background:#fff;width:100%;max-width:640px;max-height:92vh;border-radius:22px 22px 0 0;display:flex;flex-direction:column;overflow:hidden}
+  @media(min-width:700px){.modal{align-items:center;padding:20px}.sheet{border-radius:22px}}
+  .sheet-h{display:flex;justify-content:space-between;align-items:center;padding:16px 20px;border-bottom:1px solid var(--line)}
+  .sheet-h b{font-size:18px}
+  .x{border:0;background:#f1efe8;width:36px;height:36px;border-radius:50%;font-size:20px;cursor:pointer}
+  .sheet-b{overflow:auto;padding:20px}
+  .sheet-b iframe{width:100%;border:0;min-height:70vh}
+
+  form .f{margin-bottom:14px}
+  form label{display:block;font-weight:600;font-size:14px;margin-bottom:6px}
+  form input,form select,form textarea{width:100%;font:inherit;font-size:16px;padding:12px 14px;border:1.5px solid var(--line);border-radius:12px;background:#fff}
+  form input:focus,form select:focus,form textarea:focus{outline:none;border-color:var(--accent)}
+  form textarea{min-height:96px;resize:vertical}
+  .chips{display:flex;flex-wrap:wrap;gap:8px}
+  .chips label{font-weight:500;display:inline-flex;align-items:center;gap:6px;border:1.5px solid var(--line);border-radius:99px;padding:8px 12px;cursor:pointer;margin:0}
+  .chips input{width:auto;margin:0}
+  .chips label:has(input:checked){border-color:var(--accent);background:#eef2ff}
+  .hint{font-size:13px;color:var(--muted);margin-top:4px}
+  .done{text-align:center;padding:30px 10px}
+  .done .big{font-size:44px}
+  .err{color:#c0392b;font-size:14px;margin-top:8px;display:none}
+
+  @media(max-width:860px){
+    .hero{grid-template-columns:1fr;padding-top:24px}
+    .grid3,.split{grid-template-columns:1fr}
+    .nav{display:none}
+  }
+</style>
+</head>
+<body>
+
+<div class="wrap">
+  <header>
+    <a class="logo" href="#">Comn<span>Contact</span></a>
+    <nav class="nav">
+      <a href="#how">Как это работает</a>
+      <a href="#students">Для студентов-помощников</a>
+      <a href="#faq">Вопросы</a>
+    </nav>
+  </header>
+
+  <div class="hero">
+    <div>
+      <span class="pill">Бесплатно для тех, кому нужна помощь</span>
+      <h1>Студенты <em>твоего вуза</em> помогут с&nbsp;учёбой</h1>
+      <p class="lead">Сессия на носу, а тема не идёт? Опиши, с чем нужна помощь. Откликнутся старшекурсники и выпускники, которые сдавали этот предмет у тех же преподавателей.</p>
+      <div class="ctas">
+        <button class="btn btn-primary" data-open="client">Нужна помощь с учёбой</button>
+        <button class="btn btn-ghost" data-open="executor">Хочу помогать и зарабатывать</button>
+      </div>
+      <p class="fine">Без комиссий и посредников: договариваетесь напрямую в Telegram.</p>
+    </div>
+    <div class="mock" aria-hidden="true">
+      <div class="req">
+        <div class="t">Подготовиться к экзамену по матанализу</div>
+        <div class="m">1 курс · экзамен через 6 дней</div>
+        <span class="tag">МГТУ им. Баумана</span><span class="tag">Матанализ</span><span class="tag">Разбор билетов</span>
+        <div class="reply"><div class="ava">А</div><div><b>Артём, 4 курс.</b> Сдавал у этого преподавателя на «отл», разберём билеты за 3 занятия.</div></div>
+        <div class="reply"><div class="ava">М</div><div><b>Мария, магистратура.</b> Могу сегодня вечером, есть свой конспект.</div></div>
+      </div>
+      <div class="req">
+        <div class="t">Объяснить тему по эконометрике</div>
+        <div class="m">3 курс · до пятницы</div>
+        <span class="tag">ВШЭ</span><span class="tag">Эконометрика</span>
+      </div>
+    </div>
+  </div>
+</div>
+
+<section id="how">
+  <div class="wrap">
+    <h2>Как это работает</h2>
+    <div class="grid3">
+      <div class="card"><div class="n">01</div><h3>Опиши, что нужно</h3><p>Вуз, предмет, срок. Например: «подготовиться к экзамену по сопромату» или «разобрать тему, которую пропустил».</p></div>
+      <div class="card"><div class="n">02</div><h3>Получи отклики своих</h3><p>Откликаются студенты и выпускники твоего вуза. Они знают программу, преподавателей и их требования.</p></div>
+      <div class="card"><div class="n">03</div><h3>Договорись напрямую</h3><p>Пишешь в Telegram тому, кто понравился. Никаких комиссий сервиса и предоплат через нас.</p></div>
+    </div>
+  </div>
+</section>
+
+<section id="students">
+  <div class="wrap">
+    <div class="split">
+      <div class="side c">
+        <h3>Нужна помощь</h3>
+        <p>Для тех, кому нужно быстро разобраться в предмете.</p>
+        <ul>
+          <li>Подготовка к экзаменам и зачётам</li>
+          <li>Разбор сложных тем и задач</li>
+          <li>Занятия со старшекурсником</li>
+        </ul>
+        <button class="btn btn-primary" data-open="client">Оставить запрос бесплатно</button>
+      </div>
+      <div class="side e">
+        <h3>Хочешь помогать</h3>
+        <p>Для старшекурсников, магистрантов и выпускников, которые хорошо знают свои предметы.</p>
+        <ul>
+          <li>Запросы только от студентов твоего вуза</li>
+          <li>Сам решаешь, за что браться и сколько это стоит</li>
+          <li>Деньги получаешь напрямую, сервис не берёт процент</li>
+        </ul>
+        <button class="btn btn-primary" data-open="executor">Стать помощником</button>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section id="faq">
+  <div class="wrap">
+    <h2>Вопросы</h2>
+    <details><summary>Сколько это стоит?</summary><p>Для тех, кому нужна помощь, сервис бесплатный. Цену занятия или консультации вы обсуждаете с помощником напрямую, сервис в этом не участвует.</p></details>
+    <details><summary>Почему студенты моего вуза?</summary><p>Они проходили тот же курс, знают, как устроены экзамены у конкретных преподавателей, и могут объяснить материал так, как его будут спрашивать.</p></details>
+    <details><summary>Когда запуск?</summary><p>Мы собираем первых участников по вузам. Как только в твоём вузе наберутся помощники, пришлём ссылку в Telegram.</p></details>
+    <details><summary>Мы делаем работы за студентов?</summary><p>Нет. Сервис помогает разобраться в предмете и подготовиться к экзаменам: объяснения, разбор тем, занятия со старшекурсниками.</p></details>
+  </div>
+</section>
+
+<footer>
+  <div class="wrap">© Comn Course, 2026. Сервис взаимопомощи студентов в учёбе.</div>
+</footer>
+
+<!-- Modal -->
+<div class="modal" id="modal" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+  <div class="sheet">
+    <div class="sheet-h"><b id="modal-title"></b><button class="x" aria-label="Закрыть" data-close>&times;</button></div>
+    <div class="sheet-b" id="modal-body"></div>
+  </div>
+</div>
+
+<template id="tpl-client">
+  <form data-kind="client" novalidate>
+    <div class="f"><label for="c-vuz">Твой вуз</label><input id="c-vuz" name="vuz" list="vuzes" required placeholder="Начни вводить: МГУ, ВШЭ, СПбГУ…"></div>
+    <div class="f"><label for="c-subj">Предмет</label><input id="c-subj" name="subject" required placeholder="Например: матанализ"></div>
+    <div class="f"><label>Что нужно</label>
+      <div class="chips">
+        <label><input type="checkbox" name="need" value="Подготовка к экзамену/зачёту">Подготовка к экзамену</label>
+        <label><input type="checkbox" name="need" value="Разобрать тему">Разобрать тему</label>
+        <label><input type="checkbox" name="need" value="Регулярные занятия">Регулярные занятия</label>
+        <label><input type="checkbox" name="need" value="Другое">Другое</label>
+      </div>
+    </div>
+    <div class="f"><label for="c-when">Когда нужно</label>
+      <select id="c-when" name="when"><option>В ближайшие 3 дня</option><option>За неделю</option><option>В течение месяца</option><option>Пока просто смотрю</option></select></div>
+    <div class="f"><label for="c-budget">Сколько готов заплатить помощнику</label>
+      <select id="c-budget" name="budget"><option>Пока не знаю</option><option>До 500 ₽</option><option>500–1 500 ₽</option><option>1 500–3 000 ₽</option><option>Больше 3 000 ₽</option></select></div>
+    <div class="f"><label for="c-text">Опиши подробнее (необязательно)</label><textarea id="c-text" name="details" placeholder="Курс, преподаватель, какие темы не идут"></textarea></div>
+    <div class="f"><label for="c-tg">Telegram для связи</label><input id="c-tg" name="contact" required placeholder="@username"><div class="hint">Напишем, как только найдём помощника из твоего вуза.</div></div>
+    <button class="btn btn-primary" type="submit" style="width:100%;justify-content:center">Отправить запрос</button>
+    <div class="err">Не получилось отправить. Попробуй ещё раз через минуту.</div>
+  </form>
+</template>
+
+<template id="tpl-executor">
+  <form data-kind="executor" novalidate>
+    <div class="f"><label for="e-vuz">Твой вуз</label><input id="e-vuz" name="vuz" list="vuzes" required placeholder="Начни вводить: МГУ, ВШЭ, СПбГУ…"></div>
+    <div class="f"><label for="e-course">Курс</label>
+      <select id="e-course" name="course"><option>3 курс</option><option>4 курс</option><option>5–6 курс</option><option>Магистратура</option><option>Аспирантура</option><option>Выпускник</option><option>1–2 курс</option></select></div>
+    <div class="f"><label for="e-subj">Предметы, в которых силён</label><input id="e-subj" name="subjects" required placeholder="Матанализ, линал, теорвер"></div>
+    <div class="f"><label>Чем готов помогать</label>
+      <div class="chips">
+        <label><input type="checkbox" name="help" value="Подготовка к экзаменам">Подготовка к экзаменам</label>
+        <label><input type="checkbox" name="help" value="Разбор тем">Разбор тем</label>
+        <label><input type="checkbox" name="help" value="Регулярные занятия">Регулярные занятия</label>
+      </div>
+    </div>
+    <div class="f"><label for="e-pay">Сколько готов платить в месяц за анкету в каталоге своего вуза</label>
+      <select id="e-pay" name="pay"><option>Только бесплатно</option><option>До 199 ₽</option><option>199–499 ₽</option><option>500–999 ₽</option><option>1 000 ₽ и больше, если будут заказы</option></select>
+      <div class="hint">Для тех, кому нужна помощь, сервис бесплатный, а помощники платят только за размещение, без процентов с заработка.</div></div>
+    <div class="f"><label for="e-tg">Telegram для связи</label><input id="e-tg" name="contact" required placeholder="@username"></div>
+    <button class="btn btn-primary" type="submit" style="width:100%;justify-content:center">Записаться в первые помощники</button>
+    <div class="err">Не получилось отправить. Попробуй ещё раз через минуту.</div>
+  </form>
+</template>
+
+<datalist id="vuzes">
+  <option>МГУ им. Ломоносова</option><option>СПбГУ</option><option>ВШЭ</option><option>МФТИ</option><option>МГТУ им. Баумана</option>
+  <option>МИФИ</option><option>РАНХиГС</option><option>Финансовый университет</option><option>РУДН</option><option>МГИМО</option>
+  <option>РЭУ им. Плеханова</option><option>ИТМО</option><option>СПбПУ Петра Великого</option><option>КФУ (Казань)</option><option>УрФУ</option>
+  <option>НГУ</option><option>ТГУ</option><option>ТПУ</option><option>ЮФУ</option><option>ННГУ им. Лобачевского</option>
+  <option>МАИ</option><option>МИСИС</option><option>МЭИ</option><option>РГГУ</option><option>МПГУ</option>
+  <option>СамГУ (Самарский университет)</option><option>ДВФУ</option><option>СФУ</option><option>БФУ им. Канта</option><option>ПНИПУ</option>
+</datalist>
+
+<script>
+/* ======== НАСТРОЙКА ========
+   ENDPOINT — адрес, куда уходят заявки (Google Apps Script, см. README).
+   Пока пусто, заявки сохраняются только в браузере и ничего не теряется у посетителя,
+   но вы их не увидите. Обязательно заполните перед запуском рекламы.
+   METRIKA_ID — номер счётчика Яндекс Метрики (необязательно). */
+const ENDPOINT = "";
+const METRIKA_ID = "";
+
+const params = new URLSearchParams(location.search);
+const utm = ["utm_source","utm_medium","utm_campaign","utm_content"].reduce((o,k)=>{ if(params.get(k)) o[k]=params.get(k); return o; },{});
+
+function goal(name){ try{ if(METRIKA_ID && window.ym) ym(+METRIKA_ID,"reachGoal",name); }catch(e){} }
+
+const modal = document.getElementById("modal");
+const body = document.getElementById("modal-body");
+const title = document.getElementById("modal-title");
+const TITLES = {client:"Запрос на помощь с учёбой", executor:"Стать помощником"};
+
+function open(kind){
+  title.textContent = TITLES[kind];
+  body.innerHTML = "";
+  body.appendChild(document.getElementById("tpl-"+kind).content.cloneNode(true));
+  modal.classList.add("open");
+  document.body.style.overflow="hidden";
+  goal("open_"+kind);
+  const f = body.querySelector("input"); if(f) setTimeout(()=>f.focus(),50);
+  body.querySelector("form").addEventListener("submit", submit);
+}
+function close(){ modal.classList.remove("open"); document.body.style.overflow=""; }
+
+document.querySelectorAll("[data-open]").forEach(b=>b.addEventListener("click",()=>open(b.dataset.open)));
+modal.addEventListener("click",e=>{ if(e.target===modal || e.target.hasAttribute("data-close")) close(); });
+document.addEventListener("keydown",e=>{ if(e.key==="Escape") close(); });
+
+async function submit(e){
+  e.preventDefault();
+  const form = e.target;
+  let ok = true;
+  form.querySelectorAll("[required]").forEach(i=>{ const bad=!i.value.trim(); i.style.borderColor = bad ? "#c0392b" : ""; if(bad) ok=false; });
+  if(!ok) return;
+
+  const fd = new FormData(form);
+  const data = { kind: form.dataset.kind, ts: new Date().toISOString(), page: location.href, ref: document.referrer || "", ...utm };
+  for(const [k,v] of fd.entries()){ data[k] = data[k] ? data[k] + "; " + v : v; }
+
+  const btn = form.querySelector("button[type=submit]");
+  btn.disabled = true; btn.textContent = "Отправляем…";
+  try{
+    if(ENDPOINT){
+      // text/plain, чтобы не было CORS-preflight к Google Apps Script
+      await fetch(ENDPOINT,{method:"POST",mode:"no-cors",headers:{"Content-Type":"text/plain;charset=utf-8"},body:JSON.stringify(data)});
+    } else {
+      const k="cc_leads"; const arr=JSON.parse(localStorage.getItem(k)||"[]"); arr.push(data); localStorage.setItem(k,JSON.stringify(arr));
+      console.warn("ENDPOINT не задан, заявка сохранена только локально", data);
+    }
+    goal("submit_"+data.kind);
+    body.innerHTML = data.kind==="client"
+      ? '<div class="done"><div class="big">🙌</div><h3>Запрос принят</h3><p>Как только найдём помощника из твоего вуза, напишем в Telegram. Обычно это занимает 1–2 дня.</p></div>'
+      : '<div class="done"><div class="big">🎓</div><h3>Ты в списке первых помощников</h3><p>Напишем в Telegram, когда в твоём вузе откроется каталог. Первые помощники получат размещение бесплатно.</p></div>';
+  }catch(err){
+    btn.disabled=false; btn.textContent="Отправить ещё раз";
+    form.querySelector(".err").style.display="block";
+  }
+}
+
+if(METRIKA_ID){
+  (function(m,e,t,r,i,k,a){m[i]=m[i]||function(){(m[i].a=m[i].a||[]).push(arguments)};m[i].l=1*new Date();k=e.createElement(t),a=e.getElementsByTagName(t)[0],k.async=1,k.src=r,a.parentNode.insertBefore(k,a)})(window,document,"script","https://mc.yandex.ru/metrika/tag.js","ym");
+  ym(+METRIKA_ID,"init",{clickmap:true,trackLinks:true,accurateTrackBounce:true,webvisor:true});
+}
+</script>
+</body>
+</html>
