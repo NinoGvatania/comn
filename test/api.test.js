@@ -455,3 +455,40 @@ test('лиги: очки за уникальные контакты и отзы�
     server.close();
   }
 });
+
+test('лента запросов: запросы заказчиков с хорошими отзывами выше, ставки аукциона выше всех', async () => {
+  const { db, server, port } = await setup();
+  try {
+    const exec = client(port, { id: 20, first_name: 'Петя', username: 'petya' });
+    await exec('PUT', '/api/executor', { university: 'НИУ ВШЭ', subjects: ['Физика'] });
+    const good = client(port, { id: 1, first_name: 'Хороший' });
+    const fresh = client(port, { id: 2, first_name: 'Новый' });
+    const bad = client(port, { id: 3, first_name: 'Плохой' });
+    const mk = async (c, title) => (await c('POST', '/api/requests', { category: 'exam', title, subject: 'Физика' })).data.id;
+    const g = await mk(good, 'от хорошего');
+    const b = await mk(bad, 'от плохого');
+    const f = await mk(fresh, 'от нового');
+    // Запрос хорошего заказчика создан на 10 часов раньше, плохого — на 1 час раньше
+    db.prepare('UPDATE requests SET created_at = created_at - 36000 WHERE id = ?').run(g);
+    db.prepare('UPDATE requests SET created_at = created_at - 3600 WHERE id = ?').run(b);
+    let r = await exec('GET', '/api/requests?scope=feed');
+    assert.deepEqual(r.data.items.map((x) => x.id), [f, b, g], 'без отзывов — по свежести');
+
+    // Отзывы о заказчиках от разных исполнителей
+    const t = Math.floor(Date.now() / 1000);
+    for (let i = 100; i < 105; i++) {
+      db.prepare('INSERT INTO users (id, first_name, created_at, last_seen_at) VALUES (?, ?, ?, ?)').run(i, 'И' + i, t, t);
+      db.prepare(`INSERT INTO reviews (author_id, target_id, role, rating, text, created_at, updated_at) VALUES (?, 1, 'customer', 5, '', ?, ?)`).run(i, t, t);
+      db.prepare(`INSERT INTO reviews (author_id, target_id, role, rating, text, created_at, updated_at) VALUES (?, 3, 'customer', 1, '', ?, ?)`).run(i, t, t);
+    }
+    r = await exec('GET', '/api/requests?scope=feed');
+    assert.deepEqual(r.data.items.map((x) => x.id), [g, f, b], 'хороший заказчик выше, плохой ниже');
+
+    // Ставка аукциона всё равно выше органики
+    db.prepare('UPDATE requests SET bumped_until = ?, bump_stars = 50 WHERE id = ?').run(t + 3600, b);
+    r = await exec('GET', '/api/requests?scope=feed');
+    assert.equal(r.data.items[0].id, b);
+  } finally {
+    server.close();
+  }
+});

@@ -334,6 +334,14 @@ export function createApp({ db, bot, config, log = console }) {
     customer: r.c_id ? { ...publicUser({ id: r.c_id, first_name: r.c_first, last_name: r.c_last, username: r.c_username, photo_url: r.c_photo }), rating: ratingOf(r.c_id, 'customer') } : undefined,
   });
 
+  // Сдвиг запроса в ленте (секунды) по отзывам о заказчике.
+  // Средняя с поправкой на малое число отзывов: (сумма + 4·2) / (n + 2), то есть без отзывов = 4.
+  // Сдвиг = 24 ч × (средняя − 4) + до 24 ч за количество (2,4 ч за отзыв, максимум 10), если средняя ≥ 4.
+  // Итого от −72 ч (всё на 1★) до +48 ч (10+ отзывов на 5★).
+  const CUSTOMER_BOOST_SQL = `(3600 * (
+      24 * ((COALESCE(cs.s, 0) + 8.0) / (COALESCE(cs.n, 0) + 2) - 4)
+      + CASE WHEN (COALESCE(cs.s, 0) + 8.0) / (COALESCE(cs.n, 0) + 2) >= 4 THEN 2.4 * MIN(COALESCE(cs.n, 0), 10) ELSE 0 END))`;
+
   const REQ_SELECT = `SELECT rq.*, u.id AS c_id, u.first_name AS c_first, u.last_name AS c_last, u.username AS c_username, u.photo_url AS c_photo,
       (SELECT COUNT(*) FROM responses r WHERE r.request_id = rq.id) AS responses_count
     FROM requests rq JOIN users u ON u.id = rq.customer_id`;
@@ -358,7 +366,14 @@ export function createApp({ db, bot, config, log = console }) {
       where.push('(lower(rq.title) LIKE ? OR lower(rq.description) LIKE ? OR lower(rq.subject) LIKE ?)');
       args.push(like, like, like);
     }
-    const rows = q(`${REQ_SELECT} WHERE ${where.join(' AND ')} ORDER BY (CASE WHEN rq.bumped_until > ${now()} THEN rq.bump_stars ELSE 0 END) DESC, (rq.bumped_until > ${now()}) DESC, rq.created_at DESC, rq.id DESC LIMIT 100`).all(...args);
+    // Органика: свежесть + рейтинг заказчика. Хороший заказчик «молодит» запрос до 48 ч, плохой «старит».
+    // Платные ставки аукциона всегда выше органики.
+    const rows = q(`${REQ_SELECT}
+      LEFT JOIN (SELECT r.target_id, COUNT(*) AS n, SUM(r.rating) AS s FROM reviews r JOIN users a ON a.id = r.author_id
+                 WHERE r.role = 'customer' AND a.is_banned = 0 GROUP BY r.target_id) cs ON cs.target_id = rq.customer_id
+      WHERE ${where.join(' AND ')}
+      ORDER BY (CASE WHEN rq.bumped_until > ${now()} THEN rq.bump_stars ELSE 0 END) DESC, (rq.bumped_until > ${now()}) DESC,
+        rq.created_at + ${CUSTOMER_BOOST_SQL} DESC, rq.id DESC LIMIT 100`).all(...args);
     const mineResp = new Set(q('SELECT request_id FROM responses WHERE executor_id = ?').all(user.id).map((r) => r.request_id));
     const favs = favSet(user.id, 'request');
     return { items: rows.map((r) => (r.customer_id === user.id ? { ...requestRow(r), is_mine: true } : { ...requestRow(r), i_responded: mineResp.has(r.id), is_favorite: favs.has(r.id) })) };
