@@ -21,7 +21,7 @@ const ago = (ts) => {
   if (s < 86400 * 7) return `${Math.floor(s / 86400)} ${plural(Math.floor(s / 86400), 'день', 'дня', 'дней')} назад`;
   return fmtDate(ts);
 };
-const COLORS = ['#2d6bf6', '#7c5cff', '#e0558a', '#f08a24', '#1a9b88', '#3aa757', '#d64545', '#4b6584'];
+const COLORS = ['#5d5cf2', '#ff5220', '#ff9a1a', '#6fa8cc', '#e8857c', '#3b3b4f', '#8a6cf0', '#e0663a'];
 const avatar = (u, cls = '') => {
   if (u?.photo_url) return `<img class="avatar ${cls}" src="${esc(u.photo_url)}" alt="" />`;
   const letter = (u?.name || '?').trim()[0]?.toUpperCase() || '?';
@@ -90,6 +90,7 @@ async function router() {
   const seq = ++renderSeq;
   const tab = TABS[hash];
   $tabbar.hidden = hash === 'welcome';
+  document.documentElement.dataset.screen = tab || hash.split('/')[0] || 'requests';
   for (const b of $tabbar.querySelectorAll('button')) b.classList.toggle('on', b.dataset.tab === (tab || ''));
   if (tg) {
     if (tab !== undefined || hash === 'welcome') tg.BackButton.hide();
@@ -270,11 +271,15 @@ async function buy(product) {
 // ---------- экраны ----------
 function renderWelcome() {
   $app.innerHTML = `
-    <div class="splash" style="min-height:auto;padding:40px 0 20px"><img src="logo.svg" width="64" height="64" alt="" /><div class="splash-title">Comn Course</div>
-    <div class="sub" style="text-align:center;max-width:300px">Студенты помогают студентам. Находи тех, кто уже сдал этот предмет в твоём вузе.</div></div>
-    <div class="stack">
-      <button class="cat" data-role="customer"><b>🙋 Мне нужна помощь</b><span class="sub">Опиши задачу, и студенты откликнутся. Бесплатно.</span></button>
-      <button class="cat" data-role="executor"><b>🎓 Хочу помогать</b><span class="sub">Заполни анкету, получай запросы из своего вуза.</span></button>
+    <div class="poster">
+      <svg class="sun" viewBox="0 0 300 300" aria-hidden="true"><g fill="#0e0e13" opacity=".9">${Array.from({ length: 9 }, (_, i) => `<rect x="138" y="-10" width="24" height="95" rx="4" transform="rotate(${i * 40} 150 150)" />`).join('')}</g><circle cx="150" cy="150" r="78" fill="#ff9a1a" /><circle cx="150" cy="150" r="78" fill="url(#g)" /><defs><radialGradient id="g" cx=".35" cy=".3"><stop offset="0" stop-color="#ffd27a" /><stop offset="1" stop-color="#ff5220" /></radialGradient></defs><circle cx="128" cy="140" r="6" fill="#0e0e13" /><circle cx="168" cy="140" r="6" fill="#0e0e13" /><path d="M128 166q20 16 40 0" stroke="#0e0e13" stroke-width="6" fill="none" stroke-linecap="round" /></svg>
+      <h1>Студенты помогают студентам</h1>
+      <p>Находи тех, кто уже сдал этот предмет в&nbsp;твоём вузе.</p>
+      <div class="tags"><span>взаимопомощь</span><span>comn course</span></div>
+    </div>
+    <div class="stack" style="margin-top:14px">
+      <button class="cat role" data-role="customer"><span class="ic" style="--g:linear-gradient(135deg,#ff9a1a,#ff5220)">🙋</span><span><b>Мне нужна помощь</b><span class="sub">Опиши задачу, и студенты откликнутся. Бесплатно.</span></span></button>
+      <button class="cat role" data-role="executor"><span class="ic" style="--g:linear-gradient(135deg,#a9cde4,#5d5cf2)">🎓</span><span><b>Хочу помогать</b><span class="sub">Заполни анкету, получай запросы из своего вуза.</span></span></button>
     </div>
     <p class="sub" style="text-align:center;margin-top:18px">Роли можно совмещать: у заказчика и исполнителя свой рейтинг и свои отзывы.</p>`;
   $app.querySelectorAll('[data-role]').forEach((b) =>
@@ -742,13 +747,21 @@ async function renderPayments(_, alive) {
 
 // ---------- старт ----------
 async function boot() {
+  // вне Telegram (браузер, ?dev=1) берём тему системы
+  if (!tg?.initData && matchMedia('(prefers-color-scheme: dark)').matches) document.documentElement.classList.add('dark');
   if (tg) {
     tg.ready();
     tg.expand();
     if (tg.colorScheme === 'dark') document.documentElement.classList.add('dark');
     tg.onEvent?.('themeChanged', () => document.documentElement.classList.toggle('dark', tg.colorScheme === 'dark'));
-    tg.setHeaderColor?.(tg.colorScheme === 'dark' ? '#0f1115' : '#f2f3f7');
-    tg.setBackgroundColor?.(tg.colorScheme === 'dark' ? '#0f1115' : '#f2f3f7');
+    const paint = () => {
+      const c = tg.colorScheme === 'dark' ? '#0b0b10' : '#eef0f6';
+      tg.setHeaderColor?.(c);
+      tg.setBackgroundColor?.(c);
+      tg.setBottomBarColor?.(c);
+    };
+    paint();
+    tg.onEvent?.('themeChanged', paint);
     tg.BackButton.onClick(() => (history.length > 1 ? history.back() : go('requests')));
   }
   try {
