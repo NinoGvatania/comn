@@ -371,3 +371,59 @@ test('редактирование запроса и отклика, избра�
     server.close();
   }
 });
+
+test('статусы: растут от уникальных контактов и отзывов, накрутка с одного аккаунта не работает', async () => {
+  const { levelFor, EXECUTOR_LEVELS } = await import('../src/levels.js');
+  assert.equal(levelFor(EXECUTOR_LEVELS, { contacts: 0, reviews: 0, avg: null }).key, 'newbie');
+  assert.equal(levelFor(EXECUTOR_LEVELS, { contacts: 3, reviews: 1, avg: 5 }).key, 'verified');
+  assert.equal(levelFor(EXECUTOR_LEVELS, { contacts: 50, reviews: 20, avg: 3.9 }).key, 'newbie', 'без рейтинга статус не растёт');
+  assert.equal(levelFor(EXECUTOR_LEVELS, { contacts: 50, reviews: 20, avg: 4.6 }).key, 'reliable');
+  assert.equal(levelFor(EXECUTOR_LEVELS, { contacts: 30, reviews: 15, avg: 4.8 }).next, null);
+
+  const { db, sent, server, port } = await setup();
+  try {
+    const exec = client(port, { id: 20, first_name: 'Петя', username: 'petya' });
+    await exec('PUT', '/api/executor', { university: 'НИУ ВШЭ', subjects: ['Физика'] });
+    let r = await exec('GET', '/api/me');
+    assert.equal(r.data.levels.executor.key, 'newbie');
+    assert.deepEqual(r.data.levels.executor.next.need, { contacts: 3, reviews: 1, avg: 4 });
+
+    // Один и тот же человек жмёт «Написать» много раз — это один контакт
+    const c1 = client(port, { id: 11, first_name: 'А' });
+    for (let i = 0; i < 3; i++) await c1('POST', '/api/contact', { user_id: 20 });
+    db.prepare('UPDATE contacts SET created_at = created_at - 7200').run();
+    await c1('POST', '/api/contact', { user_id: 20 });
+    // Повторный отзыв от того же человека перезаписывает старый
+    await c1('POST', '/api/reviews', { target_id: 20, role: 'executor', rating: 5 });
+    await c1('POST', '/api/reviews', { target_id: 20, role: 'executor', rating: 5, text: 'ещё раз' });
+    r = await exec('GET', '/api/me');
+    assert.equal(r.data.levels.executor.key, 'newbie');
+    assert.deepEqual(r.data.levels.executor.next.need, { contacts: 2, reviews: 0, avg: null });
+
+    await client(port, { id: 12, first_name: 'Б' })('POST', '/api/contact', { user_id: 20 });
+    sent.length = 0;
+    await client(port, { id: 13, first_name: 'В' })('POST', '/api/contact', { user_id: 20 });
+    assert.ok(sent.some((s) => s.body?.chat_id === 20 && /Новый статус/.test(s.body.text)), 'поздравили с новым статусом');
+    r = await exec('GET', '/api/me');
+    assert.equal(r.data.levels.executor.key, 'verified');
+
+    // Статус виден в каталоге и в профиле
+    r = await c1('GET', '/api/executors');
+    assert.equal(r.data.items[0].level.key, 'verified');
+    r = await c1('GET', '/api/users/20');
+    assert.equal(r.data.levels.executor.key, 'verified');
+
+    // Контакты от заблокированных не считаются
+    db.prepare('UPDATE users SET is_banned = 1 WHERE id = 13').run();
+    r = await exec('GET', '/api/me');
+    assert.equal(r.data.levels.executor.key, 'newbie');
+
+    // Статус заказчика — по отзывам о нём как о заказчике
+    await exec('POST', '/api/reviews', { target_id: 11, role: 'customer', rating: 5 });
+    r = await c1('GET', '/api/me');
+    assert.equal(r.data.levels.customer.key, 'verified');
+    assert.equal(r.data.levels.executor, null, 'без анкеты нет статуса исполнителя');
+  } finally {
+    server.close();
+  }
+});

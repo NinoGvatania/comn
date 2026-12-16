@@ -4,6 +4,7 @@ import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { validateInitData, escapeHtml, displayName, mention } from './telegram.js';
 import { CATEGORIES, UNIVERSITIES, UNIVERSITY_GROUPS, SUBJECTS, SUBJECT_GROUPS, WORK_TYPES } from './catalog.js';
+import { EXECUTOR_LEVELS, CUSTOMER_LEVELS, levelFor } from './levels.js';
 
 const PUBLIC_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../public');
 const MIME = { '.woff2': 'font/woff2', '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon' };
@@ -61,6 +62,20 @@ export function createApp({ db, bot, config, log = console }) {
   };
   const contactsCount = (userId) => q('SELECT COUNT(DISTINCT from_user) AS c FROM contacts WHERE to_user = ?').get(userId).c;
 
+  // Статусы: уникальные люди, взявшие контакт, и отзывы от незаблокированных аккаунтов
+  const statusStats = (userId, role) => {
+    const r = q(`SELECT COUNT(*) AS count, AVG(r.rating) AS avg FROM reviews r JOIN users a ON a.id = r.author_id
+                 WHERE r.target_id = ? AND r.role = ? AND a.is_banned = 0`).get(userId, role);
+    const contacts = role === 'executor'
+      ? q(`SELECT COUNT(DISTINCT c.from_user) AS c FROM contacts c JOIN users a ON a.id = c.from_user
+           WHERE c.to_user = ? AND a.is_banned = 0`).get(userId).c
+      : 0;
+    return { contacts, reviews: r.count, avg: r.count ? Math.round(r.avg * 10) / 10 : null };
+  };
+  const executorLevel = (userId) => levelFor(EXECUTOR_LEVELS, statusStats(userId, 'executor'));
+  const customerLevel = (userId) => levelFor(CUSTOMER_LEVELS, statusStats(userId, 'customer'));
+  const levelsOf = (userId, isExecutor) => ({ executor: isExecutor ? executorLevel(userId) : null, customer: customerLevel(userId) });
+
   const publicUser = (u) => u && {
     id: u.id,
     name: displayName(u),
@@ -90,6 +105,13 @@ export function createApp({ db, bot, config, log = console }) {
     const r = q(`SELECT 1 FROM responses r JOIN requests rq ON rq.id = r.request_id
                  WHERE (r.executor_id = ? AND rq.customer_id = ?) OR (r.executor_id = ? AND rq.customer_id = ?) LIMIT 1`).get(a, b, b, a);
     return !!r;
+  };
+
+  // Поздравляем с новым статусом (только при повышении)
+  const notifyLevelUp = (userId, role, before, after) => {
+    if (after.rank <= before.rank) return;
+    const next = after.next ? ` Следующий: ${after.next.emoji} ${after.next.title}.` : ' Это высший статус.';
+    notify(userId, `${after.emoji} Новый статус${role === 'customer' ? ' заказчика' : ''}: <b>${after.title}</b>!${next}`, 'profile', 'Мой профиль');
   };
 
   // Избранное
@@ -140,6 +162,7 @@ export function createApp({ db, bot, config, log = console }) {
       executor: executorRow(ex),
       ratings: { executor: ratingOf(user.id, 'executor'), customer: ratingOf(user.id, 'customer') },
       stats: { contacts: contactsCount(user.id) },
+      levels: levelsOf(user.id, !!ex),
       config: {
         prices: config.prices,
         is_admin: config.adminIds.includes(user.id),
@@ -210,6 +233,7 @@ export function createApp({ db, bot, config, log = console }) {
           user: publicUser({ ...r, id: r.uid }),
           executor: executorRow(r, t),
           rating: { avg: r.avg_rating ? Math.round(r.avg_rating * 10) / 10 : null, count: r.reviews_count },
+          level: executorLevel(r.uid),
           is_favorite: favs.has(r.uid),
         })),
     };
@@ -231,6 +255,7 @@ export function createApp({ db, bot, config, log = console }) {
       user: { ...publicUser(target), university: target.university, created_at: target.created_at },
       executor: executorRow(ex),
       stats: { contacts: contactsCount(target.id) },
+      levels: levelsOf(target.id, !!ex),
       ratings: { executor: ratingOf(target.id, 'executor'), customer: ratingOf(target.id, 'customer') },
       reviews: {
         executor: ex ? reviewsOf('executor') : [],
@@ -262,7 +287,7 @@ export function createApp({ db, bot, config, log = console }) {
     bump_stars: r.bumped_until > now() ? r.bump_stars : 0,
     is_bumped: r.bumped_until > now(),
     responses_count: r.responses_count ?? undefined,
-    customer: r.c_id ? { ...publicUser({ id: r.c_id, first_name: r.c_first, last_name: r.c_last, username: r.c_username, photo_url: r.c_photo }), rating: ratingOf(r.c_id, 'customer') } : undefined,
+    customer: r.c_id ? { ...publicUser({ id: r.c_id, first_name: r.c_first, last_name: r.c_last, username: r.c_username, photo_url: r.c_photo }), rating: ratingOf(r.c_id, 'customer'), level: customerLevel(r.c_id) } : undefined,
   });
 
   const REQ_SELECT = `SELECT rq.*, u.id AS c_id, u.first_name AS c_first, u.last_name AS c_last, u.username AS c_username, u.photo_url AS c_photo,
@@ -341,7 +366,7 @@ export function createApp({ db, bot, config, log = console }) {
         .all(r.id)
         .map((x) => ({
           id: x.id, message: x.message, price: x.price, created_at: x.created_at, updated_at: x.updated_at || null,
-          executor: { ...publicUser({ ...x, id: x.uid }), rating: ratingOf(x.uid, 'executor'), profile: executorRow(getExecutor(x.uid)) },
+          executor: { ...publicUser({ ...x, id: x.uid }), rating: ratingOf(x.uid, 'executor'), level: executorLevel(x.uid), profile: executorRow(getExecutor(x.uid)) },
         }));
     } else {
       out.my_response = q('SELECT message, price, created_at, updated_at FROM responses WHERE request_id = ? AND executor_id = ?').get(r.id, user.id) || null;
@@ -440,6 +465,7 @@ export function createApp({ db, bot, config, log = console }) {
       user: publicUser({ ...r, id: r.uid }),
       executor: executorRow(r, t),
       rating: { avg: r.avg_rating ? Math.round(r.avg_rating * 10) / 10 : null, count: r.reviews_count },
+      level: executorLevel(r.uid),
       is_favorite: true,
     }));
     const requests = q(`${REQ_SELECT} JOIN favorites f ON f.target_id = rq.id AND f.kind = 'request' AND f.user_id = ?
@@ -476,7 +502,10 @@ export function createApp({ db, bot, config, log = console }) {
     const requestId = body.request_id ? Number(body.request_id) : null;
     const reqRow = requestId ? q('SELECT * FROM requests WHERE id = ?').get(requestId) : null;
     const recent = q('SELECT 1 FROM contacts WHERE from_user = ? AND to_user = ? AND created_at > ?').get(user.id, target.id, now() - 3600);
+    const isExec = !!getExecutor(target.id);
+    const before = !recent && isExec ? executorLevel(target.id) : null;
     if (!recent) q('INSERT INTO contacts (from_user, to_user, request_id, created_at) VALUES (?, ?, ?, ?)').run(user.id, target.id, reqRow ? reqRow.id : null, now());
+    if (before) notifyLevelUp(target.id, 'executor', before, executorLevel(target.id));
     if (!recent) {
       const about = reqRow ? ` по запросу «${escapeHtml(reqRow.title)}»` : '';
       notify(target.id, `👋 ${mention(user)} хочет связаться с тобой${about}. Скорее всего, он уже пишет тебе в личку.${user.username ? '' : ' Нажми на имя, чтобы открыть чат.'}`, `user/${user.id}`, 'Профиль');
@@ -501,10 +530,13 @@ export function createApp({ db, bot, config, log = console }) {
     if (!areConnected(user.id, targetId)) throw new HttpError(403, 'Отзыв можно оставить только тому, с кем ты связывался через приложение');
     const t = now();
     const existed = q('SELECT 1 FROM reviews WHERE author_id = ? AND target_id = ? AND role = ?').get(user.id, targetId, role);
+    const levelNow = () => (role === 'executor' ? executorLevel(targetId) : customerLevel(targetId));
+    const before = levelNow();
     q(`INSERT INTO reviews (author_id, target_id, role, rating, text, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT(author_id, target_id, role) DO UPDATE SET rating=excluded.rating, text=excluded.text, updated_at=excluded.updated_at`).run(
       user.id, targetId, role, rating, text, t, t,
     );
+    notifyLevelUp(targetId, role, before, levelNow());
     if (!existed) notify(targetId, `⭐ Новый отзыв о тебе как о${role === 'executor' ? 'б исполнителе' : ' заказчике'}: ${'★'.repeat(rating)}${'☆'.repeat(5 - rating)}`, `profile`, 'Мой профиль');
     return { ok: true };
   });
