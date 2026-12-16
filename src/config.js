@@ -22,11 +22,13 @@ export const config = {
   botApiBase: process.env.BOT_API_BASE || 'https://api.telegram.org',
   devAuth: process.env.DEV_AUTH === '1' && process.env.NODE_ENV !== 'production',
   prices: {
-    // Всё бесплатно. Платное только продвижение: поднять анкету или запрос в топ
-    bumpStars: int(process.env.BUMP_STARS, 25),
+    // Всё бесплатно. Платное только продвижение в топ, и оно работает как аукцион:
+    // пользователь сам выбирает ставку (от минимума), кто поставил больше, тот выше.
+    bumpMinStars: int(process.env.BUMP_MIN_STARS, 50),
+    // Потолок одного платежа: Telegram не принимает счёт в звёздах больше 10 000
+    bumpMaxStars: int(process.env.BUMP_MAX_STARS, 10000),
     bumpHours: int(process.env.BUMP_HOURS, 24),
-    requestBumpStars: int(process.env.REQUEST_BUMP_STARS, 25),
-    requestBumpHours: int(process.env.REQUEST_BUMP_HOURS, 24),
+    bumpPresets: (process.env.BUMP_PRESETS || '50,100,250,500,1000').split(',').map((s) => Number.parseInt(s, 10)).filter((n) => n > 0),
   },
   reviewAskAfterHours: int(process.env.REVIEW_ASK_AFTER_HOURS, 48),
 };

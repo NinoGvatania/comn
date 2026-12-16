@@ -9,7 +9,7 @@ import { signInitData, validateInitData } from '../src/telegram.js';
 const TOKEN = '123456:TEST';
 const config = {
   botToken: TOKEN, webappUrl: 'https://app.example', adminIds: [999], devAuth: false,
-  prices: { bumpStars: 25, bumpHours: 24, requestBumpStars: 30, requestBumpHours: 24 },
+  prices: { bumpMinStars: 50, bumpMaxStars: 10000, bumpHours: 24, bumpPresets: [50, 100, 250, 500, 1000] },
   reviewAskAfterHours: 48,
 };
 
@@ -154,20 +154,20 @@ test('полный сценарий: запрос → отклик → конт�
     assert.equal(r.data.items.length, 0, 'закрытый не в ленте');
 
     // Оплата: инвойс в звёздах
-    r = await exec('POST', '/api/invoice', { product: 'bump' });
+    r = await exec('POST', '/api/invoice', { product: 'bump', stars: 50 });
     assert.equal(r.status, 200);
     const inv = sent.find((s) => s.method === 'createInvoiceLink');
     assert.equal(inv.body.currency, 'XTR');
-    assert.equal(inv.body.prices[0].amount, 25);
+    assert.equal(inv.body.prices[0].amount, 50);
     assert.equal((await stranger('POST', '/api/invoice', { product: 'bump' })).status, 400, 'без анкеты нельзя');
 
     // pre_checkout + successful_payment через бота
     sent.length = 0;
-    await botHandler.handleUpdate({ update_id: 1, pre_checkout_query: { id: 'pq1', from: { id: 20 }, currency: 'XTR', total_amount: 25, invoice_payload: inv.body.payload } });
+    await botHandler.handleUpdate({ update_id: 1, pre_checkout_query: { id: 'pq1', from: { id: 20 }, currency: 'XTR', total_amount: 50, invoice_payload: inv.body.payload } });
     assert.deepEqual(sent.find((s) => s.method === 'answerPreCheckoutQuery').body, { pre_checkout_query_id: 'pq1', ok: true });
-    await botHandler.handleUpdate({ update_id: 2, pre_checkout_query: { id: 'pq2', from: { id: 30 }, currency: 'XTR', total_amount: 25, invoice_payload: inv.body.payload } });
+    await botHandler.handleUpdate({ update_id: 2, pre_checkout_query: { id: 'pq2', from: { id: 30 }, currency: 'XTR', total_amount: 50, invoice_payload: inv.body.payload } });
     assert.equal(sent.find((s) => s.body.pre_checkout_query_id === 'pq2').body.ok, false, 'чужой payload отклонён');
-    const paidMsg = { update_id: 3, message: { message_id: 1, chat: { id: 20, type: 'private' }, from: { id: 20, first_name: 'Петя' }, successful_payment: { currency: 'XTR', total_amount: 25, invoice_payload: inv.body.payload, telegram_payment_charge_id: 'ch_1' } } };
+    const paidMsg = { update_id: 3, message: { message_id: 1, chat: { id: 20, type: 'private' }, from: { id: 20, first_name: 'Петя' }, successful_payment: { currency: 'XTR', total_amount: 50, invoice_payload: inv.body.payload, telegram_payment_charge_id: 'ch_1' } } };
     await botHandler.handleUpdate(paidMsg);
     await botHandler.handleUpdate({ ...paidMsg, update_id: 4 }); // дубль не применяется дважды
     r = await exec('GET', '/api/me');
@@ -208,43 +208,84 @@ test('полный сценарий: запрос → отклик → конт�
   }
 });
 
-test('продвижение запроса за звёзды: только свой открытый, поднятый первый в ленте', async () => {
-  const { sent, botHandler, server, port } = await setup();
+test('продвижение запроса — аукцион: ставка от 50, кто больше, тот выше', async () => {
+  const { db, sent, botHandler, server, port } = await setup();
   try {
     const masha = client(port, { id: 10, first_name: 'Маша' });
     const vasya = client(port, { id: 11, first_name: 'Вася' });
     const exec = client(port, { id: 20, first_name: 'Петя' });
     const mk = (c, title) => c('POST', '/api/requests', { category: 'work', title, subject: 'Физика' });
-    const first = (await mk(masha, 'Старый запрос')).data.id;
-    await mk(vasya, 'Новый запрос');
+    const mReq = (await mk(masha, 'Запрос Маши')).data.id;
+    const vReq = (await mk(vasya, 'Запрос Васи')).data.id;
+    await mk(vasya, 'Самый свежий');
 
-    // Публикация бесплатная, в ленте сначала свежий
+    // Публикация бесплатная, без ставок в ленте сначала свежий
     let r = await exec('GET', '/api/requests?scope=feed');
-    assert.equal(r.data.items[0].title, 'Новый запрос');
+    assert.equal(r.data.items[0].title, 'Самый свежий');
 
-    assert.equal((await vasya('POST', '/api/invoice', { product: 'request_bump', request_id: first })).status, 400, 'чужой запрос нельзя');
-    r = await masha('POST', '/api/invoice', { product: 'request_bump', request_id: first });
-    assert.equal(r.status, 200);
-    const inv = sent.find((s) => s.method === 'createInvoiceLink');
-    assert.equal(inv.body.currency, 'XTR');
-    assert.equal(inv.body.prices[0].amount, 30);
+    let n = 0;
+    const pay = async (who, uid, reqId, stars) => {
+      sent.length = 0;
+      const res = await who('POST', '/api/invoice', { product: 'request_bump', request_id: reqId, stars });
+      assert.equal(res.status, 200, JSON.stringify(res.data));
+      const inv = sent.find((s) => s.method === 'createInvoiceLink');
+      assert.equal(inv.body.currency, 'XTR');
+      assert.equal(inv.body.prices[0].amount, stars);
+      n++;
+      await botHandler.handleUpdate({ update_id: n * 10, pre_checkout_query: { id: 'pq' + n, from: { id: uid }, currency: 'XTR', total_amount: stars, invoice_payload: inv.body.payload } });
+      assert.equal(sent.find((s) => s.method === 'answerPreCheckoutQuery').body.ok, true);
+      await botHandler.handleUpdate({ update_id: n * 10 + 1, message: { message_id: n, chat: { id: uid, type: 'private' }, from: { id: uid, first_name: 'X' }, successful_payment: { currency: 'XTR', total_amount: stars, invoice_payload: inv.body.payload, telegram_payment_charge_id: 'ch_' + n } } });
+      return inv;
+    };
 
+    // Границы ставки
+    assert.equal((await masha('POST', '/api/invoice', { product: 'request_bump', request_id: mReq, stars: 49 })).status, 400, 'меньше 50 нельзя');
+    assert.equal((await masha('POST', '/api/invoice', { product: 'request_bump', request_id: mReq, stars: 10001 })).status, 400, 'больше потолка нельзя');
+    assert.equal((await masha('POST', '/api/invoice', { product: 'request_bump', request_id: mReq, stars: 75.5 })).status, 400, 'только целые');
+    assert.equal((await vasya('POST', '/api/invoice', { product: 'request_bump', request_id: mReq, stars: 100 })).status, 400, 'чужой запрос нельзя');
+
+    // Подменённая сумма в pre_checkout отклоняется
     sent.length = 0;
-    await botHandler.handleUpdate({ update_id: 1, pre_checkout_query: { id: 'pq1', from: { id: 10 }, currency: 'XTR', total_amount: 30, invoice_payload: inv.body.payload } });
-    assert.equal(sent.find((s) => s.method === 'answerPreCheckoutQuery').body.ok, true);
-    await botHandler.handleUpdate({ update_id: 2, message: { message_id: 1, chat: { id: 10, type: 'private' }, from: { id: 10, first_name: 'Маша' }, successful_payment: { currency: 'XTR', total_amount: 30, invoice_payload: inv.body.payload, telegram_payment_charge_id: 'ch_r1' } } });
+    await masha('POST', '/api/invoice', { product: 'request_bump', request_id: mReq, stars: 60 });
+    const fake = sent.find((s) => s.method === 'createInvoiceLink');
+    await botHandler.handleUpdate({ update_id: 1, pre_checkout_query: { id: 'pqx', from: { id: 10 }, currency: 'XTR', total_amount: 1, invoice_payload: fake.body.payload } });
+    assert.equal(sent.find((s) => s.method === 'answerPreCheckoutQuery').body.ok, false);
 
+    // Маша 60, Вася 100: Вася первый, Маша вторая
+    await pay(masha, 10, mReq, 60);
+    await pay(vasya, 11, vReq, 100);
     r = await exec('GET', '/api/requests?scope=feed');
-    assert.equal(r.data.items[0].id, first, 'поднятый запрос первый');
-    assert.equal(r.data.items[0].is_bumped, true);
+    assert.deepEqual(r.data.items.slice(0, 3).map((x) => x.id), [vReq, mReq, r.data.items[2].id]);
+    assert.equal(r.data.items[2].title, 'Самый свежий');
+
+    // Окно ставки подсказывает, сколько доплатить до первого места
+    r = await masha('GET', `/api/promo?product=request_bump&request_id=${mReq}`);
+    assert.equal(r.data.min, 50);
+    assert.equal(r.data.top, 100);
+    assert.equal(r.data.mine.stars, 60);
+    assert.equal(r.data.to_first, 50, 'нужно 101, у Маши 60, но не меньше минимума');
+    assert.deepEqual(r.data.presets, [50, 100, 250, 500, 1000]);
+
+    // Маша доплачивает 50: ставка 110, она первая
+    await pay(masha, 10, mReq, 50);
+    r = await exec('GET', '/api/requests?scope=feed');
+    assert.equal(r.data.items[0].id, mReq);
+    assert.equal(r.data.items[0].bump_stars, 110);
+
+    // Ставка сгорает через сутки: после этого запрос снова обычный
+    db.prepare('UPDATE requests SET bumped_until = 1 WHERE id = ?').run(mReq);
+    r = await exec('GET', '/api/requests?scope=feed');
+    assert.equal(r.data.items[0].id, vReq);
+    db.prepare('UPDATE requests SET bumped_until = ? WHERE id = ?').run(Math.floor(Date.now() / 1000) + 3600, mReq);
+
     r = await masha('GET', '/api/payments');
     assert.equal(r.data.items[0].product, 'request_bump');
 
     // Закрытый запрос поднять нельзя
-    await masha('POST', `/api/requests/${first}/close`, {});
-    assert.equal((await masha('POST', '/api/invoice', { product: 'request_bump', request_id: first })).status, 400);
+    await masha('POST', `/api/requests/${mReq}/close`, {});
+    assert.equal((await masha('POST', '/api/invoice', { product: 'request_bump', request_id: mReq, stars: 50 })).status, 400);
     // Размещения анкеты больше нет как платной услуги
-    assert.equal((await exec('POST', '/api/invoice', { product: 'placement' })).status, 400);
+    assert.equal((await exec('POST', '/api/invoice', { product: 'placement', stars: 50 })).status, 400);
   } finally {
     server.close();
   }

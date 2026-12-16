@@ -24,7 +24,7 @@ export function createBotHandler({ db, bot, app, config, log = console }) {
     let ok = false;
     try {
       const p = JSON.parse(pq.invoice_payload);
-      ok = p.u === pq.from.id && pq.currency === 'XTR' && !app.checkPromotion(pq.from.id, p.p, p.r);
+      ok = p.u === pq.from.id && pq.currency === 'XTR' && pq.total_amount === p.s && !app.checkPromotion(pq.from.id, p.p, p.r, p.s);
     } catch {}
     await bot.safe('answerPreCheckoutQuery', ok ? { pre_checkout_query_id: pq.id, ok: true } : { pre_checkout_query_id: pq.id, ok: false, error_message: 'Не получилось оформить оплату. Открой приложение и попробуй ещё раз.' });
   }
@@ -35,7 +35,7 @@ export function createBotHandler({ db, bot, app, config, log = console }) {
     const { product, until } = res;
     const hash = product === 'request_bump' && res.request_id ? `request/${res.request_id}` : 'profile';
     const date = until ? new Date(until * 1000).toLocaleString('ru-RU', { timeZone: 'Europe/Moscow', day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' }) : '';
-    await reply(msg.chat.id, `✅ Оплачено: ${PRODUCT_TITLES[product] || product}, ${msg.successful_payment.total_amount} ⭐${date ? `\nДействует до ${date} (МСК)` : ''}\n\nЕсли что-то пошло не так, напиши /paysupport`, config.webappUrl ? { reply_markup: app.webAppButton('Открыть Comn Course', hash) } : {});
+    await reply(msg.chat.id, `✅ Оплачено: ${PRODUCT_TITLES[product] || product}, ${msg.successful_payment.total_amount} ⭐${res.stars && res.stars !== msg.successful_payment.total_amount ? `\nТвоя ставка теперь ${res.stars} ⭐` : ''}${date ? `\nВ топе до ${date} (МСК)` : ''}\n\nЕсли что-то пошло не так, напиши /paysupport`, config.webappUrl ? { reply_markup: app.webAppButton('Открыть Comn Course', hash) } : {});
   }
 
   async function onStart(msg) {
@@ -60,7 +60,7 @@ export function createBotHandler({ db, bot, app, config, log = console }) {
           ? 'Мы получили обращение по оплате и ответим в личке. Если оплата прошла, а услуга не включилась, вернём звёзды.'
           : 'Сообщение передано команде. Можно добавить текст сразу после команды, например: /support не открывается профиль');
       case '/terms':
-        return reply(msg.chat.id, '<b>Правила Comn Course</b>\n\n1. Платформа помогает найти студента, который поможет разобраться с учёбой. Договорённости, сроки и оплата обсуждаются напрямую между пользователями, платформа в расчётах не участвует и комиссию не берёт.\n2. Публиковать запросы и анкеты бесплатно. Платно только продвижение: поднять свою анкету или запрос в топ. Оно оплачивается звёздами Telegram. Если продвижение не включилось, напиши /paysupport, и мы вернём звёзды.\n3. Не плати 100% вперёд незнакомым людям, договаривайся о предоплате частями.\n4. Запрещены помощь во время экзамена в реальном времени, мошенничество и спам. За это блокируем.\n5. Отзывы можно оставить только тому, с кем ты связывался через приложение.');
+        return reply(msg.chat.id, '<b>Правила Comn Course</b>\n\n1. Платформа помогает найти студента, который поможет разобраться с учёбой. Договорённости, сроки и оплата обсуждаются напрямую между пользователями, платформа в расчётах не участвует и комиссию не берёт.\n2. Публиковать запросы и анкеты бесплатно. Платно только продвижение: поднять свою анкету или запрос в топ. Это аукцион в звёздах Telegram: ставка от ' + config.prices.bumpMinStars + ' ⭐, кто поставил больше, тот выше. Если продвижение не включилось, напиши /paysupport, и мы вернём звёзды.\n3. Не плати 100% вперёд незнакомым людям, договаривайся о предоплате частями.\n4. Запрещены помощь во время экзамена в реальном времени, мошенничество и спам. За это блокируем.\n5. Отзывы можно оставить только тому, с кем ты связывался через приложение.');
       // ---- админ ----
       case '/refund': {
         if (!isAdmin(from)) return;
