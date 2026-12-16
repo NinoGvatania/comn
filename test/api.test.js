@@ -13,12 +13,12 @@ const config = {
   reviewAskAfterHours: 48,
 };
 
-function setup() {
+function setup({ rejectSafe } = {}) {
   const db = openDb(':memory:');
   const sent = [];
   const bot = {
     async call(method, body) { sent.push({ method, body }); return method === 'createInvoiceLink' ? 'https://t.me/$invoice' : true; },
-    async safe(method, body) { sent.push({ method, body }); return true; },
+    async safe(method, body) { sent.push({ method, body }); return rejectSafe?.(method, body) ? null : true; },
   };
   const log = { warn() {}, error(e) { console.error(e); } };
   const app = createApp({ db, bot, config, log });
@@ -128,6 +128,13 @@ test('полный сценарий: запрос → отклик → конт�
     sent.length = 0;
     r = await customer('POST', '/api/contact', { user_id: 20, request_id: reqId });
     assert.equal(r.data.sent_to_bot, true);
+    assert.equal(r.data.reachable, true);
+    const toCustomer = sent.find((m) => m.body.chat_id === 10);
+    assert.match(toCustomer.body.text, /tg:\/\/user\?id=20/);
+    assert.deepEqual(toCustomer.body.reply_markup.inline_keyboard[0], [{ text: '✉️ Написать', url: 'tg://user?id=20' }]);
+    const toExec = sent.find((m) => m.body.chat_id === 20);
+    assert.match(toExec.body.text, /href="https:\/\/t\.me\/masha"/, 'у кого есть юзернейм, ссылка через t.me');
+    assert.deepEqual(toExec.body.reply_markup.inline_keyboard[0], [{ text: '✉️ Написать', url: 'https://t.me/masha' }]);
     r = await exec('POST', '/api/contact', { user_id: 10 });
     assert.equal(r.data.link, 'https://t.me/masha');
 
@@ -488,6 +495,40 @@ test('лента запросов: запросы заказчиков с хор
     db.prepare('UPDATE requests SET bumped_until = ?, bump_stars = 50 WHERE id = ?').run(t + 3600, b);
     r = await exec('GET', '/api/requests?scope=feed');
     assert.equal(r.data.items[0].id, b);
+  } finally {
+    server.close();
+  }
+});
+
+test('контакт: у человека без юзернейма закрыт профиль, просим написать первым', async () => {
+  // Telegram отклоняет кнопки tg://user?id для пользователей с закрытой ссылкой на аккаунт
+  const blocked = new Set(['tg://user?id=31', 'tg://user?id=32']);
+  const { sent, server, port } = await setup({ rejectSafe: (m, b) => (b.reply_markup?.inline_keyboard || []).flat().some((x) => blocked.has(x.url)) });
+  try {
+    const a = client(port, { id: 30, first_name: 'Аня', username: 'anya' });
+    const b = client(port, { id: 31, first_name: 'Боря' });
+    const c = client(port, { id: 32, first_name: 'Вера' });
+    await a('GET', '/api/me'); await b('GET', '/api/me'); await c('GET', '/api/me');
+
+    sent.length = 0;
+    let r = await a('POST', '/api/contact', { user_id: 31 });
+    assert.deepEqual(r.data, { sent_to_bot: true, reachable: false });
+    const toA = sent.filter((m) => m.body.chat_id === 30).at(-1);
+    assert.match(toA.body.text, /напишет тебе первым/);
+    assert.doesNotMatch(toA.body.text, /tg:\/\//);
+    const toB = sent.filter((m) => m.body.chat_id === 31);
+    assert.equal(toB.length, 1);
+    assert.match(toB[0].body.text, /напиши ему первым/);
+    assert.deepEqual(toB[0].body.reply_markup.inline_keyboard[0], [{ text: '✉️ Написать', url: 'https://t.me/anya' }]);
+
+    // У обоих нет юзернейма и закрыт профиль: подсказываем завести юзернейм
+    sent.length = 0;
+    r = await c('POST', '/api/contact', { user_id: 31 });
+    assert.equal(r.data.reachable, false);
+    assert.match(sent.find((m) => m.body.chat_id === 32 && /нельзя/.test(m.body.text)).body.text, /Имя пользователя/);
+    const toB2 = sent.filter((m) => m.body.chat_id === 31).at(-1);
+    assert.match(toB2.body.text, /Имя пользователя/);
+    assert.doesNotMatch(toB2.body.text, /tg:\/\//);
   } finally {
     server.close();
   }

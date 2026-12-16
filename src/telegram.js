@@ -76,4 +76,8 @@ export const escapeHtml = (s = '') =>
 
 export const displayName = (u) => [u.first_name, u.last_name].filter(Boolean).join(' ') || (u.username ? '@' + u.username : 'Пользователь');
 
-export const mention = (u) => `<a href="tg://user?id=${u.id}">${escapeHtml(displayName(u))}</a>`;
+// Ссылка на чат с человеком. tg://user?id Telegram не открывает, если у человека в приватности
+// закрыта ссылка на аккаунт («Пересылка сообщений»), поэтому при наличии юзернейма берём t.me
+export const chatUrl = (u) => (u.username ? `https://t.me/${u.username}` : `tg://user?id=${u.id}`);
+
+export const mention = (u) => `<a href="${chatUrl(u)}">${escapeHtml(displayName(u))}</a>`;

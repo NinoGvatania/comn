@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
-import { validateInitData, escapeHtml, displayName, mention } from './telegram.js';
+import { validateInitData, escapeHtml, displayName, mention, chatUrl } from './telegram.js';
 import { CATEGORIES, UNIVERSITIES, UNIVERSITY_GROUPS, SUBJECTS, SUBJECT_GROUPS, WORK_TYPES } from './catalog.js';
 import { POINTS, LEGEND, DIAMOND, LEGEND_TOP, LEAGUES, seasonAt, prevSeason, rankByPoints, leagueInfo } from './leagues.js';
 
@@ -166,14 +166,26 @@ export function createApp({ db, bot, config, log = console }) {
     inline_keyboard: [[{ text, web_app: { url: `${config.webappUrl}/${hash ? '#' + hash : ''}` } }]],
   });
 
-  const notify = (chatId, text, hash, buttonText = 'Открыть') =>
-    bot.safe('sendMessage', {
+  const notify = (chatId, text, hash, buttonText = 'Открыть', topRow = null) => {
+    const rows = [...(topRow ? [topRow] : []), ...(config.webappUrl ? webAppButton(buttonText, hash).inline_keyboard : [])];
+    return bot.safe('sendMessage', {
       chat_id: chatId,
       text,
       parse_mode: 'HTML',
       link_preview_options: { is_disabled: true },
-      ...(config.webappUrl ? { reply_markup: webAppButton(buttonText, hash) } : {}),
+      ...(rows.length ? { reply_markup: { inline_keyboard: rows } } : {}),
     });
+  };
+
+  // Уведомление с кнопкой «Написать» человеку person. Если у него нет юзернейма и закрыта ссылка
+  // на аккаунт, Telegram отклоняет кнопку (BUTTON_USER_PRIVACY_RESTRICTED): тогда шлём fallback без ссылок.
+  // Возвращает true, если чат с person можно открыть.
+  const notifyWithChat = async (chatId, person, text, fallback, hash, buttonText) => {
+    if (await notify(chatId, text, hash, buttonText, [{ text: '✉️ Написать', url: chatUrl(person) }])) return true;
+    if (person.username) return true; // t.me-ссылка рабочая, сообщение не дошло по другой причине
+    await notify(chatId, fallback, hash, buttonText);
+    return false;
+  };
 
   // ---------- аутентификация ----------
   const auth = (req) => {
@@ -555,7 +567,7 @@ export function createApp({ db, bot, config, log = console }) {
   });
 
   // ---------- связь ----------
-  route('POST', '/api/contact', ({ user, body }) => {
+  route('POST', '/api/contact', async ({ user, body }) => {
     const target = getUser(Number(body.user_id));
     if (!target || target.id === user.id) throw bad('Некому писать');
     const requestId = body.request_id ? Number(body.request_id) : null;
@@ -564,14 +576,27 @@ export function createApp({ db, bot, config, log = console }) {
     const before = recent ? null : leagueOf(target.id);
     if (!recent) q('INSERT INTO contacts (from_user, to_user, request_id, created_at) VALUES (?, ?, ?, ?)').run(user.id, target.id, reqRow ? reqRow.id : null, now());
     if (before) (resetBoards(), notifyLeagueUp(target.id, before, leagueOf(target.id)));
+
+    // Без юзернейма t.me-ссылки нет: присылаем инициатору кнопку на чат в бота
+    let reachable = true;
+    if (!target.username) {
+      const name = `<b>${escapeHtml(displayName(target))}</b>`;
+      const tip = user.username ? '' : '\n\nЧтобы тебе точно смогли ответить, задай себе имя пользователя: Настройки Telegram → Имя пользователя.';
+      reachable = await notifyWithChat(user.id, target, `Нажми «Написать», чтобы открыть чат с ${mention(target)}.`,
+        `У ${name} нет имени пользователя и закрыт профиль в настройках приватности Telegram, поэтому открыть с ним чат отсюда нельзя. Мы передали, что ты хочешь связаться: он напишет тебе первым.${tip}`,
+        `user/${target.id}`, 'Профиль');
+    }
     if (!recent) {
       const about = reqRow ? ` по запросу «${escapeHtml(reqRow.title)}»` : '';
-      notify(target.id, `👋 ${mention(user)} хочет связаться с тобой${about}. Скорее всего, он уже пишет тебе в личку.${user.username ? '' : ' Нажми на имя, чтобы открыть чат.'}`, `user/${user.id}`, 'Профиль');
+      const head = `👋 ${mention(user)} хочет связаться с тобой${about}.`;
+      const text = reachable ? `${head} Скорее всего, он уже пишет тебе в личку.` : `${head} Telegram не даёт ему открыть чат с тобой, поэтому напиши ему первым: нажми «Написать».`;
+      const fallback = `👋 <b>${escapeHtml(displayName(user))}</b> хочет связаться с тобой${about}. ` + (reachable
+        ? 'Он напишет тебе в личку.'
+        : 'Но у вас обоих скрыт профиль в Telegram, и открыть чат не получается. Задай себе имя пользователя (Настройки Telegram → Имя пользователя) и снова нажми «Написать» в его профиле.');
+      await notifyWithChat(target.id, user, text, fallback, `user/${user.id}`, 'Профиль');
     }
     if (target.username) return { link: `https://t.me/${target.username}` };
-    // Без юзернейма t.me-ссылки нет, присылаем упоминание в чат с ботом
-    bot.safe('sendMessage', { chat_id: user.id, parse_mode: 'HTML', text: `Нажми на имя, чтобы открыть чат: ${mention(target)}` });
-    return { sent_to_bot: true };
+    return { sent_to_bot: true, reachable };
   });
 
   route('POST', '/api/reviews', ({ user, body }) => {

@@ -269,7 +269,7 @@ async function contact(userId, requestId) {
         if (tg?.openTelegramLink) tg.openTelegramLink(r.link);
         else window.open(r.link, '_blank');
       } else if (r.sent_to_bot) {
-        toast('У пользователя нет юзернейма. Мы прислали ссылку на него в чат с ботом');
+        toast(r.reachable === false ? 'Telegram не даёт открыть чат с этим человеком. Мы попросили его написать тебе первым' : 'У пользователя нет юзернейма. Мы прислали ссылку на него в чат с ботом');
         setTimeout(() => tg?.close?.(), 1800);
       }
     } catch (e) {
