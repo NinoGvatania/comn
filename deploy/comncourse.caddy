@@ -1,7 +1,20 @@
 # Comn Course (github.com/NinoGvatania/comn)
 comncourse.com, www.comncourse.com {
 	encode zstd gzip
-	reverse_proxy comncourse-landing:80
+	# Mini App доступна и по адресу comncourse.com/app/
+	redir /app /app/
+	handle_path /app/* {
+		reverse_proxy comncourse-app:3000
+	}
+	handle /api/* {
+		reverse_proxy comncourse-app:3000
+	}
+	handle /tg/* {
+		reverse_proxy comncourse-app:3000
+	}
+	handle {
+		reverse_proxy comncourse-landing:80
+	}
 }
 
 app.comncourse.com {
