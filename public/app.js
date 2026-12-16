@@ -30,7 +30,8 @@ const avatar = (u, cls = '') => {
   return `<div class="avatar ${cls}" style="background:${COLORS[Math.abs(u?.id || 0) % COLORS.length]}">${esc(letter)}</div>`;
 };
 const stars = (n) => `<span class="stars">${'★'.repeat(Math.round(n))}${'☆'.repeat(5 - Math.round(n))}</span>`;
-const fmtRating = (v) => String(v).replace('.', ',');
+// Рейтинг всегда с одним знаком: 5,0 и 4,9 читаются как оценка и стоят ровно в списке
+const fmtRating = (v) => Number(v).toFixed(1).replace('.', ',');
 // Линейные иконки интерфейса (сетка 24×24, обводка)
 const ICON = {
   flame: '<svg viewBox="0 0 24 24"><path d="M12.5 2.5c.4 3.4 5.5 5.6 5.5 11a6 6 0 0 1-12 0c0-2.6 1.2-4.4 2.6-5.6.1 1.8.9 3 2 3.6-.2-3.7.4-6.4 1.9-9Z"/></svg>',
@@ -50,6 +51,7 @@ const ICON = {
   star: '<svg viewBox="0 0 24 24"><path d="M12 3.5 14.4 9l5.6.5-4.3 3.7 1.3 5.6L12 15.9l-5 2.9 1.3-5.6L4 9.5 9.6 9z"/></svg>',
   alert: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5v5M12 16h.01"/></svg>',
   hand: '<svg viewBox="0 0 24 24"><path d="M8 13V5.5a1.5 1.5 0 0 1 3 0V11m0-1V4a1.5 1.5 0 0 1 3 0v7m0-5.5a1.5 1.5 0 0 1 3 0V13m0-4a1.5 1.5 0 0 1 3 0v5.5a7 7 0 0 1-7 7h-.5a7 7 0 0 1-5.6-2.8L4 15.5a1.6 1.6 0 0 1 2.4-2.1L8 15"/></svg>',
+  arrow: '<svg viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></svg>',
   cap: '<svg viewBox="0 0 24 24"><path d="M2.5 9.5 12 5l9.5 4.5L12 14z"/><path d="M6.5 11.6v4.2c3.3 2.3 7.7 2.3 11 0v-4.2"/><path d="M21.5 9.5v5"/></svg>',
 };
 
@@ -199,6 +201,15 @@ const leagueCard = (l, { compact = false, mine = !compact } = {}) => {
   </section>`;
 };
 
+// Наклейка-вспышка с процентом для рекламной плашки «Звёзды за друзей»
+const BURST = Array.from({ length: 24 }, (_, i) => {
+  const a = (Math.PI * i) / 12 - Math.PI / 2;
+  const r = i % 2 ? 24.6 : 30;
+  return `${i ? 'L' : 'M'}${(32 + r * Math.cos(a)).toFixed(1)} ${(32 + r * Math.sin(a)).toFixed(1)}`;
+}).join('') + 'Z';
+const percentSticker = (text) =>
+  `<svg class="burst" viewBox="0 0 64 64" aria-hidden="true"><path d="${BURST}" fill="#ffd84d" ${INK}/><text x="32" y="32" dy=".36em" text-anchor="middle" style="font-size:${text.length > 3 ? 11.5 : 14.5}px">${esc(text)}</text></svg>`;
+
 // Шторка «Как работают лиги»: очки, лестница лиг, сезон. Открывается из профиля и по плашке лиги
 function leagueSheet(currentKey, { mine = false, season = null } = {}) {
   const list = leagueList();
@@ -322,7 +333,7 @@ const routes = [
   [/^request\/(\d+)$/, renderRequest],
   [/^request\/(\d+)\/edit$/, renderRequestForm],
   [/^favorites$/, renderFavorites],
-  [/^user\/(\d+)(\/review)?$/, renderUser],
+  [/^user\/(\d+)(?:\/(review|executor|customer))?$/, renderUser],
   [/^executor\/edit$/, renderExecutorForm],
   [/^payments$/, renderPayments],
   [/^earn$/, renderEarn],
@@ -510,16 +521,14 @@ function reviewSheet({ target, role, existing, onDone }) {
   openSheet(
     role === 'executor' ? 'Отзыв об исполнителе' : 'Отзыв о заказчике',
     `<div class="row" style="margin-bottom:6px">${avatar(target)}<div><b>${esc(target.name)}</b><div class="sub">${role === 'executor' ? 'как исполнитель' : 'как заказчик'}</div></div></div>
-     <div class="star-input">${[1, 2, 3, 4, 5].map((i) => `<button data-s="${i}">★</button>`).join('')}</div>
+     ${rateStars(rating)}
      <label class="field"><span>${role === 'executor' ? 'Как помог? Уложился в срок?' : 'Чётко поставил задачу? Заплатил как договорились?'}</span>
      <textarea data-t maxlength="1500" placeholder="Поделись впечатлением">${esc(existing?.text || '')}</textarea></label>
      <button class="btn block" data-send>Отправить</button>`,
     (s) => {
-      const paint = () => s.querySelectorAll('[data-s]').forEach((b) => b.classList.toggle('on', Number(b.dataset.s) <= rating));
-      paint();
-      s.querySelector('.star-input').addEventListener('click', (e) => {
+      s.querySelector('[data-stars]').addEventListener('click', (e) => {
         const b = e.target.closest('[data-s]');
-        if (b) ((rating = Number(b.dataset.s)), haptic('soft'), paint());
+        if (b) ((rating = Number(b.dataset.s)), haptic('soft'), paintStars(s, rating));
       });
       s.querySelector('[data-send]').addEventListener('click', async (e) => {
         if (!rating) return toast('Поставь оценку');
@@ -1128,45 +1137,108 @@ async function renderExecutors(_, alive) {
 
 // Плитки с цифрами профиля: рейтинги и сколько человек нажали «Написать»
 const reviewsWord = (n) => `${n} ${plural(n, 'отзыв', 'отзыва', 'отзывов')}`;
-const ratingTile = (r, label, href) =>
-  `<div class="stat${href ? ' tap' : ''}"${href ? ` data-href="${href}"` : ''}><div class="num">${r.avg != null ? `${fmtRating(r.avg)}<small>★</small>` : '—'}</div><div class="lbl">${label}<span>${r.count ? reviewsWord(r.count) : 'нет отзывов'}</span></div></div>`;
-const contactsTile = (n, href) =>
-  `<div class="stat${href ? ' tap' : ''}"${href ? ` data-href="${href}"` : ''}><div class="num">${n}</div><div class="lbl">${plural(n, 'написал', 'написали', 'написали')}<span>в Telegram</span></div></div>`;
+// Плитка рейтинга. href: переход на другой экран, rev: прокрутка к отзывам этой стороны в анкете
+const ratingTile = (r, label, { href, rev } = {}) =>
+  `<div class="stat${href || rev ? ' tap' : ''}"${href ? ` data-href="${href}"` : ''}${rev ? ` data-rev="${rev}" role="button"` : ''}><div class="num">${r.avg != null ? `${fmtRating(r.avg)}<small>★</small>` : '—'}</div><div class="lbl">${label}<span>${r.count ? reviewsWord(r.count) : 'нет отзывов'}</span></div></div>`;
+const contactsTile = (n) =>
+  `<div class="stat"><div class="num">${n}</div><div class="lbl">${plural(n, 'написал', 'написали', 'написали')}<span>в Telegram</span></div></div>`;
 
-async function renderUser([, id, review], alive) {
-  const d = await api('/api/users/' + id);
+// Звёзды, которыми ставят оценку: наклейки с контуром, как значки лиг
+const RATE_STAR = '<svg viewBox="0 0 32 32" aria-hidden="true"><path d="M16 3.6 19.6 11.6 28.4 12.6 21.9 18.5 23.6 27.1 16 22.8 8.4 27.1 10.1 18.5 3.6 12.6 12.4 11.6Z"/></svg>';
+const rateStars = (rating) =>
+  `<div class="rate-stars" data-stars>${[1, 2, 3, 4, 5].map((i) => `<button type="button" data-s="${i}" class="${i <= rating ? 'on' : ''}" aria-label="${i} из 5">${RATE_STAR}</button>`).join('')}</div>`;
+// Перекрасить звёзды на месте: новые «приклеиваются» по очереди
+const paintStars = (box, rating) =>
+  box.querySelectorAll('[data-s]').forEach((b) => {
+    const on = Number(b.dataset.s) <= rating;
+    b.classList.toggle('pop', on && !b.classList.contains('on'));
+    b.classList.toggle('on', on);
+  });
+const RATING_WORD = ['Поставь оценку', 'Плохо', 'Так себе', 'Нормально', 'Хорошо', 'Отлично'];
+const REVIEW_SIDE = {
+  executor: { tab: 'Об исполнителе', title: 'Отзывы об исполнителе', hint: 'как помог, уложился ли в срок', ask: 'Как помог? Уложился в срок?' },
+  customer: { tab: 'О заказчике', title: 'Отзывы о заказчике', hint: 'чётко ли поставил задачу, заплатил ли', ask: 'Чётко поставил задачу? Заплатил как договорились?' },
+};
+// Сколько отзывов видно сразу; остальные раскрываются кнопкой
+const REVIEWS_SHOWN = 3;
+
+async function renderUser([, id, tab], alive) {
+  let d = await api('/api/users/' + id);
   if (!alive()) return;
-  const u = d.user;
-  const ex = d.executor;
-  // Отзыв оставляют прямо в своей секции: строка как поле комментария
-  let lockShown = false;
-  const compose = (role) => {
-    if (d.is_me) return '';
-    if (!d.can_review) {
-      if (lockShown) return '';
-      lockShown = true;
-      return `<div class="compose locked"><span class="lock">${ICON.lock}</span><span class="ph"><span>Оставить отзыв можно после того, как свяжетесь через приложение</span></span></div>`;
-    }
+  const meId = state.me.user.id;
+  const sides = () => (d.executor ? ['executor', 'customer'] : ['customer']);
+  // Блок отзывов: какая сторона открыта, раскрыт ли список и черновик отзыва для каждой стороны
+  const rv = { role: sides().includes(tab) ? tab : sides()[0], all: {}, draft: {} };
+  const draftOf = (role) => (rv.draft[role] ||= { open: false, rating: 0, text: '' });
+  const startDraft = (role, rating) => {
     const mine = d.my_reviews[role];
-    const hint = mine ? 'твоя оценка' : role === 'executor' ? 'как помог, уложился ли в срок' : 'чётко ли поставил задачу, заплатил ли';
-    return `<button class="compose" data-review="${role}">${avatar(state.me.user, 'xs')}<span class="ph"><b>${mine ? 'Изменить свой отзыв' : 'Оставить отзыв'}</b><span>${hint}</span></span><span class="stars ${mine ? 'on' : ''}">${mine ? '★'.repeat(mine.rating) + '☆'.repeat(5 - mine.rating) : '★★★★★'}</span></button>`;
+    Object.assign(draftOf(role), { open: true, rating: rating ?? mine?.rating ?? 0, text: mine?.text || '' });
   };
-  const reviewRow = (r) =>
-    `<div class="review"><div class="head">${avatar(r.author, 'xs')}<div class="grow"><div class="who ellipsis">${esc(r.author.name)}</div><div class="when">${stars(r.rating)} · ${fmtDate(r.created_at)}</div></div></div>${r.text ? `<div class="txt">${esc(r.text)}</div>` : ''}</div>`;
-  const section = (role, title, list, note) => {
-    const count = d.ratings[role].count;
-    const rows = list === null ? `<div class="review empty-r">${note}</div>` : list.length ? list.map(reviewRow).join('') : '<div class="review empty-r">Отзывов пока нет</div>';
-    return `<div class="sec-head"><h2>${title}</h2>${count && list !== null ? `<span class="cnt">${reviewsWord(count)}</span>` : ''}</div><div class="review-list">${compose(role)}${rows}</div>`;
+  if (tab === 'review' && d.can_review) startDraft(rv.role);
+
+  const reviewRow = (r) => {
+    const long = r.text.length > 260;
+    return `<div class="review"><div class="head">${avatar(r.author, 'xs')}<div class="grow"><div class="who ellipsis">${esc(r.author.name)}</div><div class="when">${stars(r.rating)} · ${fmtDate(r.created_at)}</div></div></div>${
+      r.text ? `<div class="txt${long ? ' clamp' : ''}">${esc(r.text)}</div>${long ? '<button class="rv-full" data-full>Читать полностью</button>' : ''}` : ''
+    }</div>`;
   };
-  const showCustomer = d.reviews.customer !== null || (!d.is_me && d.can_review);
-  const where = ex?.university || u.university;
-  $app.innerHTML = `
+  // Плашка «оцени и напиши отзыв»: приглашение, свой отзыв или поле, если человек уже ставит оценку
+  const rateBox = (role) => {
+    if (d.is_me) return '';
+    if (!d.can_review) return `<div class="rv-lock"><span class="lock">${ICON.lock}</span><span>Оставить отзыв можно после того, как свяжетесь через приложение</span></div>`;
+    const S = REVIEW_SIDE[role];
+    const mine = d.my_reviews[role];
+    const dr = draftOf(role);
+    const me = avatar(state.me.user, 'xs');
+    if (dr.open)
+      return `<div class="rv-rate open">${me}<b class="rv-title" data-word>${RATING_WORD[dr.rating]}</b>${rateStars(dr.rating)}
+        <textarea data-t maxlength="1500" rows="3" placeholder="${S.ask}" aria-label="Текст отзыва">${esc(dr.text)}</textarea>
+        <div class="rv-actions"><button class="btn ghost small" data-cancel>Отмена</button><button class="btn small grow" data-send>${mine ? 'Сохранить' : 'Отправить'}</button></div></div>`;
+    if (mine)
+      return `<div class="rv-rate">${me}<b class="rv-title">Твой отзыв</b>${rateStars(mine.rating)}
+        ${mine.text ? `<p class="rv-mine">${esc(mine.text)}</p>` : ''}<button class="btn ghost small" data-edit>${ICON.pencil}Изменить</button></div>`;
+    return `<div class="rv-rate">${me}<b class="rv-title">Оцени и напиши отзыв</b><span class="rv-hint">${S.hint}</span>${rateStars(0)}</div>`;
+  };
+  const reviewsHtml = () => {
+    const role = rv.role;
+    const all = sides();
+    const r = d.ratings[role];
+    const list = d.reviews[role]; // null: тексты отзывов о заказчике видят только исполнители и он сам
+    const mine = !d.is_me && d.my_reviews[role];
+    // свой отзыв уже стоит в плашке, в списке его не повторяем
+    const rows = (list || []).filter((x) => !(mine && x.author.id === meId));
+    // один оставшийся отзыв за кнопкой не прячем: показываем сразу
+    const shown = rv.all[role] || rows.length <= REVIEWS_SHOWN + 1 ? rows : rows.slice(0, REVIEWS_SHOWN);
+    const rest = rows.length - shown.length;
+    const head =
+      all.length > 1
+        ? `<h2>Отзывы</h2><div class="seg">${all.map((x) => `<button data-side="${x}" class="${x === role ? 'on' : ''}">${REVIEW_SIDE[x].tab}${d.ratings[x].count ? `<span class="n">${d.ratings[x].count}</span>` : ''}</button>`).join('')}</div>`
+        : `<h2>${REVIEW_SIDE[role].title}</h2>`;
+    const sum = r.count
+      ? `<div class="rv-num">${fmtRating(r.avg)}</div><div><div class="stars">${'★'.repeat(Math.round(r.avg))}<span>${'★'.repeat(5 - Math.round(r.avg))}</span></div><div class="rv-cnt">${reviewsWord(r.count)}</div></div>`
+      : `<div><div class="rv-none">Отзывов пока нет</div><div class="rv-cnt">${d.is_me ? 'появятся после первых заказов' : d.can_review ? 'твой будет первым' : 'их оставляют те, кто уже связывался'}</div></div>`;
+    const note =
+      list === null
+        ? `<div class="rv-note">Отзывы о заказчике видят только исполнители.${!d.is_me && d.can_review ? ' Твой отзыв увидят они и сам заказчик.' : ''}</div>`
+        : rv.all[role] && r.count > list.length
+          ? `<div class="rv-note">Показаны последние ${reviewsWord(list.length)}.</div>`
+          : '';
+    return `${head}<div class="card rv-card"><div class="rv-sum">${sum}</div>${rateBox(role)}
+      ${shown.length ? `<div class="rv-list">${shown.map(reviewRow).join('')}</div>` : ''}
+      ${rest > 0 ? `<button class="rv-more" data-more>Показать ещё ${rest}</button>` : ''}${note}</div>`;
+  };
+
+  const paint = () => {
+    const u = d.user;
+    const ex = d.executor;
+    const where = ex?.university || u.university;
+    $app.innerHTML = `
     <div class="profile-head">${leagueAvatar(u, d.league)}<div class="name">${esc(u.name)}</div>
       <div class="sub meta">${[u.username ? '@' + esc(u.username) : '', where ? esc(where) : ''].filter(Boolean).join(' · ')}</div>
       ${ex?.is_bumped ? `<div class="chips"><span class="badge top">${ICON.flame}Топ</span></div>` : ''}
       ${ex ? `<div class="fav-corner">${favBtn('executor', u.id, d.is_favorite)}</div>` : ''}</div>
     <div class="stat-row ${ex ? 'three' : ''}" style="margin-top:16px">
-      ${ex ? ratingTile(d.ratings.executor, 'исполнитель') : ''}${ratingTile(d.ratings.customer, 'заказчик')}${ex ? contactsTile(d.stats.contacts) : ''}
+      ${ex ? ratingTile(d.ratings.executor, 'исполнитель', { rev: 'executor' }) : ''}${ratingTile(d.ratings.customer, 'заказчик', { rev: 'customer' })}${ex ? contactsTile(d.stats.contacts) : ''}
     </div>
     ${ex && d.league ? `<div style="margin-top:10px">${leagueCard(d.league, { compact: true, mine: d.is_me })}</div>` : ''}
     ${ex ? `<div class="card info-card" style="margin-top:10px">
@@ -1179,16 +1251,98 @@ async function renderUser([, id, review], alive) {
     ${d.is_me ? `<p class="sub" style="text-align:center;margin-top:14px">Так твою анкету видят другие. У них здесь кнопка «${u.can_open_chat ? 'Написать в Telegram' : 'Попросить написать мне'}».</p>` : ''}
     ${!d.is_me ? `<button class="btn block" style="margin-top:12px" data-contact>${ICON.send}${u.can_open_chat ? 'Написать в Telegram' : 'Попросить написать мне'}</button>
       ${u.can_open_chat ? '' : '<p class="sub" style="text-align:center;margin-top:8px">У этого человека скрыт профиль в Telegram, поэтому чат отсюда не открыть. Мы сообщим ему, и он напишет тебе первым.</p>'}` : ex ? '<button class="btn block soft" style="margin-top:10px" data-href="executor/edit">Редактировать анкету</button>' : ''}
-    ${ex ? section('executor', 'Отзывы об исполнителе', d.reviews.executor) : ''}
-    ${showCustomer ? section('customer', 'Отзывы о заказчике', d.reviews.customer, 'Отзывы о заказчике видят только исполнители. Твой отзыв увидят они и сам заказчик.') : ''}
+    <section class="rv" data-reviews>${reviewsHtml()}</section>
     ${!d.is_me ? '<button class="btn danger block" style="margin-top:18px" data-complain>Пожаловаться</button>' : ''}`;
-  $app.querySelector('[data-contact]')?.addEventListener('click', () => contact(u.id));
-  $app.querySelector('[data-complain]')?.addEventListener('click', () => complaintSheet(u));
-  $app.querySelectorAll('[data-review]').forEach((b) =>
-    b.addEventListener('click', () => reviewSheet({ target: u, role: b.dataset.review, existing: d.my_reviews[b.dataset.review], onDone: router })),
-  );
-  bindHrefs();
-  if (review && d.can_review) reviewSheet({ target: u, role: ex ? 'executor' : 'customer', existing: d.my_reviews[ex ? 'executor' : 'customer'], onDone: () => go('user/' + u.id) });
+    $app.querySelector('[data-contact]')?.addEventListener('click', () => contact(u.id));
+    $app.querySelector('[data-complain]')?.addEventListener('click', () => complaintSheet(u));
+    bindHrefs();
+    bindReviews();
+  };
+
+  // Блок отзывов перерисовывается отдельно: страница не прыгает, когда переключают сторону или раскрывают список
+  const bindReviews = () => {
+    const box = $app.querySelector('[data-reviews]');
+    const redraw = () => (box.innerHTML = reviewsHtml());
+    const toBlock = () => box.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    // плитки рейтинга наверху ведут к отзывам своей стороны
+    $app.querySelectorAll('[data-rev]').forEach((t) =>
+      t.addEventListener('click', () => {
+        haptic('soft');
+        rv.role = t.dataset.rev;
+        redraw();
+        toBlock();
+      }),
+    );
+    box.addEventListener('input', (e) => {
+      if (e.target.matches('[data-t]')) draftOf(rv.role).text = e.target.value;
+    });
+    box.addEventListener('click', async (e) => {
+      const hit = (sel) => e.target.closest(sel);
+      const role = rv.role;
+      const dr = draftOf(role);
+      let b;
+      if ((b = hit('[data-side]'))) {
+        if (b.dataset.side === role) return;
+        haptic('soft');
+        rv.role = b.dataset.side;
+        // списки разной длины: держим переключатель на том же месте экрана
+        const top = box.getBoundingClientRect().top;
+        redraw();
+        window.scrollBy(0, box.getBoundingClientRect().top - top);
+      } else if ((b = hit('[data-s]'))) {
+        haptic('soft');
+        const n = Number(b.dataset.s);
+        if (!dr.open) {
+          // первая звезда раскрывает поле отзыва прямо в плашке
+          startDraft(role, n);
+          redraw();
+          paintStars(box, 0);
+          paintStars(box, n);
+          box.querySelector('.rv-rate').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+        } else {
+          dr.rating = n;
+          paintStars(box, n);
+          box.querySelector('[data-word]').textContent = RATING_WORD[n];
+        }
+      } else if (hit('[data-edit]')) {
+        startDraft(role);
+        redraw();
+      } else if (hit('[data-cancel]')) {
+        rv.draft[role] = null;
+        redraw();
+      } else if ((b = hit('[data-send]'))) {
+        if (!dr.rating) return toast('Поставь оценку');
+        b.disabled = true;
+        try {
+          await api('/api/reviews', { method: 'POST', body: { target_id: d.user.id, role, rating: dr.rating, text: dr.text } });
+          const fresh = await api('/api/users/' + id);
+          if (!alive()) return;
+          d = fresh;
+          rv.draft[role] = null;
+          tg?.HapticFeedback?.notificationOccurred?.('success');
+          toast('Спасибо за отзыв!');
+          // оценка меняет рейтинг и лигу наверху: рисуем страницу заново на том же месте
+          const y = window.scrollY;
+          paint();
+          window.scrollTo(0, y);
+        } catch (err) {
+          b.disabled = false;
+          toast(err.message);
+        }
+      } else if (hit('[data-more]')) {
+        rv.all[role] = true;
+        redraw();
+      } else if ((b = hit('[data-full]'))) {
+        b.previousElementSibling.classList.remove('clamp');
+        b.remove();
+      }
+    });
+  };
+
+  paint();
+  // Пришли по ссылке на отзывы (из своего профиля или из уведомления «оцени»): показываем блок сразу.
+  // Роутер после отрисовки прокручивает страницу наверх, поэтому ждём следующий кадр
+  if (tab) setTimeout(() => alive() && $app.querySelector('[data-reviews]')?.scrollIntoView({ block: 'start' }), 60);
 }
 
 async function renderProfile(_, alive) {
@@ -1213,18 +1367,22 @@ async function renderProfile(_, alive) {
       </div></div>`;
   }
   const aff = me.affiliate;
+  // Вход в партнёрку: рекламная плашка в духе афиши с приветствия, чтобы на неё хотелось нажать
   const affBlock = aff
     ? `<div class="card tap earn-card" data-href="earn">
-        <div class="row between"><b>Звёзды за друзей</b><span class="badge top">${fmtNum(aff.percent)}%</span></div>
-        <div class="sub" style="margin-top:6px">Зови однокурсников по своей ссылке: Telegram переведёт тебе ${fmtNum(aff.percent)}% звёзд, которые они потратят на продвижение.</div>
-        ${aff.earned || aff.invited ? `<div class="row" style="gap:18px;margin-top:10px"><span><b>${fmtNum(aff.earned)} ⭐</b> <span class="sub">начислено</span></span><span><b>${aff.invited}</b> <span class="sub">${plural(aff.invited, 'приглашённый', 'приглашённых', 'приглашённых')}</span></span></div>` : ''}
+        ${percentSticker(fmtNum(aff.percent) + '%')}
+        <div class="earn-card-title">Звёзды за друзей</div>
+        <div class="earn-card-text">Зови однокурсников по своей ссылке: Telegram переведёт тебе ${fmtNum(aff.percent)}% звёзд с их продвижения.</div>
+        <div class="earn-card-foot"><span class="btn small">Позвать друзей${ICON.arrow}</span>${
+          aff.earned || aff.invited ? `<span class="earn-card-stat"><b>${fmtNum(aff.earned)} ⭐</b> начислено · <b>${aff.invited}</b> ${plural(aff.invited, 'друг', 'друга', 'друзей')}</span>` : ''
+        }</div>
       </div>`
     : '';
   $app.innerHTML = `
     <div class="profile-head">${leagueAvatar(u, me.league)}<div class="name">${esc(u.name)}</div><div class="sub meta">${[u.username ? '@' + esc(u.username) : '', u.university ? esc(u.university) : ''].filter(Boolean).join(' · ')}</div></div>
     ${!u.can_open_chat ? '<div class="warn" style="margin:10px 0">У тебя скрыт профиль в настройках приватности Telegram и нет юзернейма, поэтому написать тебе первым не смогут. Когда кто-то захочет связаться, бот пришлёт тебе кнопку, чтобы ты написал сам.</div>' : ''}
     <div class="stat-row ${ex ? 'three' : ''}" style="margin:16px 0 10px">
-      ${ex ? ratingTile(me.ratings.executor, 'исполнитель', `user/${u.id}`) : ''}${ratingTile(me.ratings.customer, 'заказчик', `user/${u.id}`)}${ex ? contactsTile(me.stats.contacts) : ''}
+      ${ex ? ratingTile(me.ratings.executor, 'исполнитель', { href: `user/${u.id}/executor` }) : ''}${ratingTile(me.ratings.customer, 'заказчик', { href: `user/${u.id}/customer` })}${ex ? contactsTile(me.stats.contacts) : ''}
     </div>
     ${me.league ? `<div style="margin-bottom:10px">${leagueCard(me.league)}</div>` : ''}
     ${execBlock}
