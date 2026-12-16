@@ -197,7 +197,7 @@ test('статика отдаётся, выход за пределы public з�
   try {
     let res = await fetch(`http://127.0.0.1:${port}/`);
     assert.equal(res.status, 200);
-    assert.match(await res.text(), /Comn Contact/);
+    assert.match(await res.text(), /Comn Course/);
     res = await fetch(`http://127.0.0.1:${port}/..%2fsrc%2fconfig.js`);
     assert.equal(res.status, 404);
   } finally {

@@ -1,4 +1,4 @@
-// Comn Contact Mini App: без сборки, без фреймворков
+// Comn Course Mini App: без сборки, без фреймворков
 const tg = window.Telegram?.WebApp;
 const $app = document.getElementById('app');
 const $tabbar = document.getElementById('tabbar');
@@ -270,7 +270,7 @@ async function buy(product) {
 // ---------- экраны ----------
 function renderWelcome() {
   $app.innerHTML = `
-    <div class="splash" style="min-height:auto;padding:40px 0 20px"><img src="logo.svg" width="64" height="64" alt="" /><div class="splash-title">Comn Contact</div>
+    <div class="splash" style="min-height:auto;padding:40px 0 20px"><img src="logo.svg" width="64" height="64" alt="" /><div class="splash-title">Comn Course</div>
     <div class="sub" style="text-align:center;max-width:300px">Студенты помогают студентам. Находи тех, кто уже сдал этот предмет в твоём вузе.</div></div>
     <div class="stack">
       <button class="cat" data-role="customer"><b>🙋 Мне нужна помощь</b><span class="sub">Опиши задачу, и студенты откликнутся. Бесплатно.</span></button>
@@ -620,7 +620,7 @@ async function renderUser([, id, review], alive) {
         ${ex.work_types.length ? `<div class="sub" style="margin-bottom:4px">Типы работ</div><div class="chips" style="margin-bottom:10px">${ex.work_types.map((s) => `<span class="chip">${esc(s)}</span>`).join('')}</div>` : ''}
         ${ex.about ? `<div class="sub">О себе</div><div style="white-space:pre-wrap;margin-bottom:10px">${esc(ex.about)}</div>` : ''}
         ${ex.price_from ? `<div class="sub">Цена</div><div style="margin-bottom:10px">от ${ex.price_from} ₽</div>` : ''}
-        <div class="sub">${d.stats.contacts ? `Написали ${d.stats.contacts} ${plural(d.stats.contacts, 'человек', 'человека', 'человек')} · ` : ''}в Comn Contact с ${fmtDate(u.created_at)}</div>
+        <div class="sub">${d.stats.contacts ? `Написали ${d.stats.contacts} ${plural(d.stats.contacts, 'человек', 'человека', 'человек')} · ` : ''}в Comn Course с ${fmtDate(u.created_at)}</div>
       </div>` : u.university ? `<div class="card" style="margin-top:10px"><div class="sub">Вуз</div>${esc(u.university)}</div>` : ''}
     ${!d.is_me ? `<div class="stack" style="margin-top:12px"><button class="btn block" data-contact>Написать в Telegram</button>
       ${d.can_review ? `<div class="row">${ex ? `<button class="btn soft grow small" data-review="executor">${d.my_reviews.executor ? 'Изменить отзыв' : 'Оценить'} как исполнителя</button>` : ''}<button class="btn soft grow small" data-review="customer">${d.my_reviews.customer ? 'Изменить отзыв' : 'Оценить'} как заказчика</button></div>` : '<p class="sub" style="text-align:center">Оставить отзыв можно после того, как свяжетесь через приложение</p>'}</div>` : ''}
@@ -672,7 +672,7 @@ async function renderProfile(_, alive) {
       <button class="chev" data-cmd="support">Написать команде</button>
       <button class="chev" data-cmd="terms">Правила и оплата</button>
     </div>
-    <p class="sub" style="text-align:center;margin-top:16px">Comn Contact · студенты для студентов</p>`;
+    <p class="sub" style="text-align:center;margin-top:16px">Comn Course · студенты для студентов</p>`;
   $app.querySelectorAll('[data-buy]').forEach((b) => b.addEventListener('click', () => buy(b.dataset.buy)));
   $app.querySelectorAll('[data-cmd]').forEach((b) =>
     b.addEventListener('click', () => {

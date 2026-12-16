@@ -16,7 +16,7 @@ const app = createApp({ db, bot, config });
 const botHandler = createBotHandler({ db, bot, app, config });
 
 const server = http.createServer((req, res) => app.handleHttp(req, res, { onWebhook: botHandler.handleUpdate }));
-server.listen(config.port, () => console.log(`Comn Contact слушает порт ${config.port}${config.devAuth ? ' (DEV_AUTH: вход без Telegram)' : ''}`));
+server.listen(config.port, () => console.log(`Comn Course слушает порт ${config.port}${config.devAuth ? ' (DEV_AUTH: вход без Telegram)' : ''}`));
 
 if (config.botToken) {
   await botHandler.setup();

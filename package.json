@@ -1,8 +1,8 @@
 {
-  "name": "comncontact-miniapp",
+  "name": "comncourse-miniapp",
   "version": "0.1.0",
   "private": true,
-  "description": "Comn Contact: Telegram Mini App биржи «студенты для студентов»",
+  "description": "Comn Course: Telegram Mini App биржи «студенты для студентов»",
   "type": "module",
   "engines": { "node": ">=22.5" },
   "scripts": {

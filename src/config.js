@@ -16,7 +16,7 @@ export const config = {
   botToken: process.env.BOT_TOKEN || '',
   webappUrl: (process.env.WEBAPP_URL || '').replace(/\/$/, ''),
   port: int(process.env.PORT, 3000),
-  dbPath: process.env.DB_PATH || './data/comncontact.db',
+  dbPath: process.env.DB_PATH || './data/comncourse.db',
   adminIds: (process.env.ADMIN_IDS || '').split(',').map((s) => Number(s.trim())).filter(Boolean),
   useWebhook: !!process.env.USE_WEBHOOK,
   botApiBase: process.env.BOT_API_BASE || 'https://api.telegram.org',

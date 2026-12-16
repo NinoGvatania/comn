@@ -36,12 +36,12 @@ export function createBotHandler({ db, bot, app, config, log = console }) {
     const ex = db.prepare('SELECT * FROM executor_profiles WHERE user_id = ?').get(msg.from.id);
     const until = product === 'placement' ? ex?.published_until : ex?.bumped_until;
     const date = until ? new Date(until * 1000).toLocaleString('ru-RU', { timeZone: 'Europe/Moscow', day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' }) : '';
-    await reply(msg.chat.id, `✅ Оплачено: ${PRODUCT_TITLES[product] || product}, ${msg.successful_payment.total_amount} ⭐${date ? `\nДействует до ${date} (МСК)` : ''}\n\nЕсли что-то пошло не так, напиши /paysupport`, config.webappUrl ? { reply_markup: app.webAppButton('Открыть Comn Contact', 'profile') } : {});
+    await reply(msg.chat.id, `✅ Оплачено: ${PRODUCT_TITLES[product] || product}, ${msg.successful_payment.total_amount} ⭐${date ? `\nДействует до ${date} (МСК)` : ''}\n\nЕсли что-то пошло не так, напиши /paysupport`, config.webappUrl ? { reply_markup: app.webAppButton('Открыть Comn Course', 'profile') } : {});
   }
 
   async function onStart(msg) {
-    const text = `Привет, ${escapeHtml(msg.from.first_name || '')}! Это <b>Comn Contact</b>: студенты помогают студентам.\n\n• Нужна помощь с учёбой? Опиши запрос, и студенты из твоего вуза откликнутся.\n• Хорошо разбираешься в предмете? Заполни анкету исполнителя и бери запросы.\n\nДоговариваетесь напрямую в личке Telegram, платформа комиссию не берёт.`;
-    await reply(msg.chat.id, text, config.webappUrl ? { reply_markup: app.webAppButton('Открыть Comn Contact') } : {});
+    const text = `Привет, ${escapeHtml(msg.from.first_name || '')}! Это <b>Comn Course</b>: студенты помогают студентам.\n\n• Нужна помощь с учёбой? Опиши запрос, и студенты из твоего вуза откликнутся.\n• Хорошо разбираешься в предмете? Заполни анкету исполнителя и бери запросы.\n\nДоговариваетесь напрямую в личке Telegram, платформа комиссию не берёт.`;
+    await reply(msg.chat.id, text, config.webappUrl ? { reply_markup: app.webAppButton('Открыть Comn Course') } : {});
   }
 
   async function onCommand(msg) {
@@ -61,7 +61,7 @@ export function createBotHandler({ db, bot, app, config, log = console }) {
           ? 'Мы получили обращение по оплате и ответим в личке. Если оплата прошла, а услуга не включилась, вернём звёзды.'
           : 'Сообщение передано команде. Можно добавить текст сразу после команды, например: /support не открывается профиль');
       case '/terms':
-        return reply(msg.chat.id, '<b>Правила Comn Contact</b>\n\n1. Платформа помогает найти студента, который поможет разобраться с учёбой. Договорённости, сроки и оплата обсуждаются напрямую между пользователями, платформа в расчётах не участвует и комиссию не берёт.\n2. Платные услуги (размещение анкеты и поднятие в топ) оплачиваются звёздами Telegram. Если услуга не включилась, напиши /paysupport, и мы вернём звёзды.\n3. Не плати 100% вперёд незнакомым людям, договаривайся о предоплате частями.\n4. Запрещены помощь во время экзамена в реальном времени, мошенничество и спам. За это блокируем.\n5. Отзывы можно оставить только тому, с кем ты связывался через приложение.');
+        return reply(msg.chat.id, '<b>Правила Comn Course</b>\n\n1. Платформа помогает найти студента, который поможет разобраться с учёбой. Договорённости, сроки и оплата обсуждаются напрямую между пользователями, платформа в расчётах не участвует и комиссию не берёт.\n2. Платные услуги (размещение анкеты и поднятие в топ) оплачиваются звёздами Telegram. Если услуга не включилась, напиши /paysupport, и мы вернём звёзды.\n3. Не плати 100% вперёд незнакомым людям, договаривайся о предоплате частями.\n4. Запрещены помощь во время экзамена в реальном времени, мошенничество и спам. За это блокируем.\n5. Отзывы можно оставить только тому, с кем ты связывался через приложение.');
       // ---- админ ----
       case '/refund': {
         if (!isAdmin(from)) return;
@@ -117,7 +117,7 @@ export function createBotHandler({ db, bot, app, config, log = console }) {
     if (!config.botToken) return;
     await bot.safe('setMyCommands', {
       commands: [
-        { command: 'start', description: 'Открыть Comn Contact' },
+        { command: 'start', description: 'Открыть Comn Course' },
         { command: 'help', description: 'Помощь' },
         { command: 'terms', description: 'Правила' },
         { command: 'paysupport', description: 'Проблема с оплатой' },
