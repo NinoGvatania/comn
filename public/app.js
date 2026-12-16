@@ -293,6 +293,12 @@ async function contact(userId, requestId) {
       } else if (r.sent_to_bot) {
         toast('У пользователя нет юзернейма. Мы прислали ссылку на него в чат с ботом');
         setTimeout(() => tg?.close?.(), 1800);
+      } else if (r.unreachable) {
+        openSheet('Он напишет первым',
+          `<p class="sub">У этого человека скрыт профиль в настройках приватности Telegram и нет юзернейма, поэтому открыть с ним чат отсюда нельзя.</p>
+           <p class="sub">Мы отправили ему уведомление, что ты хочешь связаться. Он напишет тебе первым в личку.</p>
+           <button class="btn block" data-ok>Понятно</button>`,
+          (s) => s.querySelector('[data-ok]').addEventListener('click', closeSheet));
       }
     } catch (e) {
       toast(e.message);
@@ -930,7 +936,8 @@ async function renderUser([, id, review], alive) {
         ${ex.price_from ? `<div class="sub">Цена</div><div style="margin-bottom:10px">от ${ex.price_from} ₽</div>` : ''}
         <div class="sub">${d.stats.contacts ? `Написали ${d.stats.contacts} ${plural(d.stats.contacts, 'человек', 'человека', 'человек')} · ` : ''}в Comn Course с ${fmtDate(u.created_at)}</div>
       </div>` : u.university ? `<div class="card" style="margin-top:10px"><div class="sub">Вуз</div>${esc(u.university)}</div>` : ''}
-    ${!d.is_me ? `<div class="stack" style="margin-top:12px"><button class="btn block" data-contact>Написать в Telegram</button>
+    ${!d.is_me ? `<div class="stack" style="margin-top:12px"><button class="btn block" data-contact>${u.can_open_chat ? 'Написать в Telegram' : 'Попросить написать мне'}</button>
+      ${u.can_open_chat ? '' : '<p class="sub" style="text-align:center">У этого человека скрыт профиль в Telegram, поэтому чат отсюда не открыть. Мы сообщим ему, и он напишет тебе первым.</p>'}
       ${d.can_review ? `<div class="row">${ex ? `<button class="btn soft grow small" data-review="executor">${d.my_reviews.executor ? 'Изменить отзыв' : 'Оценить'} как исполнителя</button>` : ''}<button class="btn soft grow small" data-review="customer">${d.my_reviews.customer ? 'Изменить отзыв' : 'Оценить'} как заказчика</button></div>` : '<p class="sub" style="text-align:center">Оставить отзыв можно после того, как свяжетесь через приложение</p>'}</div>` : ''}
     ${ex ? `<h2>Отзывы об исполнителе</h2><div class="list-gap">${reviewsBlock(d.reviews.executor, 'executor')}</div>` : ''}
     ${d.reviews.customer ? `<h2>Отзывы о заказчике</h2><div class="list-gap">${reviewsBlock(d.reviews.customer, 'customer')}</div>` : ''}
@@ -973,7 +980,7 @@ async function renderProfile(_, alive) {
     : '';
   $app.innerHTML = `
     <div class="profile-head">${avatar(u, 'lg')}<div class="name">${esc(u.name)}</div>${u.username ? `<div class="sub">@${esc(u.username)}</div>` : ''}${u.university ? `<div class="sub">${esc(u.university)}</div>` : ''}</div>
-    ${!u.has_username ? '<div class="warn" style="margin:10px 0">У тебя нет юзернейма в Telegram, поэтому тебе неудобно писать. Задай его: Настройки → Имя пользователя.</div>' : ''}
+    ${!u.can_open_chat ? '<div class="warn" style="margin:10px 0">У тебя скрыт профиль в настройках приватности Telegram и нет юзернейма, поэтому написать тебе первым не смогут. Когда кто-то захочет связаться, бот пришлёт тебе кнопку, чтобы ты написал сам.</div>' : ''}
     <div class="stat-row" style="margin:12px 0">
       <div class="stat tap" data-href="user/${u.id}"><div class="num">${me.ratings.executor.avg ?? '—'}</div><div class="lbl">рейтинг исполнителя · ${me.ratings.executor.count}</div></div>
       <div class="stat tap" data-href="user/${u.id}"><div class="num">${me.ratings.customer.avg ?? '—'}</div><div class="lbl">рейтинг заказчика · ${me.ratings.customer.count}</div></div>
