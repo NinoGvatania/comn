@@ -3,7 +3,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { validateInitData, escapeHtml, displayName, mention } from './telegram.js';
-import { CATEGORIES, UNIVERSITIES, SUBJECTS, WORK_TYPES } from './catalog.js';
+import { CATEGORIES, UNIVERSITIES, UNIVERSITY_GROUPS, SUBJECTS, SUBJECT_GROUPS, WORK_TYPES } from './catalog.js';
 
 const PUBLIC_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../public');
 const MIME = { '.woff2': 'font/woff2', '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon' };
@@ -139,7 +139,7 @@ export function createApp({ db, bot, config, log = console }) {
         prices: config.prices,
         is_admin: config.adminIds.includes(user.id),
       },
-      catalog: { categories: CATEGORIES, universities: UNIVERSITIES, subjects: SUBJECTS, work_types: WORK_TYPES },
+      catalog: { categories: CATEGORIES, universities: UNIVERSITIES, university_groups: UNIVERSITY_GROUPS, subjects: SUBJECTS, subject_groups: SUBJECT_GROUPS, work_types: WORK_TYPES },
     };
   });
 
