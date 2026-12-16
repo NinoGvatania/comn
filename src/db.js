@@ -179,5 +179,6 @@ export function openDb(file) {
   db.exec('CREATE INDEX IF NOT EXISTS users_referrer ON users(referrer_id)');
   db.exec('CREATE INDEX IF NOT EXISTS users_start_param ON users(start_param)');
   db.exec('CREATE INDEX IF NOT EXISTS payments_affiliate ON payments(affiliate_user_id)');
+  db.exec('CREATE INDEX IF NOT EXISTS affiliate_codes_owner ON affiliate_codes(owner_id)');
   return db;
 }

@@ -57,6 +57,8 @@ const leagueCard = (l) => {
 const ratingLine = (r, empty = 'нет отзывов') =>
   r?.count ? `<span class="rating">★ <b>${r.avg}</b> · ${r.count} ${plural(r.count, 'отзыв', 'отзыва', 'отзывов')}</span>` : `<span class="rating">${empty}</span>`;
 const haptic = (t = 'light') => tg?.HapticFeedback?.impactOccurred?.(t);
+// Похоже на партнёрскую ссылку Telegram (t.me/бот?start=_tgr_…, ?ref=…). Точно проверяет сервер
+const looksLikeAffLink = (s) => /(?:t\.me|telegram\.(?:me|dog))\/\w{4,}\S*?[?&](?:start(?:app)?=_tgr_|ref=)[\w-]+|tg:\/\/resolve\?\S*?(?:start=_tgr_|ref=)[\w-]+/i.test(String(s || ''));
 // Ссылки t.me открываем внутри Telegram, мини-приложение при этом не закрывается
 const openTg = (url) => (tg?.openTelegramLink ? tg.openTelegramLink(url) : window.open(url, '_blank'));
 async function copyText(text) {
@@ -1132,16 +1134,23 @@ async function renderEarn(_, alive) {
     </div>
     <h2>Как начать</h2>
     <div class="card steps">
-      <div class="step"><span class="step-n">1</span><div class="grow">
+      <div class="step"><span class="step-n${d.link ? ' done' : ''}">${d.link ? '✓' : '1'}</span><div class="grow">
         <b>Вступи в партнёрскую программу</b>
-        <div class="sub">В профиле бота нажми «Партнёрская программа», затем «Участвовать». Telegram выдаст личную ссылку. Если пункта нет, обнови Telegram.</div>
-        ${d.join_url ? '<button class="btn small" data-join>Открыть профиль бота</button>' : ''}
+        ${d.link ? '' : `<div class="sub">В профиле бота нажми «Партнёрская программа», затем «Участвовать». Telegram выдаст личную ссылку. Если пункта нет, обнови Telegram.</div>
+        ${d.join_url ? '<button class="btn small" data-join>Открыть профиль бота</button>' : ''}`}
       </div></div>
-      <div class="step"><span class="step-n">2</span><div class="grow">
-        <b>Сохрани ссылку здесь</b>
-        <div class="sub">Скопируй её в Telegram и вставь сюда. Тогда сможешь делиться ей в одно нажатие и увидишь, кто по ней пришёл.</div>
-        <input type="text" data-link inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="t.me/${esc(d.bot || 'bot')}?start=_tgr_…" value="${esc(d.link || '')}" />
-        <button class="btn small soft" data-save>Сохранить</button>
+      <div class="step"><span class="step-n${d.link ? ' done' : ''}">${d.link ? '✓' : '2'}</span><div class="grow">
+        <div class="row between"><b data-title>${d.link ? 'Ссылка сохранена' : 'Вставь ссылку сюда'}</b>${d.link ? '<button class="btn ghost small" data-replace>Заменить</button>' : ''}</div>
+        ${d.link
+          ? `<div class="link-pill" data-pill>${esc(d.link.replace(/^https?:\/\//, ''))}</div>`
+          : '<div class="sub">Скопируй ссылку в профиле бота, вернись и нажми «Вставить»: она сохранится сама. Или просто перешли её боту в чат.</div>'}
+        <div class="link-box" data-linkbox ${d.link ? 'hidden' : ''}>
+          <div class="link-field">
+            <input type="text" data-link inputmode="url" enterkeyhint="done" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="t.me/${esc(d.bot || 'bot')}?start=_tgr_…" aria-label="Партнёрская ссылка" />
+            <button class="btn small" data-paste>Вставить</button>
+          </div>
+          <div class="field-hint" data-hint></div>
+        </div>
       </div></div>
       <div class="step"><span class="step-n">3</span><div class="grow">
         <b>Позови однокурсников</b>
@@ -1160,28 +1169,129 @@ async function renderEarn(_, alive) {
       <p>Ведёшь канал? При вступлении выбери его получателем, и звёзды пойдут на баланс канала.</p>
       <p>Не рассылай ссылку незнакомым и не спамь в чужих чатах: за это Telegram ограничивает аккаунт.</p>
     </div>`;
-  $app.querySelector('[data-join]')?.addEventListener('click', () => (haptic(), openTg(d.join_url)));
+  state.earnLink = d.link || null;
+  $app.querySelector('[data-join]')?.addEventListener('click', () => {
+    haptic();
+    state.earnJoinOpened = true; // когда вернётся в приложение, подсветим «Вставить»
+    openTg(d.join_url);
+  });
+  // Ссылку сохраняем сами, как только она оказалась в поле: кнопкой «Вставить», вставкой или вводом
   const input = $app.querySelector('[data-link]');
-  $app.querySelector('[data-save]').addEventListener('click', async (e) => {
-    const link = input.value.trim();
-    if (!link && !d.link) return toast('Вставь ссылку из профиля бота');
-    e.target.disabled = true;
+  const $hint = $app.querySelector('[data-hint]');
+  const hint = (text, bad = false) => {
+    $hint.textContent = text || '';
+    $hint.classList.toggle('bad', bad);
+  };
+  let saving = false;
+  let typingTimer;
+  const save = async (raw) => {
+    clearTimeout(typingTimer);
+    if (saving || !input.isConnected) return;
+    saving = true;
+    hint('Сохраняю…');
     try {
-      await api('/api/affiliate', { method: 'PUT', body: { link } });
+      await api('/api/affiliate', { method: 'PUT', body: { link: raw } });
       tg?.HapticFeedback?.notificationOccurred?.('success');
-      toast(link ? 'Ссылка сохранена' : 'Ссылка удалена');
-      await loadMe(true);
+      toast('Ссылка сохранена');
+      input.blur();
       router();
     } catch (err) {
-      e.target.disabled = false;
-      toast(err.message);
+      tg?.HapticFeedback?.notificationOccurred?.('error');
+      hint(err.message, true);
+    } finally {
+      saving = false;
     }
+  };
+  const NOT_LINK = 'Это не партнёрская ссылка. Скопируй её в профиле бота: «Партнёрская программа».';
+  input.addEventListener('paste', () =>
+    setTimeout(() => {
+      const v = input.value.trim();
+      if (looksLikeAffLink(v)) save(v);
+      else if (v) hint(NOT_LINK, true);
+    }),
+  );
+  input.addEventListener('input', () => {
+    hint('');
+    clearTimeout(typingTimer);
+    typingTimer = setTimeout(() => looksLikeAffLink(input.value) && save(input.value.trim()), 600);
+  });
+  input.addEventListener('keydown', (e) => {
+    if (e.key !== 'Enter') return;
+    e.preventDefault();
+    if (input.value.trim()) save(input.value.trim());
+  });
+  // «Вставить»: читаем буфер (на iOS появится пузырёк «Вставить», его нужно нажать).
+  // Где буфер недоступен (Android, часть компьютеров), ставим курсор в поле и подсказываем
+  $app.querySelector('[data-paste]').addEventListener('click', async () => {
+    haptic();
+    const manual = () => {
+      input.focus();
+      hint('Нажми на поле, подержи палец и выбери «Вставить»');
+    };
+    if (!navigator.clipboard?.readText) return manual();
+    let done = false;
+    // На Android чтение буфера иногда просто не отвечает: не ждём дольше секунды
+    const slow = /android/i.test(tg?.platform || navigator.userAgent) ? setTimeout(() => done || manual(), 1000) : 0;
+    let text = '';
+    try {
+      text = ((await navigator.clipboard.readText()) || '').trim();
+    } catch {}
+    done = true;
+    clearTimeout(slow);
+    if (!input.isConnected) return;
+    if (!text) return manual();
+    if (!looksLikeAffLink(text)) return hint(NOT_LINK, true);
+    input.value = text;
+    save(text);
+  });
+  $app.querySelector('[data-replace]')?.addEventListener('click', (e) => {
+    e.currentTarget.hidden = true;
+    $app.querySelector('[data-pill]').hidden = true;
+    $app.querySelector('[data-title]').textContent = 'Вставь новую ссылку';
+    $app.querySelector('[data-linkbox]').hidden = false;
+    input.focus();
   });
   $app.querySelector('[data-share]').addEventListener('click', () => {
     haptic();
     openTg(`https://t.me/share/url?url=${encodeURIComponent(d.link)}&text=${encodeURIComponent(d.share_text)}`);
   });
   $app.querySelector('[data-copy]').addEventListener('click', async () => toast((await copyText(d.link)) ? 'Ссылка скопирована' : 'Не получилось скопировать, выдели ссылку в поле выше'));
+}
+
+// Вернулись в приложение (свернули его ради профиля бота или чата с ботом).
+// На экране партнёрки проверяем, не сохранилась ли ссылка (например, её переслали боту),
+// а если человек ходил за ссылкой, подсвечиваем кнопку «Вставить».
+let lastReturn = 0;
+async function onAppReturn() {
+  if (document.hidden || location.hash !== '#earn' || Date.now() - lastReturn < 1500) return;
+  lastReturn = Date.now();
+  let d;
+  try {
+    d = await api('/api/affiliate', { fresh: true });
+  } catch {
+    return;
+  }
+  if (location.hash !== '#earn' || !d.enabled) return;
+  if ((d.link || null) !== state.earnLink) {
+    if (d.link) toast('Ссылка сохранена');
+    return router();
+  }
+  const b = !d.link && state.earnJoinOpened && $app.querySelector('[data-paste]');
+  if (!b) return;
+  b.classList.remove('pulse');
+  void b.offsetWidth; // перезапуск анимации
+  b.classList.add('pulse');
+  b.scrollIntoView({ block: 'center', behavior: 'smooth' });
+}
+tg?.onEvent?.('activated', onAppReturn);
+document.addEventListener('visibilitychange', onAppReturn);
+
+// На телефоне, пока открыта клавиатура, прячем таббар и плавающую кнопку: иначе они висят над клавиатурой
+if (matchMedia('(pointer: coarse)').matches) {
+  const isField = (el) => !!el?.matches?.('input:not([type=checkbox]):not([type=radio]):not([type=range]), textarea');
+  const sync = () => document.documentElement.classList.toggle('typing', isField(document.activeElement));
+  document.addEventListener('focusin', sync);
+  document.addEventListener('focusout', () => setTimeout(sync, 60));
 }
 
 // ---------- старт ----------
