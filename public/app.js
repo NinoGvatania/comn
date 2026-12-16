@@ -46,7 +46,21 @@ const catTitle = (id) => state.me?.catalog.categories.find((c) => c.id === id)?.
 
 // ---------- API ----------
 const devUser = new URLSearchParams(location.search).get('dev') || localStorage.getItem('devUser') || '1';
-async function api(path, { method = 'GET', body } = {}) {
+// GET-ответы держим в памяти: при переключении вкладок экран рисуется сразу,
+// а данные тихо обновляются. Любое изменение (POST/PUT/DELETE) сбрасывает кэш.
+const cache = new Map();
+const CACHE_MS = 20_000;
+async function api(path, { method = 'GET', body, fresh = false } = {}) {
+  if (method === 'GET' && !fresh) {
+    const hit = cache.get(path);
+    if (hit && Date.now() - hit.t < CACHE_MS) return hit.data;
+  }
+  if (method !== 'GET') cache.clear();
+  const data = await apiFetch(path, method, body);
+  if (method === 'GET') cache.set(path, { t: Date.now(), data });
+  return data;
+}
+async function apiFetch(path, method, body) {
   const headers = { 'content-type': 'application/json' };
   if (tg?.initData) headers.authorization = 'tma ' + tg.initData;
   else headers['x-dev-user'] = devUser;
@@ -67,8 +81,8 @@ const state = {
 };
 const set = (k, v) => localStorage.setItem(k, v);
 
-async function loadMe() {
-  state.me = await api('/api/me');
+async function loadMe(fresh = false) {
+  state.me = await api('/api/me', { fresh });
   if (state.me.user.university && state.feedFilters.university === undefined) state.feedFilters.university = state.me.user.university;
   return state.me;
 }
@@ -109,6 +123,7 @@ async function router() {
     const m = hash.match(re);
     if (m) {
       try {
+        $app.innerHTML = skeleton(4);
         await fn(m, () => seq === renderSeq);
       } catch (e) {
         if (seq === renderSeq) $app.innerHTML = `<div class="empty"><div class="em">😕</div>${esc(e.message)}<br><br><button class="btn small" onclick="location.reload()">Обновить</button></div>`;
@@ -311,7 +326,7 @@ async function buy(product, extra = {}) {
         tg.HapticFeedback?.notificationOccurred?.('success');
         toast('Оплачено! Обновляю…');
         // Бот получает платёж параллельно, дадим ему секунду
-        setTimeout(async () => (await loadMe(), router()), 1500);
+        setTimeout(async () => (cache.clear(), await loadMe(true), router()), 1500);
       } else if (status === 'failed') toast('Оплата не прошла');
     });
   } catch (e) {
@@ -366,6 +381,8 @@ function pickDate({ selected, onDone }) {
     draw();
   });
 }
+
+const skeleton = (n = 3) => Array.from({ length: n }, () => '<div class="card skel"><i style="width:45%"></i><i style="width:85%;height:16px"></i><i style="width:60%"></i></div>').join('');
 
 // ---------- экраны ----------
 function renderWelcome() {
@@ -453,7 +470,7 @@ async function renderRequests(_, alive) {
   $app.innerHTML = `
     <div class="search"><input type="search" placeholder="Поиск по запросам" value="${esc(state.reqQuery)}" data-q />${filterIcon(chipsFor.length)}</div>
     ${chipsFor.length ? `<div class="chips" style="margin-bottom:12px">${chipsFor.map((k) => `<button class="chip on" data-clear="${k}">${esc(k === 'category' ? catLabel(f[k]) : f[k])} ✕</button>`).join('')}</div>` : ''}
-    <div data-list class="list-gap"><div class="empty center">Загрузка…</div></div>
+    <div data-list class="list-gap">${skeleton()}</div>
     <button class="btn fab" data-new>＋ Новый запрос</button>`;
   $app.querySelector('[data-new]').addEventListener('click', () => go('request/new'));
   $app.querySelectorAll('[data-clear]').forEach((b) => b.addEventListener('click', () => ((f[b.dataset.clear] = ''), router())));
@@ -497,7 +514,7 @@ async function renderMy(_, alive) {
   const seg = state.reqSeg === 'responded' ? 'responded' : 'mine';
   $app.innerHTML = `
     <div class="seg"><button data-seg="mine">Мои запросы</button><button data-seg="responded">Мои отклики</button></div>
-    <div data-list class="list-gap"><div class="empty center">Загрузка…</div></div>
+    <div data-list class="list-gap">${skeleton()}</div>
     <button class="btn fab" data-new>＋ Новый запрос</button>`;
   $app.querySelectorAll('[data-seg]').forEach((b) => {
     b.classList.toggle('on', b.dataset.seg === seg);
@@ -716,7 +733,7 @@ async function renderExecutors(_, alive) {
     <div class="search"><input type="search" placeholder="Поиск по имени, предмету" value="${esc(state.execQuery)}" data-q />
     <button class="icon-btn" data-filters><svg viewBox="0 0 24 24"><path d="M4 6h16M7 12h10M10 18h4"/></svg>${active ? '<span class="dot"></span>' : ''}</button></div>
     ${active ? `<div class="chips" style="margin-bottom:12px">${['university', 'subject', 'work_type'].filter((k) => f[k]).map((k) => `<button class="chip on" data-clear="${k}">${esc(f[k])} ✕</button>`).join('')}${f.min_rating ? '<button class="chip on" data-clear="min_rating">★ 4+ ✕</button>' : ''}</div>` : ''}
-    <div data-list class="list-gap"><div class="empty">Загрузка…</div></div>`;
+    <div data-list class="list-gap">${skeleton()}</div>`;
   let t;
   $app.querySelector('[data-q]').addEventListener('input', (e) => {
     clearTimeout(t);
@@ -923,7 +940,7 @@ async function renderFavorites(_, alive) {
   const seg = state.favSeg || 'executors';
   $app.innerHTML = `<h1>Избранное</h1>
     <div class="seg"><button data-seg="executors">Исполнители</button><button data-seg="requests">Запросы</button></div>
-    <div data-list class="list-gap"><div class="empty">Загрузка…</div></div>`;
+    <div data-list class="list-gap">${skeleton()}</div>`;
   $app.querySelectorAll('[data-seg]').forEach((b) => {
     b.classList.toggle('on', b.dataset.seg === seg);
     b.addEventListener('click', () => ((state.favSeg = b.dataset.seg), router()));
