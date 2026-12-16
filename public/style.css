@@ -77,15 +77,17 @@ a { color: var(--accent); text-decoration: none; }
 /* фон: размытые цветные пятна + зерно, как на иллюстрациях */
 body::before, body::after { content: ""; position: fixed; inset: 0; pointer-events: none; z-index: -1; }
 body::before {
+  /* одно широкое приглушённое пятно сверху и лёгкое затемнение книзу:
+     стеклу есть на чём проявиться, но фон не отвлекает */
+  --spot: color-mix(in srgb, var(--b1) 55%, #8c8ea6);
   background:
-    radial-gradient(60% 45% at 100% 0%, color-mix(in srgb, var(--b1) 85%, transparent), transparent 70%),
-    radial-gradient(55% 40% at 0% 38%, color-mix(in srgb, var(--b2) 60%, transparent), transparent 70%),
-    radial-gradient(70% 45% at 85% 100%, color-mix(in srgb, var(--b3) 70%, transparent), transparent 70%),
-    var(--bg);
+    radial-gradient(140% 60% at 80% -10%, color-mix(in srgb, var(--spot) 38%, transparent), transparent 72%),
+    linear-gradient(180deg, var(--bg) 35%, color-mix(in srgb, var(--bg) 90%, #7d80a3));
   transition: background .25s;
 }
-html.dark body::before { opacity: .55; }
-body::after { background-image: var(--grain); opacity: .22; mix-blend-mode: multiply; }
+html.dark body::before { opacity: .7; }
+html.dark body::before { background: radial-gradient(140% 60% at 80% -10%, color-mix(in srgb, var(--spot) 30%, transparent), transparent 72%), linear-gradient(180deg, var(--bg) 35%, color-mix(in srgb, var(--bg) 85%, #3a3c58)); }
+body::after { background-image: var(--grain); opacity: .14; mix-blend-mode: multiply; }
 html.dark body::after { mix-blend-mode: overlay; opacity: .35; }
 
 #app { padding: calc(14px + var(--safe-top)) 16px calc(104px + var(--safe-bottom)); max-width: 640px; margin: 0 auto; }
