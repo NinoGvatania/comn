@@ -228,7 +228,8 @@ function pickFrom({ title, options, selected, multi = false, allowCustom = true,
   let filter = '';
   // Для больших справочников (предметы, вузы) показываем группы, как на Автор24
   const cat = state.me?.catalog;
-  const groups = cat && options === cat.subjects ? cat.subject_groups : cat && options === cat.universities ? cat.university_groups : null;
+  const same = (a) => a && a.length === options.length && a.every((x, i) => x === options[i]);
+  const groups = !cat ? null : same(cat.subjects) ? cat.subject_groups : same(cat.universities) ? cat.university_groups : null;
   const all = () => [...new Set([...options, ...sel])];
   const big = options.length > 30;
   openSheet(
@@ -237,6 +238,8 @@ function pickFrom({ title, options, selected, multi = false, allowCustom = true,
      <div data-list></div>
      ${allowNone || multi ? `<div class="row pick-foot">${allowNone ? '<button class="btn soft grow" data-none>Любой</button>' : ''}${multi ? '<button class="btn grow" data-done>Готово</button>' : ''}</div>` : ''}`,
     (sheet) => {
+      // Шапка, поиск и кнопки стоят на месте, прокручивается только список
+      sheet.classList.add('pick');
       const list = sheet.querySelector('[data-list]');
       const btn = (o) => `<button data-v="${esc(o)}" class="${sel.has(o) ? 'on' : ''}"><span>${esc(o)}</span><span class="check"></span></button>`;
       const block = (head, items) => (items.length ? `${head ? `<div class="opt-head">${esc(head)}</div>` : ''}<div class="opt-list">${items.map(btn).join('')}</div>` : '');
@@ -260,7 +263,7 @@ function pickFrom({ title, options, selected, multi = false, allowCustom = true,
         list.innerHTML = block('', hits) + custom || '<div class="empty">Ничего не найдено</div>';
       };
       draw();
-      sheet.querySelector('[data-q]').addEventListener('input', (e) => ((filter = e.target.value.trim()), draw(), (sheet.scrollTop = 0)));
+      sheet.querySelector('[data-q]').addEventListener('input', (e) => ((filter = e.target.value.trim()), draw(), (list.scrollTop = 0)));
       list.addEventListener('click', (e) => {
         const b = e.target.closest('button[data-v]');
         if (!b) return;
