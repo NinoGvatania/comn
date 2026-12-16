@@ -149,6 +149,14 @@ button.chip { cursor: pointer; padding: 7px 13px; }
 .badge.top { background: var(--c-orange); color: var(--c-ink); }
 .badge.ok { background: var(--c-lime); color: var(--c-ink); }
 .badge.mine { background: var(--c-orange); color: var(--c-ink); }
+.badge.lvl { background: var(--line); color: var(--text); text-transform: none; }
+.badge.lvl-applicant { background: #e9c9a6; color: var(--c-ink); }
+.badge.lvl-student { background: #dfe3ea; color: var(--c-ink); }
+.badge.lvl-headman { background: #ffd84d; color: var(--c-ink); }
+.badge.lvl-postgrad { background: #b9e6e0; color: var(--c-ink); }
+.badge.lvl-professor { background: #9fd3ff; color: var(--c-ink); }
+.badge.lvl-rector { background: var(--c-indigo); color: #fff; }
+.level-card details summary { cursor: pointer; }
 .badge.grey { background: var(--line); color: var(--hint); }
 
 .avatar { width: 44px; height: 44px; border-radius: 50%; flex: none; object-fit: cover; display: grid; place-items: center; font: 700 16px/1 var(--display); color: #fff; background-image: var(--grain); background-blend-mode: soft-light; }

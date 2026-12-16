@@ -113,6 +113,15 @@ export function openDb(file) {
       PRIMARY KEY (user_id, kind, target_id)
     );
 
+    -- Итоговая лига исполнителя за прошедший сезон (кэш, см. leagues.js)
+    CREATE TABLE IF NOT EXISTS league_history (
+      user_id INTEGER NOT NULL REFERENCES users(id),
+      season TEXT NOT NULL,
+      rank INTEGER NOT NULL,
+      points INTEGER NOT NULL,
+      PRIMARY KEY (user_id, season)
+    );
+
     CREATE TABLE IF NOT EXISTS complaints (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       author_id INTEGER NOT NULL REFERENCES users(id),
