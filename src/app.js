@@ -6,7 +6,7 @@ import { validateInitData, escapeHtml, displayName, mention } from './telegram.j
 import { CATEGORIES, UNIVERSITIES, SUBJECTS, WORK_TYPES } from './catalog.js';
 
 const PUBLIC_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../public');
-const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon' };
+const MIME = { '.woff2': 'font/woff2', '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon' };
 
 const now = () => Math.floor(Date.now() / 1000);
 const DAY = 86400;
