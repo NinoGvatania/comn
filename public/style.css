@@ -333,3 +333,10 @@ html.dark .step-n { background: #fff; color: var(--c-ink); }
 .earn-rules p { margin: 0; }
 .earn-rules p + p { margin-top: 8px; }
 .earn-card .badge { font-size: 12px; }
+
+/* Плашка активного продвижения в топ */
+.promo-plate { display: grid; grid-template-columns: repeat(3, 1fr); gap: 1px; margin: 10px 0 12px; border-radius: 16px; overflow: hidden; background: color-mix(in srgb, var(--c-orange) 35%, transparent); }
+.promo-plate > div { padding: 10px 8px; text-align: center; background: color-mix(in srgb, var(--c-orange) 12%, var(--bg)); }
+.promo-plate .num { font: 700 17px/1.15 var(--display); white-space: nowrap; }
+.promo-plate .num small { font: 600 12px/1 var(--font, inherit); color: var(--hint); }
+.promo-plate .lbl { font-size: 11.5px; color: var(--hint); margin-top: 3px; }
