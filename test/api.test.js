@@ -814,3 +814,37 @@ test('партнёрская программа: если Telegram платит 
     server.close();
   }
 });
+
+test('исполнитель может скрыть анкету из каталога и вернуть', async () => {
+  const { sent, server, port } = await setup();
+  try {
+    const customer = client(port, { id: 10, first_name: 'Маша' });
+    const exec = client(port, { id: 20, first_name: 'Петя' });
+    assert.equal((await exec('PUT', '/api/executor/visibility', { hidden: true })).status, 404, 'анкеты нет');
+    await exec('PUT', '/api/executor', { university: 'НИУ ВШЭ', subjects: ['Физика'] });
+    await customer('POST', '/api/favorites/executor/20');
+
+    let r = await exec('PUT', '/api/executor/visibility', { hidden: true });
+    assert.equal(r.status, 200);
+    assert.equal(r.data.executor.is_hidden, true);
+    assert.equal((await exec('GET', '/api/me')).data.executor.is_hidden, true);
+    assert.equal((await customer('GET', '/api/executors')).data.items.length, 0, 'нет в каталоге');
+    assert.equal((await customer('GET', '/api/favorites')).data.executors.length, 0, 'нет в чужом избранном');
+    assert.equal((await exec('POST', '/api/invoice', { product: 'bump', stars: 50 })).status, 400, 'скрытую не поднять');
+
+    sent.length = 0;
+    r = await customer('POST', '/api/requests', { category: 'exam', title: 'Билеты', subject: 'Физика', university: 'НИУ ВШЭ' });
+    assert.ok(!sent.some((s) => s.body?.chat_id === 20), 'скрытому пуш не уходит');
+    assert.equal((await exec('POST', `/api/requests/${r.data.id}/responses`, { message: 'Помогу' })).status, 200, 'откликаться можно');
+
+    // Правка анкеты не возвращает её в каталог
+    await exec('PUT', '/api/executor', { university: 'НИУ ВШЭ', subjects: ['Физика', 'Химия'] });
+    assert.equal((await customer('GET', '/api/executors')).data.items.length, 0);
+
+    await exec('PUT', '/api/executor/visibility', { hidden: false });
+    assert.deepEqual((await customer('GET', '/api/executors')).data.items.map((x) => x.user.id), [20]);
+    assert.equal((await customer('GET', '/api/favorites')).data.executors.length, 1);
+  } finally {
+    server.close();
+  }
+});

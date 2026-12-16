@@ -962,12 +962,13 @@ async function renderProfile(_, alive) {
     execBlock = `<div class="card"><b>Стань исполнителем</b><p class="sub">Помогай студентам своего вуза с предметами, которые уже сдал. Заказчики пишут тебе напрямую в Telegram. Анкета бесплатная, комиссии нет.</p><button class="btn block" data-href="executor/edit">Заполнить анкету</button></div>`;
   } else {
     execBlock = `<div class="card">
-      <div class="row between"><b>Анкета исполнителя</b><span class="badge ok">В каталоге</span></div>
-      <div class="sub" style="margin:6px 0 10px">${ex.is_bumped ? `🔥 В топе до ${until(ex.bumped_until)}, твоя ставка ${ex.bump_stars} ⭐` : `Анкета видна заказчикам бесплатно. Подними её в топ, чтобы показываться выше. Это аукцион: ставка от ${p.bumpMinStars} ⭐, кто поставил больше, тот выше.`}</div>
+      <div class="row between"><b>Анкета исполнителя</b>${ex.is_hidden ? '<span class="badge grey">Скрыта</span>' : '<span class="badge ok">В каталоге</span>'}</div>
+      <div class="sub" style="margin:6px 0 10px">${ex.is_hidden ? 'Анкета скрыта: её нет в каталоге, и новые запросы не приходят. Откликаться на запросы можно.' : ex.is_bumped ? `🔥 В топе до ${until(ex.bumped_until)}, твоя ставка ${ex.bump_stars} ⭐` : `Анкета видна заказчикам бесплатно. Подними её в топ, чтобы показываться выше. Это аукцион: ставка от ${p.bumpMinStars} ⭐, кто поставил больше, тот выше.`}</div>
       <div class="chips" style="margin-bottom:12px">${ex.subjects.map((s) => `<span class="chip">${esc(s)}</span>`).join('')}</div>
       <div class="stack">
-        <button class="btn block ${ex.is_bumped ? 'soft' : ''}" data-buy="bump">🔥 ${ex.is_bumped ? 'Поднять ставку' : 'Поднять в топ'}</button>
+        ${ex.is_hidden ? '' : `<button class="btn block ${ex.is_bumped ? 'soft' : ''}" data-buy="bump">🔥 ${ex.is_bumped ? 'Поднять ставку' : 'Поднять в топ'}</button>`}
         <button class="btn block outline" data-href="executor/edit">Редактировать анкету</button>
+        <button class="btn block ${ex.is_hidden ? '' : 'soft'}" data-hide="${ex.is_hidden ? '0' : '1'}">${ex.is_hidden ? 'Вернуть в каталог' : 'Скрыть из каталога'}</button>
       </div></div>`;
   }
   const aff = me.affiliate;
@@ -1005,6 +1006,19 @@ async function renderProfile(_, alive) {
       setTimeout(() => tg?.close?.(), 1200);
     }),
   );
+  $app.querySelector('[data-hide]')?.addEventListener('click', async (e) => {
+    const btn = e.currentTarget;
+    const hidden = btn.dataset.hide === '1';
+    btn.disabled = true;
+    try {
+      await api('/api/executor/visibility', { method: 'PUT', body: { hidden } });
+      toast(hidden ? 'Анкета скрыта из каталога' : 'Анкета снова в каталоге');
+      router();
+    } catch (err) {
+      btn.disabled = false;
+      toast(err.message);
+    }
+  });
   bindHrefs();
 }
 
