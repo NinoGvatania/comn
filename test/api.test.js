@@ -97,7 +97,8 @@ test('полный сценарий: запрос → отклик → конт�
     r = await exec('GET', '/api/requests?scope=feed&university=' + encodeURIComponent('НИУ ВШЭ'));
     assert.equal(r.data.items.length, 1);
     r = await customer('GET', '/api/requests?scope=feed');
-    assert.equal(r.data.items.length, 0, 'свой запрос не в ленте');
+    assert.equal(r.data.items.length, 1, 'свой запрос виден в ленте');
+    assert.equal(r.data.items[0].is_mine, true, 'с пометкой «ваш запрос»');
     r = await exec('GET', '/api/requests?scope=feed&q=' + encodeURIComponent('билеты'));
     assert.equal(r.data.items.length, 1, 'поиск по запросам находит по названию');
     r = await exec('GET', '/api/requests?scope=feed&q=' + encodeURIComponent('химия'));

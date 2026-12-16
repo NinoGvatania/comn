@@ -142,6 +142,7 @@ button.chip { cursor: pointer; padding: 7px 13px; }
 .badge { display: inline-flex; align-items: center; gap: 4px; font: 600 11px/1 var(--display); letter-spacing: .01em; text-transform: lowercase; padding: 6px 10px; border-radius: 999px; background: var(--c-indigo); color: #fff; }
 .badge.top { background: var(--c-orange); color: var(--c-ink); }
 .badge.ok { background: var(--c-lime); color: var(--c-ink); }
+.badge.mine { background: var(--c-orange); color: var(--c-ink); }
 .badge.grey { background: var(--line); color: var(--hint); }
 
 .avatar { width: 44px; height: 44px; border-radius: 50%; flex: none; object-fit: cover; display: grid; place-items: center; font: 700 16px/1 var(--display); color: #fff; background-image: var(--grain); background-blend-mode: soft-light; }
