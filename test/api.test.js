@@ -250,3 +250,71 @@ test('статика отдаётся, выход за пределы public з�
     server.close();
   }
 });
+
+test('редактирование запроса и отклика, избранное', async () => {
+  const { sent, server, port } = await setup();
+  try {
+    const customer = client(port, { id: 10, first_name: 'Маша', username: 'masha' });
+    const exec = client(port, { id: 20, first_name: 'Петя', username: 'petya' });
+    const other = client(port, { id: 30, first_name: 'Оля' });
+    await exec('PUT', '/api/executor', { university: 'НИУ ВШЭ', subjects: ['Физика'] });
+    await other('PUT', '/api/executor', { university: 'МФТИ', subjects: ['Физика'] });
+    let r = await customer('POST', '/api/requests', { category: 'exam', title: 'Билеты', subject: 'Физика', budget: 1000 });
+    const id = r.data.id;
+
+    // Редактирует только владелец, валидация та же
+    r = await customer('PUT', `/api/requests/${id}`, { category: 'work', title: 'Билеты и лабы', subject: 'Физика', description: 'до пятницы', budget: 2000 });
+    assert.equal(r.status, 200);
+    r = await exec('GET', `/api/requests/${id}`);
+    assert.equal(r.data.request.title, 'Билеты и лабы');
+    assert.equal(r.data.request.budget, 2000);
+    assert.equal(r.data.request.category, 'work');
+    assert.ok(r.data.request.updated_at);
+    assert.equal((await exec('PUT', `/api/requests/${id}`, { category: 'work', title: 'взлом', subject: 'Физика' })).status, 404, 'чужой запрос');
+    assert.equal((await customer('PUT', `/api/requests/${id}`, { category: 'work', title: '', subject: 'Физика' })).status, 400);
+
+    // Отклик: изменить можно только свой и пока запрос открыт
+    assert.equal((await exec('PUT', `/api/requests/${id}/responses`, { message: 'x' })).status, 404, 'отклика ещё нет');
+    await exec('POST', `/api/requests/${id}/responses`, { message: 'Помогу', price: 1500 });
+    sent.length = 0;
+    r = await exec('PUT', `/api/requests/${id}/responses`, { message: 'Помогу, сдавал на 10', price: 1800 });
+    assert.equal(r.status, 200);
+    assert.ok(sent.some((s) => s.body?.chat_id === 10), 'заказчик узнал об изменении');
+    r = await customer('GET', `/api/requests/${id}`);
+    assert.equal(r.data.responses[0].message, 'Помогу, сдавал на 10');
+    assert.equal(r.data.responses[0].price, 1800);
+    assert.ok(r.data.responses[0].updated_at);
+    assert.equal((await exec('PUT', `/api/requests/${id}/responses`, { message: '' })).status, 400);
+
+    // Избранное
+    assert.equal((await customer('POST', '/api/favorites/executor/20')).status, 200);
+    assert.equal((await customer('POST', '/api/favorites/executor/20')).status, 200, 'повтор не ломает');
+    assert.equal((await customer('POST', '/api/favorites/executor/10')).status, 400, 'себя нельзя');
+    assert.equal((await customer('POST', '/api/favorites/executor/999')).status, 404);
+    assert.equal((await exec('POST', `/api/favorites/request/${id}`)).status, 200);
+    assert.equal((await customer('POST', `/api/favorites/request/${id}`)).status, 400, 'свой запрос нельзя');
+
+    r = await customer('GET', '/api/executors');
+    assert.deepEqual(r.data.items.map((x) => [x.user.id, x.is_favorite]).sort(), [[20, true], [30, false]]);
+    assert.equal((await customer('GET', '/api/users/20')).data.is_favorite, true);
+    r = await exec('GET', '/api/requests?scope=feed');
+    assert.equal(r.data.items[0].is_favorite, true);
+    assert.equal((await exec('GET', `/api/requests/${id}`)).data.is_favorite, true);
+
+    r = await customer('GET', '/api/favorites');
+    assert.deepEqual(r.data.executors.map((x) => x.user.id), [20]);
+    assert.equal(r.data.requests.length, 0);
+    r = await exec('GET', '/api/favorites');
+    assert.deepEqual(r.data.requests.map((x) => x.id), [id]);
+
+    // Закрытый запрос остаётся в избранном, отклик по нему уже не изменить
+    await customer('POST', `/api/requests/${id}/close`, {});
+    assert.equal((await exec('GET', '/api/favorites')).data.requests[0].status, 'closed');
+    assert.equal((await exec('PUT', `/api/requests/${id}/responses`, { message: 'ещё' })).status, 400);
+
+    assert.equal((await customer('DELETE', '/api/favorites/executor/20')).status, 200);
+    assert.equal((await customer('GET', '/api/favorites')).data.executors.length, 0);
+  } finally {
+    server.close();
+  }
+});
