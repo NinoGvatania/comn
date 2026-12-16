@@ -59,6 +59,7 @@ const state = {
   feedFilters: {},
   execFilters: {},
   execQuery: '',
+  reqQuery: '',
 };
 const set = (k, v) => localStorage.setItem(k, v);
 
@@ -73,6 +74,7 @@ const routes = [
   [/^welcome$/, renderWelcome],
   [/^(requests)?$/, renderRequests],
   [/^executors$/, renderExecutors],
+  [/^my$/, renderMy],
   [/^profile$/, renderProfile],
   [/^request\/new$/, renderRequestForm],
   [/^request\/(\d+)$/, renderRequest],
@@ -80,7 +82,7 @@ const routes = [
   [/^executor\/edit$/, renderExecutorForm],
   [/^payments$/, renderPayments],
 ];
-const TABS = { requests: 'requests', '': 'requests', executors: 'executors', profile: 'profile' };
+const TABS = { requests: 'requests', '': 'requests', executors: 'executors', my: 'my', profile: 'profile' };
 const go = (hash) => (location.hash = hash);
 let renderSeq = 0;
 
@@ -334,8 +336,6 @@ function renderWelcome() {
     b.addEventListener('click', () => {
       set('onboarded', '1');
       if (b.dataset.role === 'executor') {
-        state.reqSeg = 'feed';
-        set('reqSeg', 'feed');
         go('executor/edit');
       } else {
         state.reqSeg = 'mine';
@@ -347,13 +347,14 @@ function renderWelcome() {
 }
 
 const requestCard = (r, { showCustomer = true } = {}) => `
-  <div class="card tap" data-href="request/${r.id}">
-    <div class="row between"><span class="row" style="gap:6px"><span class="badge">${esc(catTitle(r.category))}</span>${r.is_bumped && r.status === 'open' ? '<span class="badge top">🔥 Топ</span>' : ''}</span><span class="sub">${ago(r.created_at)}</span></div>
-    <div class="title" style="margin:8px 0 6px">${esc(r.title)}</div>
-    <div class="chips">${[r.subject, r.work_type].filter(Boolean).map((x) => `<span class="chip">${esc(x)}</span>`).join('')}</div>
-    <div class="sub" style="margin-top:8px">${[r.university, r.deadline ? 'срок: ' + r.deadline : '', r.budget ? 'до ' + r.budget + ' ₽' : ''].filter(Boolean).map(esc).join(' · ')}</div>
-    ${showCustomer && r.customer ? `<div class="row" style="margin-top:10px">${avatar(r.customer, '')}<div class="grow"><div class="ellipsis">${esc(r.customer.name)}</div>${ratingLine(r.customer.rating, 'новый заказчик')}</div>${r.i_responded ? '<span class="badge ok">Ты откликнулся</span>' : ''}</div>` : ''}
-    ${!showCustomer ? `<div class="row between" style="margin-top:10px"><span class="${r.status === 'open' ? 'badge ok' : 'badge grey'}">${r.status === 'open' ? 'Открыт' : 'Закрыт'}</span><b style="color:var(--accent)">${r.responses_count} ${plural(r.responses_count, 'отклик', 'отклика', 'откликов')}</b></div>` : ''}
+  <div class="card tap req-card" data-href="request/${r.id}">
+    <div class="row between req-top"><span class="ellipsis">${esc(catTitle(r.category))}${r.subject ? ' · ' + esc(r.subject) : ''}</span><span class="row" style="gap:6px;flex:none">${r.is_bumped && r.status === 'open' ? '<span class="badge top">топ</span>' : ''}<span>${ago(r.created_at)}</span></span></div>
+    <div class="title">${esc(r.title)}</div>
+    <div class="req-meta">${[r.university, r.deadline ? 'срок: ' + r.deadline : '', r.work_type].filter(Boolean).map(esc).join(' · ')}</div>
+    <div class="row between req-bottom">
+      ${showCustomer && r.customer ? `<div class="row grow" style="gap:8px">${avatar(r.customer, 'sm')}<span class="ellipsis sub">${esc(r.customer.name)}</span></div>` : `<span class="${r.status === 'open' ? 'badge ok' : 'badge grey'}">${r.status === 'open' ? 'открыт' : 'закрыт'}</span>`}
+      ${showCustomer ? (r.i_responded ? '<span class="sub">✓ ты откликнулся</span>' : r.budget ? `<b class="price">до ${r.budget} ₽</b>` : '<span class="sub">договорная</span>') : `<b class="price">${r.responses_count} ${plural(r.responses_count, 'отклик', 'отклика', 'откликов')}</b>`}
+    </div>
   </div>`;
 
 function bindHrefs(root = $app) {
@@ -365,48 +366,103 @@ function bindHrefs(root = $app) {
   );
 }
 
+const emptyBlock = (em, html) => `<div class="empty center"><div class="em">${em}</div>${html}</div>`;
+const filterIcon = (active) => `<button class="icon-btn" data-filters aria-label="Фильтры"><svg viewBox="0 0 24 24"><path d="M4 6h16M7 12h10M10 18h4"/></svg>${active ? '<span class="dot"></span>' : ''}</button>`;
+
+// Шторка фильтров: поля задаются списком, общий код для запросов и исполнителей не нужен
+function filterSheet({ fields, draft, extra = () => '', onExtra, onApply, onReset }) {
+  const d = { ...draft };
+  const draw = (s) => {
+    s.innerHTML = fields.map((x) => `<label class="field"><span>${x.title}</span><button class="picker" data-p="${x.key}"><span class="val ${d[x.key] ? '' : 'ph'}">${esc(d[x.key] ? (x.label ? x.label(d[x.key]) : d[x.key]) : x.any)}</span><span>›</span></button></label>`).join('') +
+      extra(d) +
+      `<div class="row" style="margin-top:14px"><button class="btn soft grow" data-reset>Сбросить</button><button class="btn grow" data-apply>Применить</button></div>`;
+    s.querySelectorAll('[data-p]').forEach((b) =>
+      b.addEventListener('click', (e) => {
+        e.preventDefault();
+        const x = fields.find((ff) => ff.key === b.dataset.p);
+        pickFrom({
+          title: x.title, options: x.options.map((o) => (x.label ? x.label(o) : o)),
+          selected: d[x.key] ? (x.label ? x.label(d[x.key]) : d[x.key]) : '', allowCustom: false, allowNone: true,
+          onDone: (v) => ((d[x.key] = x.unlabel ? x.unlabel(v) : v), reopen()),
+        });
+      }),
+    );
+    onExtra?.(s, d);
+    s.querySelector('[data-reset]').addEventListener('click', () => (closeSheet(), onReset()));
+    s.querySelector('[data-apply]').addEventListener('click', () => (closeSheet(), onApply(d)));
+  };
+  const reopen = () => openSheet('Фильтры', '<div data-body></div>', (s) => draw(s.querySelector('[data-body]')));
+  reopen();
+}
+
 async function renderRequests(_, alive) {
   const me = state.me;
-  if (!state.reqSeg) state.reqSeg = me.executor ? 'feed' : 'mine';
-  const seg = state.reqSeg;
   const f = state.feedFilters;
-  const qs = new URLSearchParams({ scope: seg, ...(seg === 'feed' ? Object.fromEntries(Object.entries(f).filter(([, v]) => v)) : {}) });
+  const cats = me.catalog.categories;
+  const catLabel = (id) => cats.find((c) => c.id === id)?.title || id;
+  const chipsFor = ['university', 'subject', 'category', 'work_type'].filter((k) => f[k]);
   $app.innerHTML = `
-    <div class="seg"><button data-seg="feed">Лента</button><button data-seg="mine">Мои запросы</button><button data-seg="responded">Мои отклики</button></div>
-    ${seg === 'feed' ? `<div class="chips" style="margin-bottom:12px">
-       <button class="chip ${f.university ? 'on' : ''}" data-f="university">${esc(f.university || 'Все вузы')} ▾</button>
-       <button class="chip ${f.subject ? 'on' : ''}" data-f="subject">${esc(f.subject || 'Все предметы')} ▾</button>
-       <button class="chip ${f.category ? 'on' : ''}" data-f="category">${esc(f.category ? catTitle(f.category) : 'Все категории')} ▾</button></div>` : ''}
-    <div data-list class="list-gap"><div class="empty">Загрузка…</div></div>
+    <div class="search"><input type="search" placeholder="Поиск по запросам" value="${esc(state.reqQuery)}" data-q />${filterIcon(chipsFor.length)}</div>
+    ${chipsFor.length ? `<div class="chips" style="margin-bottom:12px">${chipsFor.map((k) => `<button class="chip on" data-clear="${k}">${esc(k === 'category' ? catLabel(f[k]) : f[k])} ✕</button>`).join('')}</div>` : ''}
+    <div data-list class="list-gap"><div class="empty center">Загрузка…</div></div>
+    <button class="btn fab" data-new>＋ Новый запрос</button>`;
+  $app.querySelector('[data-new]').addEventListener('click', () => go('request/new'));
+  $app.querySelectorAll('[data-clear]').forEach((b) => b.addEventListener('click', () => ((f[b.dataset.clear] = ''), router())));
+  let t;
+  $app.querySelector('[data-q]').addEventListener('input', (e) => {
+    clearTimeout(t);
+    t = setTimeout(() => ((state.reqQuery = e.target.value), load()), 300);
+  });
+  $app.querySelector('[data-filters]').addEventListener('click', () =>
+    filterSheet({
+      draft: f,
+      fields: [
+        { key: 'university', title: 'Вуз', any: 'Все вузы', options: me.catalog.universities },
+        { key: 'subject', title: 'Предмет', any: 'Все предметы', options: me.catalog.subjects },
+        { key: 'category', title: 'Категория', any: 'Все категории', options: cats.map((c) => c.id), label: catLabel, unlabel: (v) => cats.find((c) => c.title === v)?.id || '' },
+        { key: 'work_type', title: 'Тип работы', any: 'Все типы', options: me.catalog.work_types },
+      ],
+      onApply: (d) => (Object.assign(f, d), router()),
+      onReset: () => {
+        for (const k of Object.keys(f)) f[k] = '';
+        router();
+      },
+    }),
+  );
+
+  async function load() {
+    const qs = new URLSearchParams(Object.entries({ scope: 'feed', ...f, q: state.reqQuery }).filter(([, v]) => v));
+    const { items } = await api('/api/requests?' + qs);
+    if (!alive()) return;
+    const list = $app.querySelector('[data-list]');
+    list.innerHTML = items.length
+      ? items.map((r) => requestCard(r)).join('')
+      : emptyBlock('📭', `Пока нет открытых запросов${chipsFor.length || state.reqQuery ? ' по этим фильтрам' : ''}.${me.executor ? '' : '<br><br><button class="btn small" data-href="executor/edit">Заполнить анкету исполнителя</button><br><span class="sub">Пришлём пуш, когда появится запрос по твоим предметам</span>'}`);
+    bindHrefs(list);
+  }
+  await load();
+}
+
+// «Мои»: свои запросы и свои отклики
+async function renderMy(_, alive) {
+  const seg = state.reqSeg === 'responded' ? 'responded' : 'mine';
+  $app.innerHTML = `
+    <div class="seg"><button data-seg="mine">Мои запросы</button><button data-seg="responded">Мои отклики</button></div>
+    <div data-list class="list-gap"><div class="empty center">Загрузка…</div></div>
     <button class="btn fab" data-new>＋ Новый запрос</button>`;
   $app.querySelectorAll('[data-seg]').forEach((b) => {
     b.classList.toggle('on', b.dataset.seg === seg);
     b.addEventListener('click', () => ((state.reqSeg = b.dataset.seg), set('reqSeg', b.dataset.seg), router()));
   });
   $app.querySelector('[data-new]').addEventListener('click', () => go('request/new'));
-  $app.querySelectorAll('[data-f]').forEach((b) =>
-    b.addEventListener('click', () => {
-      const k = b.dataset.f;
-      if (k === 'category') {
-        const cats = me.catalog.categories;
-        return pickFrom({ title: 'Категория', options: cats.map((c) => c.title), selected: f.category ? catTitle(f.category) : '', allowCustom: false, allowNone: true, onDone: (v) => ((f.category = cats.find((c) => c.title === v)?.id || ''), router()) });
-      }
-      pickFrom({ title: k === 'university' ? 'Вуз' : 'Предмет', options: k === 'university' ? me.catalog.universities : me.catalog.subjects, selected: f[k], allowCustom: false, allowNone: true, onDone: (v) => ((f[k] = v), router()) });
-    }),
-  );
-  const { items } = await api('/api/requests?' + qs);
+  const { items } = await api('/api/requests?scope=' + seg);
   if (!alive()) return;
   const list = $app.querySelector('[data-list]');
-  if (!items.length) {
-    list.innerHTML =
-      seg === 'feed'
-        ? `<div class="empty"><div class="em">📭</div>Пока нет открытых запросов${f.university || f.subject ? ' по этим фильтрам' : ''}.${me.executor ? '' : '<br><br><button class="btn small" data-href="executor/edit">Заполнить анкету исполнителя</button><br><span class="sub">Пришлём пуш, когда появится запрос по твоим предметам</span>'}</div>`
-        : seg === 'mine'
-          ? `<div class="empty"><div class="em">✍️</div>Ты ещё ничего не просил.<br>Опиши задачу, и студенты откликнутся.</div>`
-          : `<div class="empty"><div class="em">🤝</div>Ты пока ни на что не откликался.</div>`;
-  } else {
-    list.innerHTML = items.map((r) => requestCard(r, { showCustomer: seg !== 'mine' })).join('');
-  }
+  list.innerHTML = items.length
+    ? items.map((r) => requestCard(r, { showCustomer: seg !== 'mine' })).join('')
+    : seg === 'mine'
+      ? emptyBlock('✍️', 'Ты ещё ничего не просил.<br>Опиши задачу, и студенты откликнутся.')
+      : emptyBlock('🤝', 'Ты пока ни на что не откликался.<br><br><button class="btn small" data-href="requests">Открыть ленту</button>');
   bindHrefs(list);
 }
 
@@ -646,7 +702,7 @@ async function renderExecutors(_, alive) {
     const list = $app.querySelector('[data-list]');
     if (!items.length) {
       const uni = f.university || me.user.university;
-      list.innerHTML = `<div class="empty"><div class="em">🔍</div>Никого не нашли${active || state.execQuery ? ' по этим фильтрам' : ''}.
+      list.innerHTML = `<div class="empty center"><div class="em">🔍</div>Никого не нашли${active || state.execQuery ? ' по этим фильтрам' : ''}.
         ${uni ? `<br><br>Стань первым исполнителем из «${esc(uni)}»!` : ''}
         ${me.executor ? '' : '<br><br><button class="btn small" data-href="executor/edit">Стать исполнителем</button>'}
         <br><br><button class="btn small soft" data-href="request/new">Оставить запрос</button></div>`;

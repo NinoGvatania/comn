@@ -273,6 +273,11 @@ export function createApp({ db, bot, config, log = console }) {
     for (const k of ['university', 'subject', 'category', 'work_type']) {
       if (query[k]) (where.push(`rq.${k} = ?`), args.push(String(query[k])));
     }
+    if (query.q) {
+      const like = `%${String(query.q).toLowerCase().slice(0, 60)}%`;
+      where.push('(lower(rq.title) LIKE ? OR lower(rq.description) LIKE ? OR lower(rq.subject) LIKE ?)');
+      args.push(like, like, like);
+    }
     const rows = q(`${REQ_SELECT} WHERE ${where.join(' AND ')} ORDER BY (rq.bumped_until > ${now()}) DESC, rq.created_at DESC, rq.id DESC LIMIT 100`).all(...args);
     const mineResp = new Set(q('SELECT request_id FROM responses WHERE executor_id = ?').all(user.id).map((r) => r.request_id));
     return { items: rows.map((r) => ({ ...requestRow(r), i_responded: mineResp.has(r.id) })) };
