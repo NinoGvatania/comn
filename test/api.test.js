@@ -848,3 +848,16 @@ test('исполнитель может скрыть анкету из ката�
     server.close();
   }
 });
+
+test('app.js и style.css не кэшируются надолго, в index.html версия файла', async () => {
+  const { server, port } = await setup();
+  try {
+    const res = await fetch(`http://127.0.0.1:${port}/app.js`);
+    assert.equal(res.headers.get('cache-control'), 'no-cache');
+    const html = await (await fetch(`http://127.0.0.1:${port}/`)).text();
+    assert.match(html, /src="app\.js\?v=\w+"/);
+    assert.match(html, /href="style\.css\?v=\w+"/);
+  } finally {
+    server.close();
+  }
+});

@@ -1012,7 +1012,12 @@ export function createApp({ db, bot, config, log = console }) {
       res.writeHead(404, { 'content-type': 'text/plain; charset=utf-8' });
       return res.end('Not found');
     }
-    res.writeHead(200, { 'content-type': MIME[path.extname(file)] || 'application/octet-stream', 'cache-control': rel === 'index.html' ? 'no-cache' : 'public, max-age=300' });
+    // Telegram WebView держит старые app.js и style.css: в index.html ставим версию, а js/css всегда перепроверяем
+    res.writeHead(200, { 'content-type': MIME[path.extname(file)] || 'application/octet-stream', 'cache-control': /\.(html|js|css)$/.test(rel) ? 'no-cache' : 'public, max-age=300' });
+    if (rel === 'index.html') {
+      const v = (name) => Math.floor(fs.statSync(path.join(PUBLIC_DIR, name)).mtimeMs).toString(36);
+      return res.end(fs.readFileSync(file, 'utf8').replace(/(src|href)="(app\.js|style\.css)"/g, (_, a, n) => `${a}="${n}?v=${v(n)}"`));
+    }
     fs.createReadStream(file).pipe(res);
   };
 
