@@ -40,11 +40,23 @@ const ago = (ts) => {
   return fmtDate(ts);
 };
 const COLORS = ['#5d5cf2', '#ff5220', '#ff9a1a', '#6fa8cc', '#e8857c', '#3b3b4f', '#8a6cf0', '#e0663a'];
+// Под фото всегда буква в цветном круге: пока фото грузится или если не загрузилось, аватарка не пустая.
+// Своё фото (/api/avatar/…) есть в двух размерах: большой нужен только в шапке профиля.
 const avatar = (u, cls = '') => {
-  if (u?.photo_url) return `<img class="avatar ${cls}" src="${esc(u.photo_url)}" alt="" />`;
   const letter = (u?.name || '?').trim()[0]?.toUpperCase() || '?';
-  return `<div class="avatar ${cls}" style="background:${COLORS[Math.abs(u?.id || 0) % COLORS.length]}">${esc(letter)}</div>`;
+  const big = cls === 'lg';
+  const url = u?.photo_url || '';
+  const src = big && url.startsWith('/api/avatar/') ? `${url}&big=1` : url;
+  const img = src ? `<img src="${esc(src)}" alt=""${big ? '' : ' loading="lazy"'} decoding="async" />` : '';
+  return `<span class="avatar ${cls}" style="--ava:${COLORS[Math.abs(u?.id || 0) % COLORS.length]}">${esc(letter)}${img}</span>`;
 };
+// Фото загрузилось: прячем букву и круг под ним, иначе по краю виден цветной ободок. Не загрузилось: убираем, остаётся буква
+document.addEventListener('load', (e) => {
+  if (e.target.tagName === 'IMG' && e.target.parentNode?.classList?.contains('avatar')) e.target.parentNode.classList.add('has-photo');
+}, true);
+document.addEventListener('error', (e) => {
+  if (e.target.tagName === 'IMG' && e.target.parentNode?.classList?.contains('avatar')) e.target.remove();
+}, true);
 const stars = (n) => `<span class="stars">${'★'.repeat(Math.round(n))}${'☆'.repeat(5 - Math.round(n))}</span>`;
 // Рейтинг всегда с одним знаком: 5,0 и 4,9 читаются как оценка и стоят ровно в списке
 const fmtRating = (v) => Number(v).toFixed(1).replace('.', ',');
