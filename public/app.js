@@ -1002,7 +1002,7 @@ async function renderRequest([, id], alive) {
                 (x) => `<div class="card">
           <div class="ex-head tap" data-href="user/${x.executor.id}">${listAvatar(x.executor, x.executor.league)}<div class="grow"><div class="ex-name">${esc(x.executor.name)}</div><div class="ex-meta">${leagueTag(x.executor.league)}${ratingLine(x.executor.rating, '')}</div>${x.executor.profile?.university ? `<div class="sub ellipsis" style="margin-top:3px">${esc(x.executor.profile.university)}</div>` : ''}</div>${x.price ? `<b style="white-space:nowrap">${fmtNum(x.price)} ₽</b>` : ''}</div>
           <div style="white-space:pre-wrap;margin:10px 0">${esc(x.message)}</div>${x.updated_at ? `<div class="sub" style="margin:-4px 0 10px">изменён ${ago(x.updated_at)}</div>` : ''}
-          <div class="row"><button class="btn small grow" data-contact="${x.executor.id}">${ICON.send}Написать<span class="hide-xs">&nbsp;в Telegram</span></button><button class="btn small soft" data-href="user/${x.executor.id}">Профиль</button></div>
+          <div class="row"><button class="btn small grow" data-contact="${x.executor.id}">${ICON.send}<span>Написать<span class="hide-xs"> в Telegram</span></span></button><button class="btn small soft" data-href="user/${x.executor.id}">Профиль</button></div>
           ${data.chosen_executor_id === x.executor.id ? '<div class="badge ok" style="margin-top:8px">Выбран исполнителем</div>' : ''}
         </div>`,
               )
