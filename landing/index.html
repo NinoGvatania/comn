@@ -4,366 +4,592 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Comn Course — студенты твоего вуза помогут с учёбой</title>
-<meta name="claude:search" content="Одностраничный лендинг сервиса взаимопомощи студентов: студенты и выпускники вуза помогают с подготовкой к экзаменам. Две кнопки открывают формы: оставить запрос на помощь или записаться помощником с выбором вуза. Светлый фон с зернистыми градиентами, оранжевые и сине-фиолетовые акценты, стеклянные карточки.">
-<meta name="description" content="Опиши, с чем нужна помощь: подготовка к экзамену, разбор темы, репетитор. Откликнутся студенты и выпускники твоего вуза. Без комиссий.">
+<meta name="description" content="Опиши, с чем нужна помощь: подготовка к экзамену, разбор темы, занятия. Откликнутся студенты и выпускники твоего вуза. Бесплатно и без комиссий, всё в Telegram.">
 <meta property="og:title" content="Comn Course — студенты твоего вуза помогут с учёбой">
-<meta property="og:description" content="Подготовка к экзаменам и разбор сложных тем со старшекурсниками твоего вуза. Без комиссий.">
+<meta property="og:description" content="Подготовка к экзаменам и разбор сложных тем со старшекурсниками твоего вуза. Бесплатно и без комиссий, всё в Telegram.">
+<meta property="og:type" content="website">
 <link rel="preload" href="fonts/delagothic-cyrillic.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="fonts/onest-cyrillic.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="icon" href="logo.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="logo-180.png">
-<meta name="theme-color" content="#eef0f6">
+<meta name="theme-color" content="#f5f4ef">
+<script>if('IntersectionObserver' in window)document.documentElement.className='js'</script>
 <style>
-  @font-face{font-family:"Dela Gothic One";font-weight:400 900;font-display:swap;src:url(fonts/delagothic-cyrillic.woff2) format("woff2");unicode-range:U+0301,U+0400-045F,U+0490-0491,U+04B0-04B1,U+2116}
-  @font-face{font-family:"Dela Gothic One";font-weight:400 900;font-display:swap;src:url(fonts/delagothic-latin.woff2) format("woff2");unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+2000-206F,U+20AC,U+2122,U+2212,U+FEFF,U+FFFD}
-  @font-face{font-family:"Onest";font-weight:300 800;font-display:swap;src:url(fonts/onest-cyrillic.woff2) format("woff2");unicode-range:U+0301,U+0400-045F,U+0490-0491,U+04B0-04B1,U+2116}
-  @font-face{font-family:"Onest";font-weight:300 800;font-display:swap;src:url(fonts/onest-latin.woff2) format("woff2");unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+2000-206F,U+20AC,U+2122,U+2212,U+FEFF,U+FFFD}
-  :root{
-    --orange:#ff9a1a; --red:#ff5220; --indigo:#5d5cf2; --sky:#a9cde4; --pink:#f7b9b2; --lime:#d4f05a;
-    --bg:#eef0f6; --ink:#0e0e13; --muted:#5f6270; --line:rgba(14,14,19,.1);
-    --glass:rgba(255,255,255,.6); --glass-edge:rgba(255,255,255,.85);
-    --display:"Dela Gothic One","Onest",system-ui,sans-serif;
-    --grain:url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='180' height='180'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='3' stitchTiles='stitch'/><feColorMatrix values='0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 .6 0'/></filter><rect width='100%' height='100%' filter='url(%23n)'/></svg>");
-    --r:28px;
-  }
-  *{box-sizing:border-box}
-  html{scroll-behavior:smooth;background:var(--bg)}
-  body{margin:0;font:17px/1.5 "Onest",system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color:var(--ink);-webkit-font-smoothing:antialiased}
-  body::before,body::after{content:"";position:fixed;inset:0;pointer-events:none;z-index:-1}
-  body::before{background:radial-gradient(50% 40% at 100% 0%,rgba(255,154,26,.55),transparent 70%),radial-gradient(45% 45% at 0% 45%,rgba(93,92,242,.35),transparent 70%),radial-gradient(60% 40% at 90% 100%,rgba(169,205,228,.8),transparent 70%),var(--bg)}
-  body::after{background-image:var(--grain);opacity:.2;mix-blend-mode:multiply}
-  a{color:inherit}
-  .wrap{max-width:1120px;margin:0 auto;padding:0 20px}
-  .glass{background:var(--glass);-webkit-backdrop-filter:blur(22px) saturate(170%);backdrop-filter:blur(22px) saturate(170%);border:1px solid var(--glass-edge);box-shadow:inset 0 1px 0 rgba(255,255,255,.6),0 14px 40px -20px rgba(30,30,80,.3)}
-  header{position:sticky;top:12px;z-index:20;margin:12px 0 0;display:flex;align-items:center;justify-content:space-between;padding:10px 10px 10px 20px;border-radius:999px}
-  .logo{font:700 18px/1 var(--display);letter-spacing:-.005em;text-decoration:none;display:flex;align-items:center;gap:10px}
-  .logo img{width:30px;height:30px;border-radius:9px}
-  .nav{display:flex;align-items:center;gap:4px}
-  .nav a{font-size:15px;font-weight:500;color:var(--muted);text-decoration:none;padding:9px 14px;border-radius:999px}
-  .nav a:hover{color:var(--ink);background:rgba(14,14,19,.06)}
+@font-face{font-family:"Dela Gothic One";font-weight:400 900;font-display:swap;src:url(fonts/delagothic-cyrillic.woff2) format("woff2");unicode-range:U+0301,U+0400-045F,U+0490-0491,U+04B0-04B1,U+2116}
+@font-face{font-family:"Dela Gothic One";font-weight:400 900;font-display:swap;src:url(fonts/delagothic-latin.woff2) format("woff2");unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+2000-206F,U+20AC,U+2122,U+2212,U+FEFF,U+FFFD}
+@font-face{font-family:"Onest";font-weight:300 800;font-display:swap;src:url(fonts/onest-cyrillic.woff2) format("woff2");unicode-range:U+0301,U+0400-045F,U+0490-0491,U+04B0-04B1,U+2116}
+@font-face{font-family:"Onest";font-weight:300 800;font-display:swap;src:url(fonts/onest-latin.woff2) format("woff2");unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+2000-206F,U+20AC,U+2122,U+2212,U+FEFF,U+FFFD}
 
-  .hero{padding:40px 0 30px;display:grid;grid-template-columns:1.05fr .95fr;gap:28px;align-items:stretch}
-  .hero-copy{padding:20px 0;display:flex;flex-direction:column;justify-content:center}
-  .pill{align-self:flex-start;display:inline-block;font:600 12px/1 var(--display);padding:10px 14px;border-radius:999px;background:var(--ink);color:#fff;margin-bottom:22px;text-transform:lowercase}
-  h1{font:800 clamp(34px,5.4vw,64px)/1.02 var(--display);letter-spacing:-.005em;margin:0 0 20px}
-  h1 em{font-style:normal;color:var(--indigo)}
-  .lead{font-size:19px;color:var(--muted);max-width:540px;margin:0 0 28px}
-  .ctas{display:flex;flex-wrap:wrap;gap:10px}
-  .btn{appearance:none;border:0;cursor:pointer;font:inherit;font-weight:650;font-size:17px;padding:17px 26px;border-radius:999px;text-decoration:none;display:inline-flex;align-items:center;gap:8px;transition:transform .15s ease,box-shadow .2s}
-  .btn:active{transform:scale(.97)}
-  .btn-primary{background:var(--grain),linear-gradient(135deg,var(--orange),var(--red));background-blend-mode:soft-light,normal;color:#fff;box-shadow:0 14px 30px -12px rgba(255,82,32,.7)}
-  .btn-primary:hover{box-shadow:0 18px 36px -12px rgba(255,82,32,.85)}
-  .btn-ghost{background:var(--glass);color:var(--ink);box-shadow:inset 0 0 0 1.5px var(--ink);-webkit-backdrop-filter:blur(12px);backdrop-filter:blur(12px)}
-  .btn-ghost:hover{background:var(--ink);color:#fff}
-  .fine{font-size:14px;color:var(--muted);margin-top:16px}
+/* ---------- основа: цвета и формы те же, что в мини-приложении ---------- */
+:root{
+  --orange:#ff9a1a;--red:#ff5220;--indigo:#5d5cf2;--sky:#a9cde4;--pink:#f7b9b2;--lime:#d4f05a;--yellow:#ffd84d;
+  --ink:#141413;--paper:#f5f4ef;--text2:#3d3c38;--muted:#66655f;--line:rgba(20,20,19,.12);
+  --display:"Dela Gothic One","Onest",system-ui,sans-serif;
+  --body:"Onest",-apple-system,"SF Pro Text",system-ui,"Segoe UI",Roboto,sans-serif;
+  --r-block:20px;--r-card:16px;--r-ctl:14px;
+  --gap:12px;--pad:16px;--sec:68px;
+  color-scheme:only light;
+  --grain:url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='180' height='180'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='3' stitchTiles='stitch'/><feColorMatrix values='0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 .6 0'/></filter><rect width='100%' height='100%' filter='url(%23n)'/></svg>");
+}
+@media(min-width:760px){:root{--sec:88px}}
+@media(min-width:900px){:root{--r-block:24px;--gap:14px;--pad:24px;--sec:108px}}
 
-  /* обложка в стиле иллюстраций */
-  .poster{position:relative;overflow:hidden;border-radius:36px;min-height:520px;padding:28px;display:flex;flex-direction:column;justify-content:flex-end;
-    background:var(--grain),radial-gradient(70% 55% at 100% 100%,var(--indigo),transparent 70%),radial-gradient(60% 50% at 0% 100%,var(--sky),transparent 70%),linear-gradient(170deg,var(--orange) 35%,#ffb347);
-    background-blend-mode:soft-light,normal,normal,normal;box-shadow:0 30px 60px -30px rgba(255,120,20,.7)}
-  .poster svg{position:absolute;right:-40px;top:-30px;width:400px;max-width:90%}
-  .mock{position:relative;border-radius:24px;padding:14px}
-  .req{background:rgba(255,255,255,.75);border-radius:18px;padding:14px 16px}
-  .req+.req{margin-top:10px}
-  .req .t{font-weight:650}
-  .req .m{font-size:13px;color:var(--muted)}
-  .tag{display:inline-block;font-size:12px;font-weight:600;padding:4px 10px;border-radius:999px;background:rgba(14,14,19,.06);margin:6px 6px 0 0}
-  .reply{display:flex;gap:10px;align-items:center;font-size:14px;padding:10px 12px;border-radius:16px;background:rgba(93,92,242,.1);margin-top:8px}
-  .ava{width:32px;height:32px;border-radius:50%;background:var(--indigo);color:#fff;display:grid;place-items:center;font:700 13px/1 var(--display);flex:none}
-  .reply:nth-of-type(2n) .ava{background:var(--red)}
+*,*::before,*::after{box-sizing:border-box}
+html{background:var(--paper);scroll-behavior:smooth;scroll-padding-top:86px;-webkit-text-size-adjust:100%;text-size-adjust:100%}
+body{margin:0;position:relative;isolation:isolate;overflow-x:clip;font:400 16.5px/1.5 var(--body);color:var(--ink);-webkit-font-smoothing:antialiased}
+@media(min-width:900px){body{font-size:17px}}
+a{color:inherit}
+h1,h2,h3,p,ul,ol{margin:0;padding:0}
+ul,ol{list-style:none}
+svg{display:block}
+h1,h2,h3{font-family:var(--display);font-weight:400;letter-spacing:-.01em;text-wrap:balance}
+p{text-wrap:pretty}
+h1{font-size:clamp(37px,10.9vw,46px);line-height:1.1}
+h2{font-size:clamp(27px,7.5vw,34px);line-height:1.1}
+h3{font-size:21px;line-height:1.15}
+@media(min-width:760px){h1{font-size:clamp(37px,4.9vw,58px);line-height:1.08}}
+@media(min-width:900px){h2{font-size:42px}h3{font-size:24px}}
+.wrap{width:min(1120px,calc(100% - 2*var(--pad)));margin-inline:auto}
+.sec{margin-top:var(--sec)}
+.head{margin-bottom:20px}
+.head p{margin-top:10px;max-width:640px;font-size:17px;line-height:1.45;color:var(--text2)}
+.after{margin-top:var(--gap)}
+@media(min-width:760px){
+  .split{display:grid;grid-template-columns:minmax(0,1fr) auto;column-gap:24px;align-items:end}
+  .split>.head{grid-area:1/1}
+  .split>.after{grid-area:1/2;margin:0 0 20px}
+  .split>ol{grid-area:2/1/3/-1}
+}
+@media(min-width:900px){
+  .head{margin-bottom:28px}
+  .head p{max-width:720px;margin-top:12px;font-size:19px}
+  .split>.after{margin-bottom:28px}
+}
+:focus-visible{outline:3px solid var(--indigo);outline-offset:3px;border-radius:6px}
 
-  section{padding:56px 0}
-  h2{font:800 clamp(26px,3.6vw,42px)/1.05 var(--display);letter-spacing:-.005em;margin:0 0 28px}
-  .grid3{display:grid;grid-template-columns:repeat(3,1fr);gap:14px}
-  .card{border-radius:var(--r);padding:24px}
-  .card .n{display:inline-grid;place-items:center;width:48px;height:48px;border-radius:50%;font:700 15px/1 var(--display);color:#fff;margin-bottom:16px;background:var(--grain),var(--g,var(--indigo));background-blend-mode:soft-light,normal}
-  .card:nth-child(1) .n{--g:linear-gradient(135deg,var(--orange),var(--red))}
-  .card:nth-child(2) .n{--g:linear-gradient(135deg,var(--sky),var(--indigo))}
-  .card:nth-child(3) .n{--g:linear-gradient(135deg,var(--pink),var(--red))}
-  .card h3{margin:0 0 8px;font:700 18px/1.2 var(--display);letter-spacing:-.005em}
-  .card p{margin:0;color:var(--muted);font-size:15.5px}
+/* ---------- фон: зернистые цветные пятна, как на первом сайте ---------- */
+.bg{position:absolute;inset:0;z-index:-1;overflow:hidden;pointer-events:none}
+.bg i{position:absolute;width:var(--s);height:var(--s);border-radius:50%;background:radial-gradient(closest-side,var(--c),transparent)}
+.bg::after{content:"";position:absolute;inset:0;background-image:var(--grain);opacity:.17}
 
-  .split{display:grid;grid-template-columns:1fr 1fr;gap:14px}
-  .side{border-radius:36px;padding:34px;position:relative;overflow:hidden;background-blend-mode:soft-light,normal,normal}
-  .side.c{color:#fff;background:var(--grain),radial-gradient(70% 70% at 100% 0%,var(--indigo),transparent 70%),var(--ink)}
-  .side.c p,.side.c li{color:#c9c9d6}
-  .side.e{background:var(--grain),radial-gradient(70% 70% at 100% 100%,var(--sky),transparent 70%),linear-gradient(160deg,var(--lime),#b9e26a)}
-  .side h3{font:800 28px/1.05 var(--display);letter-spacing:-.005em;margin:0 0 12px}
-  .side ul{padding-left:20px;margin:16px 0 26px}
-  .side li{margin:7px 0}
-  .side.c .btn-primary{background:#fff;color:var(--ink);box-shadow:none}
-  .side.e .btn-primary{background:var(--ink);color:#fff;box-shadow:none}
+/* ---------- кнопки ---------- */
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:10px;min-height:54px;padding:0 22px;border:2px solid var(--ink);border-radius:var(--r-ctl);background:#fff;color:var(--ink);font:650 16.5px/1.15 var(--body);letter-spacing:-.005em;text-decoration:none;white-space:nowrap;cursor:pointer;transition:transform .16s ease,background-color .16s ease}
+.btn .ic{width:20px;height:20px;flex:none;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.btn.dark{background:var(--ink);color:#fff}
+.btn.sunny{background:var(--yellow)}
+.btn.sm{min-height:42px;padding:0 14px;gap:8px;border-radius:12px;font-size:15px}
+.btn.sm .ic{width:18px;height:18px}
+.btn.wide{width:100%}
+.btn:active{transform:scale(.98)}
+@media(hover:hover){.btn:hover{transform:translateY(-2px)}.btn.dark:hover{background:#2e2d2a}}
+.ctas{display:grid;gap:10px}
+@media(min-width:560px){.ctas{display:flex;flex-wrap:wrap}}
 
-  details{border-radius:22px;padding:18px 22px;margin-bottom:10px}
-  summary{cursor:pointer;font-weight:650;font-size:18px;list-style:none;display:flex;justify-content:space-between;gap:12px}
-  summary::-webkit-details-marker{display:none}
-  summary::after{content:"+";flex:none;width:30px;height:30px;border-radius:50%;display:grid;place-items:center;background:var(--ink);color:#fff;font-weight:700;transition:transform .2s}
-  details[open] summary::after{transform:rotate(45deg)}
-  details p{color:var(--muted);margin:10px 0 0}
+/* ---------- шапка: стеклянная, квадратная, всегда под рукой ---------- */
+.top{position:sticky;top:10px;z-index:40;display:flex;align-items:center;gap:10px;width:min(1120px,calc(100% - 2*var(--pad)));margin:10px auto 0;padding:7px 7px 7px 12px;border-radius:18px;background:rgba(255,255,255,.64);-webkit-backdrop-filter:blur(18px) saturate(170%);backdrop-filter:blur(18px) saturate(170%);border:1px solid rgba(255,255,255,.9);box-shadow:0 0 0 1px rgba(20,20,19,.08),0 14px 30px -22px rgba(20,20,19,.5)}
+.logo{display:flex;align-items:center;gap:9px;margin-right:auto;font:400 16px/1 var(--display);letter-spacing:-.01em;text-decoration:none;white-space:nowrap}
+.logo img{width:32px;height:32px}
+.nav{display:none}
+.top .w{display:none}
+@media(min-width:430px) and (max-width:899px),(min-width:1080px){.top .w{display:inline}}
+@media(max-width:349px){.logo{gap:7px;font-size:14px}.logo img{width:28px;height:28px}.top .btn.sm{padding:0 11px}}
+@media(min-width:900px){
+  .top{gap:16px;padding:8px 8px 8px 16px}
+  .logo{margin-right:0;font-size:18px}
+  .nav{display:flex;gap:6px;margin-inline:auto}
+  .nav a{display:flex;align-items:center;gap:8px;height:42px;padding:0 14px;white-space:nowrap;border-radius:12px;background:rgba(20,20,19,.06);font-size:15px;font-weight:600;text-decoration:none;transition:background-color .16s ease,color .16s ease}
+  .nav a i{width:9px;height:9px;border-radius:3px;background:var(--c);box-shadow:0 0 0 1.5px var(--ink)}
+  .nav a:hover{background:rgba(20,20,19,.11)}
+  .nav a.on{background:var(--ink);color:#fff}
+  .nav a.on i{box-shadow:0 0 0 1.5px #fff}
+}
 
-  footer{padding:36px 0 60px;color:var(--muted);font-size:14px}
+/* ---------- первый экран ---------- */
+.hero{display:grid;gap:28px;margin-top:30px}
+.kicker{display:inline-flex;align-items:center;gap:9px;height:34px;padding:0 12px 0 11px;border-radius:10px;background:#fff;border:2px solid var(--ink);font-size:14px;font-weight:650;line-height:1}
+.kicker i{width:9px;height:9px;border-radius:50%;background:#2fbf6a;animation:live 2.2s ease-out infinite}
+@keyframes live{0%{box-shadow:0 0 0 0 rgba(47,191,106,.55)}70%,100%{box-shadow:0 0 0 8px rgba(47,191,106,0)}}
+h1{margin:18px 0 16px}
+h1 mark{display:inline-block;margin:.1em -.04em;padding:.12em .17em .39em;border-radius:.2em;background:var(--orange);box-shadow:inset 0 0 0 2px var(--ink);color:inherit;line-height:.6;white-space:nowrap}
+.lead{max-width:520px;font-size:18px;line-height:1.45;color:var(--text2)}
+.hero .ctas{margin-top:22px}
+.fine{margin-top:12px;font-size:14px;line-height:1.4;color:var(--muted)}
+.fine span{display:inline-block}
+.poster{position:relative;isolation:isolate;overflow:hidden;display:flex;flex-direction:column;padding:14px;border-radius:var(--r-block);background:var(--orange);border:2px solid var(--ink)}
+.sun{overflow:visible}
+.sun .rays{transform-box:view-box;transform-origin:50% 50%;animation:swing 6s ease-in-out infinite alternate}
+@keyframes swing{from{transform:rotate(-6deg)}to{transform:rotate(6deg)}}
+.tags{position:relative;display:flex;flex-direction:column;align-items:flex-start;gap:8px;margin-bottom:auto;padding-bottom:30px}
+.stack{position:relative;display:grid;gap:8px}
+.stack::before{content:"";position:absolute;inset:2px 0 0;border-radius:var(--r-card) var(--r-card) 0 0;background:var(--orange)}
+.stack .sun{position:absolute;z-index:-1;right:0;bottom:calc(100% - 16px);width:min(64%,230px);height:auto;aspect-ratio:1;transform:translate(23.3%,23.3%)}
+.tags span{padding:9px 12px;border-radius:9px;background:var(--ink);color:#fff;font:400 12px/1 var(--display)}
+.tags span+span{background:#fff;color:var(--ink);box-shadow:inset 0 0 0 2px var(--ink)}
+.pcard{position:relative;padding:14px 16px;border-radius:var(--r-card);background:#fff;border:2px solid var(--ink)}
+.pcard .meta{font-size:13.5px;font-weight:600;color:var(--muted)}
+.pcard .t{margin-top:4px;font-size:18px;font-weight:700;line-height:1.25}
+.reply{display:flex;align-items:center;gap:6px;padding:8px 14px 8px 4px}
+.reply .lava{flex:none;width:74px;height:74px;margin:-10px -6px -10px -8px;--ring:#fff}
+.reply b{font-weight:700}
+.reply p{margin-top:1px;font-size:15px;line-height:1.3;color:var(--text2)}
+.reply .who{display:flex;flex-wrap:wrap;align-items:center;gap:2px 8px;line-height:1.2}
+@media(min-width:760px){
+  .hero{grid-template-columns:minmax(0,1.18fr) minmax(0,.82fr);gap:24px;margin-top:36px}
+  .hero-copy{align-self:center}
+  .stack .sun{width:min(72%,300px)}
+}
+@media(min-width:900px){
+  .hero{gap:32px;margin-top:44px}
+  h1{margin:22px 0 20px}
+  .lead{font-size:20px}
+  .hero .ctas{margin-top:28px}
+  .poster{padding:18px}
+  .stack{gap:10px}
+  .stack .sun{bottom:calc(100% - 20px)}
+  .pcard{padding:18px 20px}
+  .pcard .t{font-size:21px}
+  .reply{padding:10px 18px 10px 6px}
+  .reply p{font-size:16px}
+}
 
-  /* modal */
-  .modal{position:fixed;inset:0;background:rgba(10,10,20,.4);-webkit-backdrop-filter:blur(6px);backdrop-filter:blur(6px);display:none;align-items:flex-end;justify-content:center;z-index:50;padding:0}
-  .modal.open{display:flex}
-  .sheet{background:rgba(246,247,251,.9);-webkit-backdrop-filter:blur(30px) saturate(180%);backdrop-filter:blur(30px) saturate(180%);width:100%;max-width:640px;max-height:92vh;border-radius:32px 32px 0 0;display:flex;flex-direction:column;overflow:hidden;border:1px solid var(--glass-edge)}
-  @media(min-width:700px){.modal{align-items:center;padding:20px}.sheet{border-radius:32px}}
-  .sheet-h{display:flex;justify-content:space-between;align-items:center;padding:18px 22px 8px}
-  .sheet-h b{font:700 20px/1.2 var(--display);letter-spacing:-.005em}
-  .x{border:0;background:rgba(14,14,19,.07);width:38px;height:38px;border-radius:50%;font-size:22px;cursor:pointer}
-  .sheet-b{overflow:auto;padding:14px 22px 24px}
-  .sheet-b iframe{width:100%;border:0;min-height:70vh}
+/* ---------- лиги: цвета и подписи ---------- */
+.lg-applicant{--lg-tint:#f4ecdf;--lg-ink:#7a5a2e;--lg-line:#e3d3ba}
+.lg-student{--lg-tint:#e2eff8;--lg-ink:#245a80;--lg-line:#bfd9ea}
+.lg-headman{--lg-tint:#fff3c4;--lg-ink:#7a5a00;--lg-line:#ecd88a}
+.lg-postgrad{--lg-tint:#eef8c9;--lg-ink:#4a6400;--lg-line:#cfe391}
+.lg-professor{--lg-tint:#e7e6ff;--lg-ink:#3b39c9;--lg-line:#c4c3f5}
+.lg-rector{--lg-tint:#ffe8cf;--lg-ink:#b4470a;--lg-line:#f3c99b}
+.lgt{display:inline-flex;align-items:center;gap:5px;font-size:13.5px;font-weight:650;line-height:1;color:var(--lg-ink);white-space:nowrap}
+.lgt svg{width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round}
+.lava .ring{fill:var(--ring,#fff)}
+.lava .ltr{font:400 40px/1 var(--display);fill:#fff}
+.lava .dk{transform-box:view-box;transform-origin:50% 50%}
+.lv-postgrad .dk{animation:wobble 7s ease-in-out infinite}
+.lava .crown{transform-box:fill-box;transform-origin:20% 95%;animation:sway 5s ease-in-out infinite}
+.lava .spark{animation:twinkle 2.8s ease-in-out infinite}
+@keyframes wobble{0%,100%{transform:rotate(0)}50%{transform:rotate(5deg)}}
+@keyframes sway{0%,100%{transform:rotate(0)}50%{transform:rotate(-3deg)}}
+@keyframes twinkle{0%,100%{opacity:1}50%{opacity:.3}}
 
-  form .f{margin-bottom:16px}
-  form label{display:block;font-weight:600;font-size:14px;margin:0 4px 7px}
-  form input,form select,form textarea{width:100%;font:inherit;font-size:16px;padding:14px 16px;border:1px solid var(--glass-edge);border-radius:18px;background:rgba(255,255,255,.8);box-shadow:0 6px 18px -12px rgba(30,30,80,.25)}
-  form input:focus,form select:focus,form textarea:focus{outline:none;border-color:var(--indigo)}
-  form textarea{min-height:100px;resize:vertical}
-  .chips{display:flex;flex-wrap:wrap;gap:8px}
-  .chips label{font-weight:500;display:inline-flex;align-items:center;gap:6px;border:1px solid var(--line);background:rgba(255,255,255,.7);border-radius:999px;padding:9px 14px;cursor:pointer;margin:0}
-  .chips input{width:auto;margin:0;box-shadow:none;accent-color:var(--indigo)}
-  .chips label:has(input:checked){border-color:var(--ink);background:var(--ink);color:#fff}
-  .hint{font-size:13px;color:var(--muted);margin:6px 4px 0}
-  .done{text-align:center;padding:30px 10px}
-  .done .big{font-size:44px}
-  .done h3{font:700 22px/1.2 var(--display);letter-spacing:-.005em}
-  .err{color:#c0392b;font-size:14px;margin-top:8px;display:none}
+/* ---------- четыре факта ---------- */
+.facts{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);margin-top:var(--gap);overflow:hidden;border-radius:var(--r-block);background:rgba(255,255,255,.72);border:1px solid rgba(255,255,255,.9);box-shadow:0 0 0 1px rgba(20,20,19,.09)}
+.facts li{display:grid;align-content:start;gap:9px;padding:16px 12px 16px 16px}
+.facts li:nth-child(even){border-left:1px solid var(--line)}
+.facts li:nth-child(n+3){border-top:1px solid var(--line)}
+.facts b{justify-self:start;display:inline-flex;align-items:baseline;gap:.16em;padding:7px 10px 8px;border-radius:10px;background:var(--c);border:2px solid var(--ink);font:400 21px/1 var(--display);letter-spacing:-.01em;white-space:nowrap}
+.facts span{font-size:14.5px;line-height:1.3;color:var(--text2)}
+.rub{display:inline-block;width:auto;height:.71em}
+@media(max-width:349px){
+  .facts{grid-template-columns:minmax(0,1fr)}
+  .facts li:nth-child(n){border-left:0}
+  .facts li+li{border-top:1px solid var(--line)}
+}
+@media(min-width:760px){
+  .facts{grid-template-columns:repeat(4,minmax(0,1fr));margin-top:24px}
+  .facts li:nth-child(n){border-top:0}
+  .facts li+li{border-left:1px solid var(--line)}
+}
+@media(min-width:900px){
+  .facts{margin-top:32px}
+  .facts li{gap:12px;padding:22px 20px 24px 24px}
+  .facts b{padding:8px 13px 10px;border-radius:12px;font-size:clamp(23px,2.6vw,28px)}
+  .facts span{font-size:16px}
+}
 
-  @media(max-width:860px){
-    .hero{grid-template-columns:1fr;padding-top:24px}
-    .poster{min-height:440px}
-    .grid3,.split{grid-template-columns:1fr}
-    .nav{display:none}
-    header{padding-right:20px}
-  }
+/* ---------- как это работает ---------- */
+.steps{display:grid;gap:var(--gap)}
+.step{padding:18px;border-radius:var(--r-block);background:var(--c);border:2px solid var(--ink)}
+.step .n{display:grid;place-items:center;width:38px;height:38px;border-radius:11px;background:var(--ink);color:#fff;font:400 15px/1 var(--display)}
+.step h3{margin-top:14px}
+.step p{margin-top:6px;font-size:16px;line-height:1.4}
+.step.dark{color:#fff}
+.step.dark .n{background:#fff;color:var(--ink)}
+.vis{display:flex;flex-direction:column;gap:8px;margin-top:18px;color:var(--ink)}
+.v-req{display:flex;flex-direction:column;height:100%;padding:14px 16px;border-radius:var(--r-card);background:#fff;border:2px solid var(--ink)}
+.v-req .meta{font-size:13.5px;font-weight:600;color:var(--muted)}
+.v-req .t{margin-top:5px;font-size:18px;font-weight:700;line-height:1.25}
+.bars{display:grid;gap:7px;margin:12px 0 14px}
+.bars i{height:8px;border-radius:4px;background:#e9e7df}
+.bars i+i{width:62%}
+.chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:auto}
+.chip{padding:7px 10px;border-radius:9px;background:#efeee8;font-size:13.5px;font-weight:600;line-height:1}
+.chip.on{background:var(--ink);color:#fff}
+.v-row{display:flex;align-items:center;gap:10px;height:52px;padding:0 14px 0 8px;border-radius:14px;background:#fff;border:2px solid var(--ink);font-weight:700}
+.ava{flex:none;display:grid;place-items:center;width:34px;height:34px;border-radius:50%;background:var(--a);color:#fff;font:400 13px/1 var(--display)}
+.v-row .lgt{margin-left:auto}
+.msg{align-self:flex-start;max-width:88%;padding:9px 13px 10px;border-radius:14px 14px 14px 4px;background:#fff;border:2px solid var(--ink);font-size:15.5px;font-weight:600;line-height:1.25}
+.msg.me{align-self:flex-end;border-radius:14px 14px 4px 14px;background:var(--lime)}
+@media(min-width:600px) and (max-width:999px){
+  .step{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,min(46%,400px));grid-template-rows:auto auto 1fr;column-gap:24px;align-items:start}
+  .step .n,.step h3,.step p{grid-column:1}
+  .vis{grid-column:2;grid-row:1/4;align-self:center;margin-top:0}
+}
+@media(min-width:900px){
+  .step{padding:24px}
+  .step h3{margin-top:18px}
+  .step p{margin-top:8px;font-size:17px}
+}
+@media(min-width:1000px){
+  .steps{grid-template-columns:repeat(3,minmax(0,1fr))}
+  .step{display:grid;grid-row:span 4;grid-template-rows:subgrid;row-gap:0}
+  .step h3{font-size:18px}
+  .vis{justify-content:space-between;min-height:172px;margin-top:24px}
+  .v-req{flex:1;height:auto}
+}
+@media(min-width:1140px){.step h3{font-size:22px}}
+
+/* ---------- кем ты можешь быть ---------- */
+.roles{position:relative;display:flex;flex-direction:column}
+.role{display:grid;row-gap:16px;padding:18px;border-radius:var(--r-block);background:var(--c);border:2px solid var(--ink)}
+.role-top{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:12px 14px}
+.role-top>div{display:contents}
+.role-top h3{grid-area:1/1}
+.role-top .emb{grid-area:1/2}
+.role-top p{grid-area:2/1/3/3;font-size:16px;line-height:1.4}
+.emb{flex:none;display:grid;place-items:center;width:64px;height:64px;border-radius:16px;background:#fff;border:2px solid var(--ink)}
+.emb svg{width:50px;height:50px}
+.perks{align-self:start;overflow:hidden;border-radius:var(--r-card);background:#fff;border:2px solid var(--ink)}
+.perks li{display:flex;align-items:center;gap:12px;min-height:58px;padding:9px 14px 9px 11px;font-size:16px;font-weight:650;line-height:1.25}
+.perks li+li{border-top:1.5px solid var(--line)}
+.perks i{flex:none;display:grid;place-items:center;width:36px;height:36px;border-radius:10px;background:var(--k);border:2px solid var(--ink);font:400 10.5px/1 var(--display);font-style:normal;letter-spacing:-.02em}
+.perks .ic{width:19px;height:19px;fill:none;stroke:var(--ink);stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.plus{position:relative;z-index:2;align-self:center;display:grid;place-items:center;width:42px;height:42px;margin:-10px 0;border-radius:50%;background:var(--yellow);border:2px solid var(--ink);font:400 20px/1 var(--display)}
+@media(min-width:760px){
+  .roles{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:var(--gap)}
+  .role{grid-row:span 3;grid-template-rows:subgrid;padding:16px}
+  .plus{position:absolute;left:50%;top:50%;margin:-21px 0 0 -21px}
+}
+@media(min-width:900px){
+  .role{row-gap:22px;padding:28px}
+  .role-top p{font-size:17px}
+  .emb{width:78px;height:78px;border-radius:18px}
+  .emb svg{width:60px;height:60px}
+  .perks li{min-height:62px;padding:10px 18px 10px 13px;font-size:17px}
+  .plus{width:48px;height:48px;margin:-24px 0 0 -24px}
+}
+@media(min-width:1000px){
+  .role-top{display:flex;align-items:flex-start;justify-content:space-between;gap:14px}
+  .role-top>div{display:block}
+  .role-top p{margin-top:8px}
+}
+
+/* ---------- лиги ---------- */
+.leagues{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.leagues li{display:grid;justify-items:center;align-content:start;padding:2px 4px 14px;border-radius:var(--r-card);background:var(--lg-tint);border:1.5px solid var(--lg-line);text-align:center;--ring:var(--lg-tint)}
+.leagues .lava{width:100%;max-width:156px;height:auto;aspect-ratio:1}
+.leagues b{margin-top:-4px;font:400 12.5px/1.1 var(--display);letter-spacing:-.01em}
+.leagues span{margin-top:6px;font-size:13px;font-weight:650;line-height:1.1;color:var(--lg-ink)}
+@media(min-width:760px){.leagues{grid-template-columns:repeat(6,minmax(0,1fr))}}
+@media(min-width:900px){
+  .leagues{gap:12px}
+  .leagues li{padding:4px 6px 20px}
+  .leagues b{font-size:15.5px}
+  .leagues span{margin-top:7px;font-size:14.5px}
+}
+
+/* ---------- бесплатно ---------- */
+.free{display:grid;gap:30px;padding:24px 18px 34px;border-radius:var(--r-block);background:var(--ink);color:#fff}
+.free h2 em{font-style:normal;color:var(--yellow)}
+.free-copy>p{margin-top:14px;font-size:17px;line-height:1.5;color:#dcdad2}
+.don{text-wrap:pretty;display:flex;align-items:center;gap:12px;margin-top:18px;padding:12px 14px 12px 12px;border-radius:var(--r-card);background:rgba(255,255,255,.09);box-shadow:inset 0 0 0 1px rgba(255,255,255,.14);font-size:15.5px;line-height:1.4}
+.don svg{flex:none;width:38px;height:38px}
+.free .btn{width:100%;margin-top:22px;border-color:var(--yellow)}
+.receipt{--z:9px;justify-self:center;width:min(100%,318px);padding:20px 20px calc(22px + var(--z));background:#fffdf4;color:var(--ink);transform:rotate(2deg);-webkit-mask:conic-gradient(from -45deg at bottom,#0000,#000 1deg 89deg,#0000 90deg) 50%/calc(2*var(--z)) 100%;mask:conic-gradient(from -45deg at bottom,#0000,#000 1deg 89deg,#0000 90deg) 50%/calc(2*var(--z)) 100%}
+.r-h{display:flex;align-items:baseline;justify-content:space-between;gap:10px;padding-bottom:12px;border-bottom:2px dashed rgba(20,20,19,.3)}
+.r-h b{font:400 15px/1 var(--display)}
+.r-h span{font-size:13px;font-weight:600;color:var(--muted)}
+.receipt ul{display:grid;gap:9px;padding:14px 0}
+.receipt li{display:flex;align-items:baseline;gap:8px;font-size:15.5px;font-weight:600;line-height:1.2}
+.receipt li i{flex:1;min-width:14px;border-bottom:2px dotted rgba(20,20,19,.32);transform:translateY(-3px)}
+.receipt li b{display:inline-flex;align-items:baseline;gap:.22em;font-weight:750;white-space:nowrap}
+.receipt li .rub path{stroke-width:3.3}
+.receipt li .rub path+path{stroke-width:2.5}
+.r-t{display:flex;align-items:baseline;justify-content:space-between;padding-top:12px;border-top:2px dashed rgba(20,20,19,.3);font:400 22px/1 var(--display)}
+.r-t b{display:inline-flex;align-items:baseline;gap:.2em;font-weight:400}
+.r-f{margin-top:14px;font-size:13.5px;font-weight:600;line-height:1.3;color:var(--muted);text-align:center}
+.bar{height:34px;margin-top:12px;background:repeating-linear-gradient(90deg,var(--ink) 0 2px,transparent 2px 5px,var(--ink) 5px 9px,transparent 9px 11px,var(--ink) 11px 12px,transparent 12px 16px)}
+@media(min-width:760px){
+  .free{grid-template-columns:minmax(0,1.15fr) minmax(0,.85fr);align-items:center;gap:28px;padding:32px 28px 36px}
+  .free .btn{width:auto}
+}
+@media(min-width:900px){
+  .free{gap:40px;padding:56px 56px 60px}
+  .free-copy>p{max-width:540px;font-size:18.5px}
+  .don{max-width:540px;font-size:16.5px}
+  .free .btn{margin-top:28px}
+  .receipt{width:min(100%,348px);padding:24px 24px calc(26px + var(--z))}
+  .receipt li{font-size:16.5px}
+}
+
+/* ---------- вопросы ---------- */
+.faq,.faq .col{display:grid;gap:10px;align-content:start}
+.faq details{border-radius:var(--r-card);background:rgba(255,255,255,.84);border:1px solid rgba(255,255,255,.9);box-shadow:0 0 0 1px rgba(20,20,19,.1)}
+.faq summary{display:flex;align-items:center;justify-content:space-between;gap:14px;min-height:62px;padding:12px 12px 12px 18px;font-size:17px;font-weight:650;line-height:1.25;list-style:none;cursor:pointer}
+.faq summary::-webkit-details-marker{display:none}
+.faq summary::after{content:"";flex:none;width:36px;height:36px;border-radius:10px;background:var(--ink) url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'><path d='M12 5v14M5 12h14' stroke='white' stroke-width='2.4' stroke-linecap='round'/></svg>") center/18px no-repeat;}
+.faq details[open] summary::after{background-color:var(--yellow);background-image:url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'><path d='M5 12h14' stroke='%23141413' stroke-width='2.4' stroke-linecap='round'/></svg>");box-shadow:inset 0 0 0 2px var(--ink)}
+.faq details p{max-width:62ch;padding:0 18px 18px;font-size:16px;line-height:1.5;color:var(--text2)}
+@media(min-width:760px){.faq{grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:var(--gap)}}
+@media(min-width:760px) and (max-width:999px){.faq details summary{min-height:74px}}
+@media(min-width:900px){
+  .faq .col{gap:12px}
+  .faq summary{min-height:68px;padding:14px 14px 14px 22px;font-size:18px}
+  .faq details p{padding:0 22px 22px;font-size:16.5px}
+}
+
+/* ---------- последний экран ---------- */
+.final{position:relative;overflow:hidden;padding:22px 18px 150px;border-radius:var(--r-block);background:var(--orange);border:2px solid var(--ink)}
+.final .sun{position:absolute;right:0;bottom:0;width:min(210px,54vw);height:auto;aspect-ratio:1;transform:translate(24.8%,31.4%)}
+.final .tags{position:absolute;left:18px;bottom:18px;margin:0;padding:0}
+.final .tags span{padding:9px 11px;font-size:11px}
+.final h2,.final p,.final .ctas{position:relative}
+.final p{max-width:30em;margin-top:10px;font-size:17px;line-height:1.45}
+.final .ctas{margin-top:22px}
+@media(min-width:760px){
+  .final{padding:36px 32px 38px}
+  .final .sun{right:-1%;bottom:0;width:36%;height:auto;aspect-ratio:1;transform:translateY(34%)}
+  .final .tags{display:none}
+  .final h2{max-width:60%}
+  .final p{max-width:56%}
+  .final p span{display:inline-block}
+}
+@media(min-width:900px){
+  .final{padding:60px 56px 62px}
+  .final .sun{width:39.3%}
+  .final h2{font-size:50px}
+  .final p{max-width:60%;font-size:19px}
+  .final .ctas{margin-top:30px}
+}
+
+/* ---------- подвал с бегущей строкой ---------- */
+.foot{margin-top:var(--sec);padding:20px 0 24px;background:var(--ink);color:#fff}
+.ticker{display:grid;gap:8px;overflow:hidden}
+.track{display:flex;width:max-content;animation:slide 70s linear infinite}
+.track.rev{animation-direction:reverse;animation-duration:84s}
+.track div{display:flex;gap:8px;padding-right:8px}
+.track span{padding:10px 13px 11px;border-radius:10px;background:var(--c);color:var(--ink);font:400 13px/1 var(--display);white-space:nowrap}
+@keyframes slide{to{transform:translateX(-50%)}}
+.foot-row{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px 24px;margin-top:22px;font-size:14.5px;color:#bebcb4}
+.foot-row .logo{margin:0;color:#fff;font-size:15px}
+.foot-row .logo img{width:28px;height:28px}
+.foot-row a.bot{color:#fff;font-weight:650;text-decoration:none}
+@media(min-width:900px){.foot{padding:26px 0 30px}.track span{padding:12px 16px 13px;font-size:14px}}
+
+/* ---------- появление при прокрутке ---------- */
+.js .rv{opacity:0;transform:translateY(20px);transition:opacity .6s ease,transform .7s cubic-bezier(.2,.7,.2,1);transition-delay:calc(var(--d,0)*80ms)}
+.js .rv.in{opacity:1;transform:none}
+@media(prefers-reduced-motion:reduce){
+  html{scroll-behavior:auto}
+  .js .rv{opacity:1;transform:none;transition:none}
+  .track,.sun .rays,.kicker i,.lava .dk,.lava .crown,.lava .spark{animation:none}
+}
 </style>
 </head>
 <body>
+<div class="bg" aria-hidden="true"><i style="--c:#ffb55a;--s:min(980px,150vw);top:-300px;right:-22%;opacity:0.62"></i><i style="--c:#8f8eff;--s:min(860px,140vw);top:380px;left:-30%;opacity:0.34"></i><i style="--c:#a9cde4;--s:min(900px,150vw);top:17%;right:-30%;opacity:0.8"></i><i style="--c:#f7b9b2;--s:min(880px,150vw);top:31%;left:-30%;opacity:0.8"></i><i style="--c:#d4f05a;--s:min(860px,150vw);top:45%;right:-32%;opacity:0.6"></i><i style="--c:#8f8eff;--s:min(900px,150vw);top:58%;left:-32%;opacity:0.3"></i><i style="--c:#ffb55a;--s:min(900px,150vw);top:71%;right:-30%;opacity:0.5"></i><i style="--c:#a9cde4;--s:min(900px,150vw);top:84%;left:-30%;opacity:0.75"></i></div>
 
-<div class="wrap">
-  <header class="glass">
-    <a class="logo" href="#"><img src="logo.svg" alt="" width="30" height="30">Comn Course</a>
-    <nav class="nav">
-      <a href="#how">Как это работает</a>
-      <a href="#students">Для студентов-помощников</a>
-      <a href="#faq">Вопросы</a>
-    </nav>
-  </header>
+<header class="top">
+  <a class="logo" href="#top"><img src="logo.svg" alt="" width="32" height="32">Comn Course</a>
+  <nav class="nav" aria-label="Разделы">
+    <a href="#how"><i style="--c:var(--yellow)"></i>Как это работает</a>
+    <a href="#roles"><i style="--c:var(--sky)"></i>Роли</a>
+    <a href="#leagues"><i style="--c:var(--indigo)"></i>Лиги</a>
+    <a href="#faq"><i style="--c:var(--pink)"></i>Вопросы</a>
+  </nav>
+  <a class="btn dark sm" href="https://t.me/ComnCourseBot?start=site" data-bot="" target="_blank" rel="noopener"><svg class="ic" aria-hidden="true" viewBox="0 0 24 24"><path d="M21 3 3.5 10.2l6.8 2.9L13.2 20 21 3Z"/><path d="m10.3 13.1 4.2-4.2"/></svg><span>Открыть<span class="w"> в Telegram</span></span></a>
+</header>
 
-  <div class="hero">
-    <div class="hero-copy">
-      <span class="pill">бесплатно для всех</span>
-      <h1>Студенты <em>твоего вуза</em> помогут с&nbsp;учёбой</h1>
-      <p class="lead">Сессия на носу, а тема не идёт? Опиши, с чем нужна помощь. Откликнутся старшекурсники и выпускники, которые сдавали этот предмет у тех же преподавателей.</p>
+<main>
+  <section class="wrap" id="top">
+    <div class="hero">
+      <div class="hero-copy">
+        <span class="kicker"><i></i>Уже работает в Telegram</span>
+        <h1>Студенты<br><mark>твоего вуза</mark><br>помогут с&nbsp;учёбой</h1>
+        <p class="lead">Опиши, с&nbsp;чем нужна помощь. Откликнутся те, кто уже сдал этот предмет в&nbsp;твоём вузе.</p>
+        <div class="ctas">
+          <a class="btn dark" href="https://t.me/ComnCourseBot?start=site_ask" data-bot="ask" target="_blank" rel="noopener"><svg class="ic" aria-hidden="true" viewBox="0 0 24 24"><path d="M21 3 3.5 10.2l6.8 2.9L13.2 20 21 3Z"/><path d="m10.3 13.1 4.2-4.2"/></svg>Мне нужна помощь</a>
+          <a class="btn" href="https://t.me/ComnCourseBot?start=site_help" data-bot="help" target="_blank" rel="noopener">Хочу помогать</a>
+        </div>
+        <p class="fine"><span>Откроется бот в&nbsp;Telegram.</span> <span>Бесплатно и&nbsp;без&nbsp;комиссий.</span></p>
+      </div>
+      <div class="poster" aria-hidden="true">
+        <div class="tags"><span>взаимопомощь</span><span>comn course</span></div>
+        <div class="stack">
+        <svg class="sun" viewBox="0 0 300 300" aria-hidden="true"><g class="rays" fill="#141413"><rect x="139" y="-6" width="22" height="92" rx="11" transform="rotate(0 150 150)"/><rect x="139" y="-6" width="22" height="92" rx="11" transform="rotate(40 150 150)"/><rect x="139" y="-6" width="22" height="92" rx="11" transform="rotate(80 150 150)"/><rect x="139" y="-6" width="22" height="92" rx="11" transform="rotate(120 150 150)"/><rect x="139" y="-6" width="22" height="92" rx="11" transform="rotate(160 150 150)"/><rect x="139" y="-6" width="22" height="92" rx="11" transform="rotate(200 150 150)"/><rect x="139" y="-6" width="22" height="92" rx="11" transform="rotate(240 150 150)"/><rect x="139" y="-6" width="22" height="92" rx="11" transform="rotate(280 150 150)"/><rect x="139" y="-6" width="22" height="92" rx="11" transform="rotate(320 150 150)"/></g><circle cx="150" cy="150" r="80" fill="#ffd84d" stroke="#141413" stroke-width="6"/><path d="M104 122a52 52 0 0 1 34-30" stroke="#fff" stroke-width="9" stroke-linecap="round" fill="none" opacity=".8"/><circle cx="128" cy="146" r="7" fill="#141413"/><circle cx="170" cy="146" r="7" fill="#141413"/><circle cx="112" cy="166" r="9" fill="#f7b9b2"/><circle cx="186" cy="166" r="9" fill="#f7b9b2"/><path d="M130 170q20 18 40 0" stroke="#141413" stroke-width="6.5" fill="none" stroke-linecap="round"/></svg>
+        <div class="pcard rv" style="--d:2"><div class="meta">Матанализ · МГТУ им. Баумана</div><div class="t">Разобрать билеты к экзамену</div></div>
+        <div class="pcard reply rv" style="--d:6"><svg class="lava lv-professor" viewBox="0 0 184 184" aria-hidden="true"><circle cx="92" cy="92" r="56" class="ring"/><circle cx="92" cy="92" r="52" fill="#5d5cf2"/><text x="92" y="92" dy=".36em" text-anchor="middle" class="ltr">А</text><g class="dk"><defs><clipPath id="la7"><circle cx="92" cy="92" r="52"/></clipPath></defs><g clip-path="url(#la7)"><g transform="translate(92 64) rotate(-9) scale(2.15) translate(-32 -45)" fill="#141413" fill-opacity=".24"><path d="M17 31v9.5q15 8.5 30 0V31Z"/></g></g><g transform="translate(90 59) rotate(-9) scale(2.15) translate(-32 -45)"><g><path d="M17 31v9.5q15 8.5 30 0V31" fill="#2e2d40" stroke="#141413" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round"/><path d="M5 26 32 14.5 59 26 32 37.5Z" fill="#3e3d57" stroke="#141413" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round"/><path d="M13.5 25.6 32 17.7l13.5 5.8" fill="none" stroke="#8f8eff" stroke-width="2" stroke-linecap="round"/><path d="M32 26 50 30.5V43" fill="none" stroke="#141413" stroke-width="4.6" stroke-linecap="round" stroke-linejoin="round"/><path d="M32 26 50 30.5V43" fill="none" stroke="#ff9a1a" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/><path d="M46.5 42h7l-1.2 9.5h-4.6Z" fill="#ff9a1a" stroke="#141413" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round"/><circle cx="32" cy="26" r="3" fill="#ff9a1a" stroke="#141413" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round"/></g></g></g></svg><div><div class="who"><b>Артём</b><span class="lgt lg-professor"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2.5 9.5 12 5l9.5 4.5L12 14z"/><path d="M6.5 11.6v4.2c3.3 2.3 7.7 2.3 11 0v-4.2"/><path d="M21.5 9.5v5"/></svg>Профессор</span></div><p>Сдавал у этого преподавателя.</p></div></div>
+        <div class="pcard reply rv" style="--d:10"><svg class="lava lv-headman" viewBox="0 0 184 184" aria-hidden="true"><circle cx="92" cy="92" r="56" class="ring"/><circle cx="92" cy="92" r="52" fill="#ff5220"/><text x="92" y="92" dy=".36em" text-anchor="middle" class="ltr">М</text><g class="dk"><defs><clipPath id="la8"><circle cx="92" cy="92" r="52"/></clipPath></defs><g clip-path="url(#la8)"><g transform="translate(126 128) scale(1.3) translate(-32 -25)" fill="#141413" fill-opacity=".24"><path d="M32 8 36.5 18.9 48.2 19.8 39.2 27.4 42 38.8 32 32.6 22 38.8 24.8 27.4 15.8 19.8 27.5 18.9Z"/></g></g><g transform="translate(122 123) scale(1.3) translate(-32 -25)"><path d="M25 33 19 56l6.5-3.5 4 5.5L33 38Z" fill="#ff5220" stroke="#141413" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round"/><path d="m39 33 6 23-6.5-3.5-4 5.5L31 38Z" fill="#5d5cf2" stroke="#141413" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round"/><path d="M32 8 36.5 18.9 48.2 19.8 39.2 27.4 42 38.8 32 32.6 22 38.8 24.8 27.4 15.8 19.8 27.5 18.9Z" fill="#ffd84d" stroke="#141413" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round"/><path d="M26.5 21.5 28.5 18.8" stroke="#fff" stroke-width="2.4" stroke-linecap="round" opacity=".8"/></g></g></svg><div><div class="who"><b>Мария</b><span class="lgt lg-headman"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.5 14.4 9l5.6.5-4.3 3.7 1.3 5.6L12 15.9l-5 2.9 1.3-5.6L4 9.5 9.6 9z"/></svg>Староста</span></div><p>Могу сегодня вечером.</p></div></div>
+        </div>
+      </div>
+    </div>
+    <ul class="facts rv">
+      <li><b style="--c:var(--yellow)">0<svg class="rub" viewBox="2.4 3 19 22" aria-label="₽" role="img"><g fill="none" stroke="currentColor"><path d="M8.6 25V5.6h5.2a4.95 4.95 0 0 1 0 9.9H2.4" stroke-width="5.2"/><path d="M2.4 21.2h11" stroke-width="3.4"/></g></svg></b><span>за&nbsp;запросы, анкеты и&nbsp;отклики</span></li>
+      <li><b style="--c:var(--lime)">0 %</b><span>комиссии сервису</span></li>
+      <li><b style="--c:var(--sky)">Свой вуз</b><span>те&nbsp;же преподаватели</span></li>
+      <li><b style="--c:var(--pink)">Telegram</b><span>без сайтов и&nbsp;регистрации</span></li>
+    </ul>
+  </section>
+
+  <section class="wrap sec split" id="how">
+    <div class="head rv"><h2>Как это работает</h2><p>Три шага, и&nbsp;все в&nbsp;Telegram.</p></div>
+    <ol class="steps">
+      <li class="step rv" style="--c:var(--yellow);--d:0">
+        <span class="n">1</span>
+        <h3>Опиши задачу</h3>
+        <p>Вуз, предмет и&nbsp;что именно не&nbsp;получается.</p>
+        <div class="vis" aria-hidden="true"><div class="v-req"><div class="meta">Матанализ · МГТУ им. Баумана</div><div class="t">Разобрать билеты к экзамену</div><div class="bars"><i></i><i></i></div><div class="chips"><span class="chip on">2 курс</span><span class="chip">до пятницы</span></div></div></div>
+      </li>
+      <li class="step rv" style="--c:var(--pink);--d:1">
+        <span class="n">2</span>
+        <h3>Получи отклики</h3>
+        <p>Пишут старшекурсники и&nbsp;выпускники твоего вуза.</p>
+        <div class="vis" aria-hidden="true"><div class="v-row"><span class="ava" style="--a:#5d5cf2">А</span>Артём<span class="lgt lg-professor"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2.5 9.5 12 5l9.5 4.5L12 14z"/><path d="M6.5 11.6v4.2c3.3 2.3 7.7 2.3 11 0v-4.2"/><path d="M21.5 9.5v5"/></svg>Профессор</span></div><div class="v-row"><span class="ava" style="--a:#ff5220">М</span>Мария<span class="lgt lg-headman"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.5 14.4 9l5.6.5-4.3 3.7 1.3 5.6L12 15.9l-5 2.9 1.3-5.6L4 9.5 9.6 9z"/></svg>Староста</span></div><div class="v-row"><span class="ava" style="--a:#1a7f4b">Д</span>Даня<span class="lgt lg-student"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5.5c3-1 5.5-.6 8 1.2 2.5-1.8 5-2.2 8-1.2V19c-3-1-5.5-.6-8 1.2-2.5-1.8-5-2.2-8-1.2z"/><path d="M12 6.7v13.5"/></svg>Студент</span></div></div>
+      </li>
+      <li class="step dark rv" style="--c:var(--indigo);--d:2">
+        <span class="n">3</span>
+        <h3>Договорись напрямую</h3>
+        <p>В&nbsp;личке Telegram, без посредников и&nbsp;комиссий.</p>
+        <div class="vis" aria-hidden="true"><div class="msg me">Поможешь с билетами?</div><div class="msg">Давай сегодня в 19:00</div><div class="msg me">Договорились!</div></div>
+      </li>
+    </ol>
+    <div class="ctas after rv"><a class="btn dark" href="https://t.me/ComnCourseBot?start=site_ask" data-bot="ask" target="_blank" rel="noopener"><svg class="ic" aria-hidden="true" viewBox="0 0 24 24"><path d="M21 3 3.5 10.2l6.8 2.9L13.2 20 21 3Z"/><path d="m10.3 13.1 4.2-4.2"/></svg>Оставить запрос</a></div>
+  </section>
+
+  <section class="wrap sec" id="roles">
+    <div class="head rv"><h2>Кем ты можешь быть</h2><p>Можно и&nbsp;тем и&nbsp;другим сразу: это один аккаунт.</p></div>
+    <div class="roles">
+      <article class="role rv" style="--c:var(--sky);--d:0">
+        <div class="role-top"><div><h3>Тем, кому помогают</h3><p>Тема не&nbsp;идёт, а&nbsp;сессия близко? Опиши задачу, и&nbsp;откликнутся свои.</p></div><span class="emb"><svg class="stk" viewBox="0 0 64 64" aria-hidden="true"><g transform="rotate(-45 32 32)"><path d="M12 27H8.5A3.5 3.5 0 0 0 5 30.5v3A3.5 3.5 0 0 0 8.5 37H12Z" fill="#f7b9b2" stroke="#141413" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round"/><rect x="12" y="27" width="5.5" height="10" fill="#d8d2c4" stroke="#141413" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round"/><rect x="17.5" y="27" width="28.5" height="10" fill="#ffd84d" stroke="#141413" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round"/><path d="M18.6 33.6H45" stroke="#e0a400" stroke-width="2.4"/><path d="M46 27 58 32 46 37Z" fill="#f3d2b0" stroke="#141413" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round"/><path d="M54 30.3 58 32 54 33.7Z" fill="#141413" stroke="#141413" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round"/></g></svg></span></div>
+        <ul class="perks">
+          <li><i style="--k:var(--yellow)"><svg class="ic" aria-hidden="true" viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="15" rx="3.5"/><path d="M3.5 10h17M8 3v4M16 3v4"/></svg></i>Подготовка к экзамену</li>
+          <li><i style="--k:var(--pink)"><svg class="ic" aria-hidden="true" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m15.5 15.5 5 5"/></svg></i>Разбор сложной темы</li>
+          <li><i style="--k:var(--lime)"><svg class="ic" aria-hidden="true" viewBox="0 0 24 24"><path d="M2.5 9.5 12 5l9.5 4.5L12 14z"/><path d="M6.5 11.6v4.2c3.3 2.3 7.7 2.3 11 0v-4.2"/><path d="M21.5 9.5v5"/></svg></i>Занятия со старшекурсником</li>
+        </ul>
+        <a class="btn dark wide" href="https://t.me/ComnCourseBot?start=site_ask" data-bot="ask" target="_blank" rel="noopener"><svg class="ic" aria-hidden="true" viewBox="0 0 24 24"><path d="M21 3 3.5 10.2l6.8 2.9L13.2 20 21 3Z"/><path d="m10.3 13.1 4.2-4.2"/></svg>Мне нужна помощь</a>
+      </article>
+      <span class="plus" aria-hidden="true">+</span>
+      <article class="role rv" style="--c:var(--lime);--d:1">
+        <div class="role-top"><div><h3>Тем, кто помогает</h3><p>Сдал предмет на&nbsp;отлично? Помогай младшим курсам и&nbsp;зарабатывай.</p></div><span class="emb"><svg class="stk" viewBox="0 0 64 64" aria-hidden="true"><g transform="rotate(-8 32 32)"><path d="M17 31v9.5q15 8.5 30 0V31" fill="#2e2d40" stroke="#141413" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round"/><path d="M5 26 32 14.5 59 26 32 37.5Z" fill="#3e3d57" stroke="#141413" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round"/><path d="M13.5 25.6 32 17.7l13.5 5.8" fill="none" stroke="#8f8eff" stroke-width="2" stroke-linecap="round"/><path d="M32 26 50 30.5V43" fill="none" stroke="#141413" stroke-width="4.6" stroke-linecap="round" stroke-linejoin="round"/><path d="M32 26 50 30.5V43" fill="none" stroke="#ff9a1a" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/><path d="M46.5 42h7l-1.2 9.5h-4.6Z" fill="#ff9a1a" stroke="#141413" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round"/><circle cx="32" cy="26" r="3" fill="#ff9a1a" stroke="#141413" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round"/></g></svg></span></div>
+        <ul class="perks">
+          <li><i style="--k:var(--sky)"><svg class="ic" aria-hidden="true" viewBox="0 0 24 24"><path d="M4 13.5 6.6 6A2 2 0 0 1 8.5 4.6h7a2 2 0 0 1 1.9 1.4L20 13.5V18a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-4.5Zm0 0h4.5l1.5 2.5h4l1.5-2.5H20"/></svg></i>Запросы по твоим предметам</li>
+          <li><i style="--k:var(--yellow)"><svg class="ic" aria-hidden="true" viewBox="0 0 24 24"><path d="M3.5 12.4V5.5a2 2 0 0 1 2-2h6.9a2 2 0 0 1 1.4.6l6.1 6.1a2 2 0 0 1 0 2.8l-6.9 6.9a2 2 0 0 1-2.8 0l-6.1-6.1a2 2 0 0 1-.6-1.4Z"/><path d="M8.2 8.2h.01"/></svg></i>Цену назначаешь сам</li>
+          <li><i style="--k:var(--orange)">0%</i>Без комиссии: всё твоё</li>
+        </ul>
+        <a class="btn dark wide" href="https://t.me/ComnCourseBot?start=site_help" data-bot="help" target="_blank" rel="noopener"><svg class="ic" aria-hidden="true" viewBox="0 0 24 24"><path d="M21 3 3.5 10.2l6.8 2.9L13.2 20 21 3Z"/><path d="m10.3 13.1 4.2-4.2"/></svg>Хочу помогать</a>
+      </article>
+    </div>
+  </section>
+
+  <section class="wrap sec split" id="leagues">
+    <div class="head rv"><h2>Расти в лигах своего вуза</h2><p>За&nbsp;каждого, кто написал тебе, и&nbsp;за отзывы на&nbsp;пять звёзд дают очки. Аватарка обрастает наградами, а&nbsp;десять лучших в&nbsp;вузе становятся Ректорами.</p></div>
+    <ol class="leagues rv">
+      <li class="lg-applicant"><svg class="lava lv-applicant" viewBox="0 0 184 184" aria-hidden="true"><g class="dk"><g transform="translate(92 96) rotate(-34) translate(-100 0)"><path d="M16 -9H6.5A6.5 6.5 0 0 0 0 -2.5v5A6.5 6.5 0 0 0 6.5 9H16Z" fill="#f7b9b2" stroke="#141413" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round"/><rect x="16" y="-9" width="11" height="18" fill="#d8d2c4" stroke="#141413" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round"/><path d="M20 -9v18M23.5 -9v18" stroke="#141413" stroke-width="1.6"/><rect x="27" y="-9" width="149" height="18" fill="#ffd84d" stroke="#141413" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round"/><path d="M28.2 3.2H175" stroke="#e0a400" stroke-width="3.6"/><path d="M176 -9 200 0 176 9Z" fill="#f3d2b0" stroke="#141413" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round"/><path d="M192 -3 200 0 192 3Z" fill="#141413" stroke="#141413" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round"/></g></g><circle cx="92" cy="92" r="56" class="ring"/><circle cx="92" cy="92" r="52" fill="#5d5cf2"/><text x="92" y="92" dy=".36em" text-anchor="middle" class="ltr">А</text></svg><b>Абитуриент</b><span>старт</span></li>
+      <li class="lg-student"><svg class="lava lv-student" viewBox="0 0 184 184" aria-hidden="true"><circle cx="92" cy="92" r="56" class="ring"/><circle cx="92" cy="92" r="52" fill="#5d5cf2"/><text x="92" y="92" dy=".36em" text-anchor="middle" class="ltr">А</text><g class="dk"><ellipse cx="52" cy="152.5" rx="35" ry="3.6" fill="#141413" fill-opacity=".13"/><defs><clipPath id="la2"><circle cx="92" cy="92" r="52"/></clipPath></defs><g clip-path="url(#la2)"><g transform="translate(63 154) scale(1.38) translate(-30 -51)" fill="#141413" fill-opacity=".24"><path d="M11 40h42v11H11zM8 29h40v11H8z"/><path d="M14 18h38v11H14z" transform="rotate(-7 33 24)"/></g></g><g transform="translate(57 151) scale(1.38) translate(-30 -51)"><rect x="11" y="40" width="42" height="11" rx="2.5" fill="#5d5cf2" stroke="#141413" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round"/><rect x="15.5" y="42.7" width="35" height="5.6" fill="#fff" stroke="#141413" stroke-width="1.4"/><rect x="8" y="29" width="40" height="11" rx="2.5" fill="#ff9a1a" stroke="#141413" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round"/><rect x="12.5" y="31.7" width="33" height="5.6" fill="#fff" stroke="#141413" stroke-width="1.4"/><g transform="rotate(-7 33 24)"><rect x="14" y="18" width="38" height="11" rx="2.5" fill="#d4f05a" stroke="#141413" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round"/><rect x="18.5" y="20.7" width="31" height="5.6" fill="#fff" stroke="#141413" stroke-width="1.4"/></g></g></g></svg><b>Студент</b><span>от 15 очков</span></li>
+      <li class="lg-headman"><svg class="lava lv-headman" viewBox="0 0 184 184" aria-hidden="true"><circle cx="92" cy="92" r="56" class="ring"/><circle cx="92" cy="92" r="52" fill="#5d5cf2"/><text x="92" y="92" dy=".36em" text-anchor="middle" class="ltr">А</text><g class="dk"><defs><clipPath id="la3"><circle cx="92" cy="92" r="52"/></clipPath></defs><g clip-path="url(#la3)"><g transform="translate(126 128) scale(1.3) translate(-32 -25)" fill="#141413" fill-opacity=".24"><path d="M32 8 36.5 18.9 48.2 19.8 39.2 27.4 42 38.8 32 32.6 22 38.8 24.8 27.4 15.8 19.8 27.5 18.9Z"/></g></g><g transform="translate(122 123) scale(1.3) translate(-32 -25)"><path d="M25 33 19 56l6.5-3.5 4 5.5L33 38Z" fill="#ff5220" stroke="#141413" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round"/><path d="m39 33 6 23-6.5-3.5-4 5.5L31 38Z" fill="#5d5cf2" stroke="#141413" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round"/><path d="M32 8 36.5 18.9 48.2 19.8 39.2 27.4 42 38.8 32 32.6 22 38.8 24.8 27.4 15.8 19.8 27.5 18.9Z" fill="#ffd84d" stroke="#141413" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round"/><path d="M26.5 21.5 28.5 18.8" stroke="#fff" stroke-width="2.4" stroke-linecap="round" opacity=".8"/></g></g></svg><b>Староста</b><span>от 40 очков</span></li>
+      <li class="lg-postgrad"><svg class="lava lv-postgrad" viewBox="0 0 184 184" aria-hidden="true"><g class="dk"><g transform="rotate(-22 92 92)"><ellipse cx="92" cy="92" rx="82" ry="25" fill="none" stroke="#141413" stroke-width="9"/><ellipse cx="92" cy="92" rx="82" ry="25" fill="none" stroke="#5d5cf2" stroke-width="4.6"/><circle cx="169" cy="83.5" r="6" fill="#ff9a1a" stroke="#141413" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round"/></g></g><circle cx="92" cy="92" r="56" class="ring"/><circle cx="92" cy="92" r="52" fill="#5d5cf2"/><text x="92" y="92" dy=".36em" text-anchor="middle" class="ltr">А</text><g class="dk"><defs><clipPath id="la4-h"><rect x="0" y="92" width="184" height="92"/></clipPath></defs><defs><clipPath id="la4"><circle cx="92" cy="92" r="52"/></clipPath></defs><g clip-path="url(#la4)"><g transform="translate(2 6) rotate(-22 92 92)"><g clip-path="url(#la4-h)"><ellipse cx="92" cy="92" rx="82" ry="25" fill="none" stroke="#141413" stroke-width="8" stroke-opacity=".24"/></g></g></g><g transform="rotate(-22 92 92)"><g clip-path="url(#la4-h)"><ellipse cx="92" cy="92" rx="82" ry="25" fill="none" stroke="#141413" stroke-width="9"/><ellipse cx="92" cy="92" rx="82" ry="25" fill="none" stroke="#5d5cf2" stroke-width="4.6"/></g><circle cx="21" cy="104.5" r="8" fill="#d4f05a" stroke="#141413" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round"/></g></g></svg><b>Аспирант</b><span>от 80 очков</span></li>
+      <li class="lg-professor"><svg class="lava lv-professor" viewBox="0 0 184 184" aria-hidden="true"><circle cx="92" cy="92" r="56" class="ring"/><circle cx="92" cy="92" r="52" fill="#5d5cf2"/><text x="92" y="92" dy=".36em" text-anchor="middle" class="ltr">А</text><g class="dk"><defs><clipPath id="la5"><circle cx="92" cy="92" r="52"/></clipPath></defs><g clip-path="url(#la5)"><g transform="translate(92 64) rotate(-9) scale(2.15) translate(-32 -45)" fill="#141413" fill-opacity=".24"><path d="M17 31v9.5q15 8.5 30 0V31Z"/></g></g><g transform="translate(90 59) rotate(-9) scale(2.15) translate(-32 -45)"><g><path d="M17 31v9.5q15 8.5 30 0V31" fill="#2e2d40" stroke="#141413" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round"/><path d="M5 26 32 14.5 59 26 32 37.5Z" fill="#3e3d57" stroke="#141413" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round"/><path d="M13.5 25.6 32 17.7l13.5 5.8" fill="none" stroke="#8f8eff" stroke-width="2" stroke-linecap="round"/><path d="M32 26 50 30.5V43" fill="none" stroke="#141413" stroke-width="4.6" stroke-linecap="round" stroke-linejoin="round"/><path d="M32 26 50 30.5V43" fill="none" stroke="#ff9a1a" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/><path d="M46.5 42h7l-1.2 9.5h-4.6Z" fill="#ff9a1a" stroke="#141413" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round"/><circle cx="32" cy="26" r="3" fill="#ff9a1a" stroke="#141413" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round"/></g></g></g></svg><b>Профессор</b><span>от 150 очков</span></li>
+      <li class="lg-rector"><svg class="lava lv-rector" viewBox="0 0 184 184" aria-hidden="true"><circle cx="92" cy="92" r="56" class="ring"/><circle cx="92" cy="92" r="52" fill="#5d5cf2"/><text x="92" y="92" dy=".36em" text-anchor="middle" class="ltr">А</text><g class="dk"><defs><clipPath id="la6"><circle cx="92" cy="92" r="52"/></clipPath></defs><g clip-path="url(#la6)"><g transform="translate(117 61) rotate(30) scale(1.42) translate(-32 -48)" fill="#141413" fill-opacity=".24"><path d="M13.5 44h37v7q-18.5 4-37 0Z"/></g></g><g transform="translate(114 56) rotate(30) scale(1.42) translate(-32 -48)"><g class="crown"><path d="M11.8 31Q32 22.5 52.2 31l-.9 6.5Q32 30 12.7 37.5Z" fill="#e8a100" stroke="#141413" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round"/><path d="M14 45 10 21l12.5 10.5L32 14l9.5 17.5L54 21l-4 24Z" fill="#ffd84d" stroke="#141413" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round"/><path d="M18.5 40.5 16.8 28.5" stroke="#fff" stroke-width="2.4" stroke-linecap="round" opacity=".8"/><path d="M13.5 44h37v7q-18.5 4-37 0Z" fill="#ff5220" stroke="#141413" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round"/><circle cx="10" cy="20" r="3.4" fill="#5d5cf2" stroke="#141413" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round"/><circle cx="32" cy="12.5" r="3.8" fill="#ff5220" stroke="#141413" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round"/><circle cx="54" cy="20" r="3.4" fill="#5d5cf2" stroke="#141413" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round"/><circle cx="22" cy="48" r="2.2" fill="#d4f05a" stroke="#141413" stroke-width="1.4"/><circle cx="32" cy="48.9" r="2.4" fill="#a9cde4" stroke="#141413" stroke-width="1.4"/><circle cx="42" cy="48" r="2.2" fill="#d4f05a" stroke="#141413" stroke-width="1.4"/></g></g><g class="spark"><path d="M162 90Q162 96 168 96Q162 96 162 102Q162 96 156 96Q162 96 162 90Z" fill="#ffd84d" stroke="#141413" stroke-width="1.8" stroke-linejoin="round"/><path d="M44 33Q44 38 49 38Q44 38 44 43Q44 38 39 38Q44 38 44 33Z" fill="#ffd84d" stroke="#141413" stroke-width="1.8" stroke-linejoin="round"/></g></g></svg><b>Ректор</b><span>топ-10 вуза</span></li>
+    </ol>
+    <div class="ctas after rv"><a class="btn dark" href="https://t.me/ComnCourseBot?start=site_help" data-bot="help" target="_blank" rel="noopener"><svg class="ic" aria-hidden="true" viewBox="0 0 24 24"><path d="M21 3 3.5 10.2l6.8 2.9L13.2 20 21 3Z"/><path d="m10.3 13.1 4.2-4.2"/></svg>Начать помогать</a></div>
+  </section>
+
+  <section class="wrap sec" id="free">
+    <div class="free rv">
+      <div class="free-copy">
+        <h2>Бесплатно. <em>И&nbsp;это не&nbsp;акция</em></h2>
+        <p>Мы&nbsp;делаем Comn Course, чтобы студентам было проще помогать друг другу, а&nbsp;не чтобы на&nbsp;них заработать. Комиссию не&nbsp;берём.</p>
+        <div class="don"><svg class="tgstar" viewBox="0 0 64 64" aria-hidden="true"><path d="M32 6 39.6 22.6 57.5 24.6 44.2 36.9 47.9 54.6 32 45.6 16.1 54.6 19.8 36.9 6.5 24.6 24.4 22.6Z" fill="#ffd84d" stroke="#141413" stroke-width="3.4" stroke-linejoin="round"/></svg><span>Платно только одно и&nbsp;только по&nbsp;желанию: поднять анкету или запрос в&nbsp;топ за&nbsp;звёзды Telegram. По&nbsp;сути, это донат проекту.</span></div>
+        <a class="btn sunny" href="https://t.me/ComnCourseBot?start=site" data-bot="" target="_blank" rel="noopener"><svg class="ic" aria-hidden="true" viewBox="0 0 24 24"><path d="M21 3 3.5 10.2l6.8 2.9L13.2 20 21 3Z"/><path d="m10.3 13.1 4.2-4.2"/></svg>Открыть в Telegram</a>
+      </div>
+      <div class="receipt" aria-hidden="true">
+        <div class="r-h"><b>COMN COURSE</b><span>чек № 0001</span></div>
+        <ul><li><span>Разместить запрос</span><i></i><b>0<svg class="rub" viewBox="2.4 3 19 22" aria-label="₽" role="img"><g fill="none" stroke="currentColor"><path d="M8.6 25V5.6h5.2a4.95 4.95 0 0 1 0 9.9H2.4" stroke-width="5.2"/><path d="M2.4 21.2h11" stroke-width="3.4"/></g></svg></b></li><li><span>Анкета помощника</span><i></i><b>0<svg class="rub" viewBox="2.4 3 19 22" aria-label="₽" role="img"><g fill="none" stroke="currentColor"><path d="M8.6 25V5.6h5.2a4.95 4.95 0 0 1 0 9.9H2.4" stroke-width="5.2"/><path d="M2.4 21.2h11" stroke-width="3.4"/></g></svg></b></li><li><span>Отклики и переписка</span><i></i><b>0<svg class="rub" viewBox="2.4 3 19 22" aria-label="₽" role="img"><g fill="none" stroke="currentColor"><path d="M8.6 25V5.6h5.2a4.95 4.95 0 0 1 0 9.9H2.4" stroke-width="5.2"/><path d="M2.4 21.2h11" stroke-width="3.4"/></g></svg></b></li><li><span>Комиссия</span><i></i><b>0 %</b></li></ul>
+        <div class="r-t"><span>Итого</span><b>0<svg class="rub" viewBox="2.4 3 19 22" aria-label="₽" role="img"><g fill="none" stroke="currentColor"><path d="M8.6 25V5.6h5.2a4.95 4.95 0 0 1 0 9.9H2.4" stroke-width="5.2"/><path d="M2.4 21.2h11" stroke-width="3.4"/></g></svg></b></div>
+        <p class="r-f">Спасибо, что помогаете друг другу</p>
+        <div class="bar"></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="wrap sec" id="faq">
+    <div class="head rv"><h2>Частые вопросы</h2></div>
+    <div class="faq rv">
+      <div class="col"><details><summary>Сколько это стоит?</summary><p>Нисколько. Запросы, анкеты, отклики и&nbsp;переписка бесплатные, комиссии нет. Платно только продвижение в&nbsp;топ: по&nbsp;желанию и&nbsp;за звёзды Telegram. О&nbsp;цене самой помощи вы&nbsp;договариваетесь напрямую.</p></details><details><summary>Почему именно мой вуз?</summary><p>Старшекурсники и&nbsp;выпускники проходили тот же&nbsp;курс у&nbsp;тех же&nbsp;преподавателей. Они знают, что спрашивают на&nbsp;экзамене, и&nbsp;объяснят так, как нужно именно у&nbsp;вас.</p></details><details><summary>Где этим пользоваться?</summary><p>В Telegram. Открой бота <a href="https://t.me/ComnCourseBot?start=site" data-bot="" target="_blank" rel="noopener">@ComnCourseBot</a> и нажми «Открыть». Ставить ничего не нужно.</p></details></div>
+      <div class="col"><details><summary>Вы&nbsp;делаете работы за&nbsp;студентов?</summary><p>Нет. Здесь помогают разобраться в&nbsp;предмете и&nbsp;подготовиться: объясняют темы, разбирают билеты, проводят занятия. Помощь на&nbsp;экзамене в&nbsp;реальном времени запрещена правилами.</p></details><details><summary>Можно и&nbsp;просить помощь, и&nbsp;помогать?</summary><p>Да, это один аккаунт. Оставляй запросы по&nbsp;одним предметам и&nbsp;помогай по&nbsp;другим. Рейтинги у&nbsp;ролей отдельные.</p></details><details><summary>Как понять, кому доверять?</summary><p>Смотри на&nbsp;лигу, рейтинг и&nbsp;отзывы. Отзыв может оставить только тот, с&nbsp;кем человек действительно связался. И&nbsp;не плати всю сумму вперёд незнакомым.</p></details></div>
+    </div>
+  </section>
+
+  <section class="wrap sec">
+    <div class="final rv">
+      <svg class="sun" viewBox="0 0 300 300" aria-hidden="true"><g class="rays" fill="#141413"><rect x="139" y="-6" width="22" height="92" rx="11" transform="rotate(0 150 150)"/><rect x="139" y="-6" width="22" height="92" rx="11" transform="rotate(40 150 150)"/><rect x="139" y="-6" width="22" height="92" rx="11" transform="rotate(80 150 150)"/><rect x="139" y="-6" width="22" height="92" rx="11" transform="rotate(120 150 150)"/><rect x="139" y="-6" width="22" height="92" rx="11" transform="rotate(160 150 150)"/><rect x="139" y="-6" width="22" height="92" rx="11" transform="rotate(200 150 150)"/><rect x="139" y="-6" width="22" height="92" rx="11" transform="rotate(240 150 150)"/><rect x="139" y="-6" width="22" height="92" rx="11" transform="rotate(280 150 150)"/><rect x="139" y="-6" width="22" height="92" rx="11" transform="rotate(320 150 150)"/></g><circle cx="150" cy="150" r="80" fill="#ffd84d" stroke="#141413" stroke-width="6"/><path d="M104 122a52 52 0 0 1 34-30" stroke="#fff" stroke-width="9" stroke-linecap="round" fill="none" opacity=".8"/><circle cx="128" cy="146" r="7" fill="#141413"/><circle cx="170" cy="146" r="7" fill="#141413"/><circle cx="112" cy="166" r="9" fill="#f7b9b2"/><circle cx="186" cy="166" r="9" fill="#f7b9b2"/><path d="M130 170q20 18 40 0" stroke="#141413" stroke-width="6.5" fill="none" stroke-linecap="round"/></svg>
+      <div class="tags"><span>@ComnCourseBot</span></div>
+      <h2>Сессия ближе, чем&nbsp;кажется</h2>
+      <p><span>Comn Course уже работает в&nbsp;Telegram.</span> <span>Открой бота и&nbsp;найди своих.</span></p>
       <div class="ctas">
-        <button class="btn btn-primary" data-open="client">Нужна помощь с учёбой</button>
-        <button class="btn btn-ghost" data-open="executor">Хочу помогать и зарабатывать</button>
-      </div>
-      <p class="fine">Без комиссий и посредников: договариваетесь напрямую в Telegram.</p>
-    </div>
-    <div class="poster" aria-hidden="true">
-      <svg viewBox="0 0 300 300"><g fill="#0e0e13" opacity=".9"><rect x="140" y="-14" width="20" height="96" rx="4" transform="rotate(0 150 150)"/><rect x="140" y="-14" width="20" height="96" rx="4" transform="rotate(40 150 150)"/><rect x="140" y="-14" width="20" height="96" rx="4" transform="rotate(80 150 150)"/><rect x="140" y="-14" width="20" height="96" rx="4" transform="rotate(120 150 150)"/><rect x="140" y="-14" width="20" height="96" rx="4" transform="rotate(160 150 150)"/><rect x="140" y="-14" width="20" height="96" rx="4" transform="rotate(200 150 150)"/><rect x="140" y="-14" width="20" height="96" rx="4" transform="rotate(240 150 150)"/><rect x="140" y="-14" width="20" height="96" rx="4" transform="rotate(280 150 150)"/><rect x="140" y="-14" width="20" height="96" rx="4" transform="rotate(320 150 150)"/></g><defs><radialGradient id="sun" cx=".35" cy=".3"><stop offset="0" stop-color="#ffd27a"/><stop offset="1" stop-color="#ff5220"/></radialGradient></defs><circle cx="150" cy="150" r="74" fill="url(#sun)"/><circle cx="130" cy="142" r="6" fill="#0e0e13"/><circle cx="168" cy="142" r="6" fill="#0e0e13"/><path d="M130 166q19 15 38 0" stroke="#0e0e13" stroke-width="6" fill="none" stroke-linecap="round"/></svg>
-    <div class="mock glass">
-      <div class="req">
-        <div class="t">Подготовиться к экзамену по матанализу</div>
-        <div class="m">1 курс · экзамен через 6 дней</div>
-        <span class="tag">МГТУ им. Баумана</span><span class="tag">Матанализ</span><span class="tag">Разбор билетов</span>
-        <div class="reply"><div class="ava">А</div><div><b>Артём, 4 курс.</b> Сдавал у этого преподавателя на «отл», разберём билеты за 3 занятия.</div></div>
-        <div class="reply"><div class="ava">М</div><div><b>Мария, магистратура.</b> Могу сегодня вечером, есть свой конспект.</div></div>
-      </div>
-      <div class="req">
-        <div class="t">Объяснить тему по эконометрике</div>
-        <div class="m">3 курс · до пятницы</div>
-        <span class="tag">ВШЭ</span><span class="tag">Эконометрика</span>
+        <a class="btn dark" href="https://t.me/ComnCourseBot?start=site_ask" data-bot="ask" target="_blank" rel="noopener"><svg class="ic" aria-hidden="true" viewBox="0 0 24 24"><path d="M21 3 3.5 10.2l6.8 2.9L13.2 20 21 3Z"/><path d="m10.3 13.1 4.2-4.2"/></svg>Мне нужна помощь</a>
+        <a class="btn" href="https://t.me/ComnCourseBot?start=site_help" data-bot="help" target="_blank" rel="noopener">Хочу помогать</a>
       </div>
     </div>
-    </div>
-  </div>
-</div>
+  </section>
+</main>
 
-<section id="how">
-  <div class="wrap">
-    <h2>Как это работает</h2>
-    <div class="grid3">
-      <div class="card glass"><div class="n">01</div><h3>Опиши, что нужно</h3><p>Вуз, предмет, срок. Например: «подготовиться к экзамену по сопромату» или «разобрать тему, которую пропустил».</p></div>
-      <div class="card glass"><div class="n">02</div><h3>Получи отклики своих</h3><p>Откликаются студенты и выпускники твоего вуза. Они знают программу, преподавателей и их требования.</p></div>
-      <div class="card glass"><div class="n">03</div><h3>Договорись напрямую</h3><p>Пишешь в Telegram тому, кто понравился. Никаких комиссий сервиса и предоплат через нас.</p></div>
-    </div>
+<footer class="foot">
+  <div class="ticker" aria-hidden="true">
+    <div class="track"><div><span style="--c:var(--yellow)">Матанализ</span><span style="--c:var(--sky)">Линейная алгебра</span><span style="--c:var(--pink)">Теорвер</span><span style="--c:var(--lime)">Физика</span><span style="--c:var(--orange)">Сопромат</span><span style="--c:#fff">Программирование</span><span style="--c:var(--yellow)">Эконометрика</span><span style="--c:var(--sky)">Микроэкономика</span><span style="--c:var(--pink)">Органическая химия</span><span style="--c:var(--lime)">Статистика</span><span style="--c:var(--orange)">Дискретная математика</span><span style="--c:#fff">Термех</span><span style="--c:var(--yellow)">Английский</span><span style="--c:var(--sky)">Философия</span><span style="--c:var(--pink)">Бухучёт</span><span style="--c:var(--lime)">Право</span></div><div><span style="--c:var(--yellow)">Матанализ</span><span style="--c:var(--sky)">Линейная алгебра</span><span style="--c:var(--pink)">Теорвер</span><span style="--c:var(--lime)">Физика</span><span style="--c:var(--orange)">Сопромат</span><span style="--c:#fff">Программирование</span><span style="--c:var(--yellow)">Эконометрика</span><span style="--c:var(--sky)">Микроэкономика</span><span style="--c:var(--pink)">Органическая химия</span><span style="--c:var(--lime)">Статистика</span><span style="--c:var(--orange)">Дискретная математика</span><span style="--c:#fff">Термех</span><span style="--c:var(--yellow)">Английский</span><span style="--c:var(--sky)">Философия</span><span style="--c:var(--pink)">Бухучёт</span><span style="--c:var(--lime)">Право</span></div></div>
+    <div class="track rev"><div><span style="--c:var(--lime)">МГУ</span><span style="--c:var(--orange)">ВШЭ</span><span style="--c:#fff">МГТУ им. Баумана</span><span style="--c:var(--yellow)">МФТИ</span><span style="--c:var(--sky)">МИФИ</span><span style="--c:var(--pink)">МИСИС</span><span style="--c:var(--lime)">МАИ</span><span style="--c:var(--orange)">РАНХиГС</span><span style="--c:#fff">РУДН</span><span style="--c:var(--yellow)">СПбГУ</span><span style="--c:var(--sky)">ИТМО</span><span style="--c:var(--pink)">Политех</span><span style="--c:var(--lime)">КФУ</span><span style="--c:var(--orange)">УрФУ</span><span style="--c:#fff">НГУ</span><span style="--c:var(--yellow)">ТГУ</span><span style="--c:var(--sky)">ЮФУ</span><span style="--c:var(--pink)">ДВФУ</span></div><div><span style="--c:var(--lime)">МГУ</span><span style="--c:var(--orange)">ВШЭ</span><span style="--c:#fff">МГТУ им. Баумана</span><span style="--c:var(--yellow)">МФТИ</span><span style="--c:var(--sky)">МИФИ</span><span style="--c:var(--pink)">МИСИС</span><span style="--c:var(--lime)">МАИ</span><span style="--c:var(--orange)">РАНХиГС</span><span style="--c:#fff">РУДН</span><span style="--c:var(--yellow)">СПбГУ</span><span style="--c:var(--sky)">ИТМО</span><span style="--c:var(--pink)">Политех</span><span style="--c:var(--lime)">КФУ</span><span style="--c:var(--orange)">УрФУ</span><span style="--c:#fff">НГУ</span><span style="--c:var(--yellow)">ТГУ</span><span style="--c:var(--sky)">ЮФУ</span><span style="--c:var(--pink)">ДВФУ</span></div></div>
   </div>
-</section>
-
-<section id="students">
-  <div class="wrap">
-    <div class="split">
-      <div class="side c">
-        <h3>Нужна помощь</h3>
-        <p>Для тех, кому нужно быстро разобраться в предмете.</p>
-        <ul>
-          <li>Подготовка к экзаменам и зачётам</li>
-          <li>Разбор сложных тем и задач</li>
-          <li>Занятия со старшекурсником</li>
-        </ul>
-        <button class="btn btn-primary" data-open="client">Оставить запрос бесплатно</button>
-      </div>
-      <div class="side e">
-        <h3>Хочешь помогать</h3>
-        <p>Для старшекурсников, магистрантов и выпускников, которые хорошо знают свои предметы.</p>
-        <ul>
-          <li>Запросы только от студентов твоего вуза</li>
-          <li>Сам решаешь, за что браться и сколько это стоит</li>
-          <li>Деньги получаешь напрямую, сервис не берёт процент</li>
-        </ul>
-        <button class="btn btn-primary" data-open="executor">Стать помощником</button>
-      </div>
-    </div>
+  <div class="wrap foot-row">
+    <a class="logo" href="#top"><img src="logo.svg" alt="" width="28" height="28">Comn Course</a>
+    <span>© 2026. Студенты помогают студентам.</span>
+    <a class="bot" href="https://t.me/ComnCourseBot?start=site" data-bot="" target="_blank" rel="noopener">@ComnCourseBot</a>
   </div>
-</section>
-
-<section id="faq">
-  <div class="wrap">
-    <h2>Вопросы</h2>
-    <details class="glass"><summary>Сколько это стоит?</summary><p>Сервис бесплатный и для тех, кому нужна помощь, и для помощников: оставить запрос и разместить анкету ничего не стоит. Платно только продвижение, если хочешь поднять свой запрос или анкету в топ. Цену занятия или консультации вы обсуждаете напрямую, сервис в этом не участвует.</p></details>
-    <details class="glass"><summary>Почему студенты моего вуза?</summary><p>Они проходили тот же курс, знают, как устроены экзамены у конкретных преподавателей, и могут объяснить материал так, как его будут спрашивать.</p></details>
-    <details class="glass"><summary>Где этим пользоваться?</summary><p>Comn Course уже работает в Telegram: открой бота <a href="https://t.me/ComnCourseBot" target="_blank" rel="noopener" style="font-weight:600;text-decoration:underline">@ComnCourseBot</a> и нажми «Открыть». Там можно оставить запрос, посмотреть помощников своего вуза или заполнить анкету.</p></details>
-    <details class="glass"><summary>Мы делаем работы за студентов?</summary><p>Нет. Сервис помогает разобраться в предмете и подготовиться к экзаменам: объяснения, разбор тем, занятия со старшекурсниками.</p></details>
-  </div>
-</section>
-
-<footer>
-  <div class="wrap">© Comn Course, 2026. Сервис взаимопомощи студентов в учёбе.</div>
 </footer>
-
-<!-- Modal -->
-<div class="modal" id="modal" role="dialog" aria-modal="true" aria-labelledby="modal-title">
-  <div class="sheet">
-    <div class="sheet-h"><b id="modal-title"></b><button class="x" aria-label="Закрыть" data-close>&times;</button></div>
-    <div class="sheet-b" id="modal-body"></div>
-  </div>
-</div>
-
-<template id="tpl-client">
-  <form data-kind="client" novalidate>
-    <div class="f"><label for="c-vuz">Твой вуз</label><input id="c-vuz" name="vuz" list="vuzes" required placeholder="Начни вводить: МГУ, ВШЭ, СПбГУ…"></div>
-    <div class="f"><label for="c-subj">Предмет</label><input id="c-subj" name="subject" required placeholder="Например: матанализ"></div>
-    <div class="f"><label>Что нужно</label>
-      <div class="chips">
-        <label><input type="checkbox" name="need" value="Подготовка к экзамену/зачёту">Подготовка к экзамену</label>
-        <label><input type="checkbox" name="need" value="Разобрать тему">Разобрать тему</label>
-        <label><input type="checkbox" name="need" value="Регулярные занятия">Регулярные занятия</label>
-        <label><input type="checkbox" name="need" value="Другое">Другое</label>
-      </div>
-    </div>
-    <div class="f"><label for="c-when">Когда нужно</label>
-      <select id="c-when" name="when"><option>В ближайшие 3 дня</option><option>За неделю</option><option>В течение месяца</option><option>Пока просто смотрю</option></select></div>
-    <div class="f"><label for="c-budget">Сколько готов заплатить помощнику</label>
-      <select id="c-budget" name="budget"><option>Пока не знаю</option><option>До 500 ₽</option><option>500–1 500 ₽</option><option>1 500–3 000 ₽</option><option>Больше 3 000 ₽</option></select></div>
-    <div class="f"><label for="c-text">Опиши подробнее (необязательно)</label><textarea id="c-text" name="details" placeholder="Курс, преподаватель, какие темы не идут"></textarea></div>
-    <div class="f"><label for="c-tg">Telegram для связи</label><input id="c-tg" name="contact" required placeholder="@username"><div class="hint">Напишем, как только найдём помощника из твоего вуза.</div></div>
-    <button class="btn btn-primary" type="submit" style="width:100%;justify-content:center">Отправить запрос</button>
-    <div class="err">Не получилось отправить. Попробуй ещё раз через минуту.</div>
-  </form>
-</template>
-
-<template id="tpl-executor">
-  <form data-kind="executor" novalidate>
-    <div class="f"><label for="e-vuz">Твой вуз</label><input id="e-vuz" name="vuz" list="vuzes" required placeholder="Начни вводить: МГУ, ВШЭ, СПбГУ…"></div>
-    <div class="f"><label for="e-course">Курс</label>
-      <select id="e-course" name="course"><option>3 курс</option><option>4 курс</option><option>5–6 курс</option><option>Магистратура</option><option>Аспирантура</option><option>Выпускник</option><option>1–2 курс</option></select></div>
-    <div class="f"><label for="e-subj">Предметы, в которых силён</label><input id="e-subj" name="subjects" required placeholder="Матанализ, линал, теорвер"></div>
-    <div class="f"><label>Чем готов помогать</label>
-      <div class="chips">
-        <label><input type="checkbox" name="help" value="Подготовка к экзаменам">Подготовка к экзаменам</label>
-        <label><input type="checkbox" name="help" value="Разбор тем">Разбор тем</label>
-        <label><input type="checkbox" name="help" value="Регулярные занятия">Регулярные занятия</label>
-      </div>
-    </div>
-    <div class="f"><label for="e-pay">Сколько готов платить в месяц за продвижение анкеты в топ каталога</label>
-      <select id="e-pay" name="pay"><option>Не буду продвигать</option><option>До 199 ₽</option><option>199–499 ₽</option><option>500–999 ₽</option><option>1 000 ₽ и больше, если будут заказы</option></select>
-      <div class="hint">Анкета в каталоге бесплатная. Платить можно только за поднятие в топ, процентов с заработка нет.</div></div>
-    <div class="f"><label for="e-tg">Telegram для связи</label><input id="e-tg" name="contact" required placeholder="@username"></div>
-    <button class="btn btn-primary" type="submit" style="width:100%;justify-content:center">Записаться в первые помощники</button>
-    <div class="err">Не получилось отправить. Попробуй ещё раз через минуту.</div>
-  </form>
-</template>
-
-<datalist id="vuzes">
-  <option>МГУ им. Ломоносова</option><option>СПбГУ</option><option>ВШЭ</option><option>МФТИ</option><option>МГТУ им. Баумана</option>
-  <option>МИФИ</option><option>РАНХиГС</option><option>Финансовый университет</option><option>РУДН</option><option>МГИМО</option>
-  <option>РЭУ им. Плеханова</option><option>ИТМО</option><option>СПбПУ Петра Великого</option><option>КФУ (Казань)</option><option>УрФУ</option>
-  <option>НГУ</option><option>ТГУ</option><option>ТПУ</option><option>ЮФУ</option><option>ННГУ им. Лобачевского</option>
-  <option>МАИ</option><option>МИСИС</option><option>МЭИ</option><option>РГГУ</option><option>МПГУ</option>
-  <option>СамГУ (Самарский университет)</option><option>ДВФУ</option><option>СФУ</option><option>БФУ им. Канта</option><option>ПНИПУ</option>
-</datalist>
 
 <script>
 /* ======== НАСТРОЙКА ========
-   ENDPOINT — адрес, куда уходят заявки (Google Apps Script, см. README).
-   Пока пусто, заявки сохраняются только в браузере и ничего не теряется у посетителя,
-   но вы их не увидите. Обязательно заполните перед запуском рекламы.
-   METRIKA_ID — номер счётчика Яндекс Метрики (необязательно). */
-const ENDPOINT = "";
-const METRIKA_ID = "";
+   BOT: бот, в который ведут все кнопки.
+   METRIKA_ID: номер счётчика Яндекс Метрики (необязательно). */
+var BOT = "https://t.me/ComnCourseBot";
+var METRIKA_ID = "";
 
-const params = new URLSearchParams(location.search);
-const utm = ["utm_source","utm_medium","utm_campaign","utm_content"].reduce((o,k)=>{ if(params.get(k)) o[k]=params.get(k); return o; },{});
+(function () {
+  /* Метка источника. Бот запоминает параметр первого /start и показывает его в /stats.
+     site: пришёл с сайта; ask / help: по какой кнопке; дальше utm_source и utm_campaign из адреса страницы. */
+  var q = new URLSearchParams(location.search);
+  var clean = function (s) { return (s || "").toLowerCase().replace(/[^a-z0-9]+/g, "").slice(0, 20); };
+  var tail = [clean(q.get("utm_source")), clean(q.get("utm_campaign"))].filter(Boolean);
+  document.querySelectorAll("a[data-bot]").forEach(function (a) {
+    var role = a.getAttribute("data-bot");
+    a.href = BOT + "?start=" + ["site", role].concat(tail).filter(Boolean).join("_").slice(0, 64);
+    a.addEventListener("click", function () {
+      try { if (METRIKA_ID && window.ym) ym(+METRIKA_ID, "reachGoal", role ? "bot_" + role : "bot"); } catch (e) {}
+    });
+  });
 
-function goal(name){ try{ if(METRIKA_ID && window.ym) ym(+METRIKA_ID,"reachGoal",name); }catch(e){} }
+  if (!("IntersectionObserver" in window)) return;
 
-const modal = document.getElementById("modal");
-const body = document.getElementById("modal-body");
-const title = document.getElementById("modal-title");
-const TITLES = {client:"Запрос на помощь с учёбой", executor:"Стать помощником"};
+  /* Блоки появляются, когда до них доскроллили */
+  var show = new IntersectionObserver(function (es) {
+    es.forEach(function (e) { if (e.isIntersecting) { e.target.classList.add("in"); show.unobserve(e.target); } });
+  }, { threshold: 0.08 });
+  document.querySelectorAll(".rv").forEach(function (el) { show.observe(el); });
 
-function open(kind){
-  title.textContent = TITLES[kind];
-  body.innerHTML = "";
-  body.appendChild(document.getElementById("tpl-"+kind).content.cloneNode(true));
-  modal.classList.add("open");
-  document.body.style.overflow="hidden";
-  goal("open_"+kind);
-  const f = body.querySelector("input"); if(f) setTimeout(()=>f.focus(),50);
-  body.querySelector("form").addEventListener("submit", submit);
-}
-function close(){ modal.classList.remove("open"); document.body.style.overflow=""; }
+  /* В шапке подсвечен раздел, который сейчас на экране */
+  var links = {};
+  document.querySelectorAll(".nav a").forEach(function (a) { links[a.getAttribute("href").slice(1)] = a; });
+  var spy = new IntersectionObserver(function (es) {
+    es.forEach(function (e) {
+      var a = links[e.target.id];
+      if (a && e.isIntersecting) { for (var k in links) links[k].classList.toggle("on", links[k] === a); }
+      else if (a && !e.isIntersecting) a.classList.remove("on");
+    });
+  }, { rootMargin: "-45% 0px -50% 0px" });
+  for (var id in links) { var s = document.getElementById(id); if (s) spy.observe(s); }
+})();
 
-document.querySelectorAll("[data-open]").forEach(b=>b.addEventListener("click",()=>open(b.dataset.open)));
-modal.addEventListener("click",e=>{ if(e.target===modal || e.target.hasAttribute("data-close")) close(); });
-document.addEventListener("keydown",e=>{ if(e.key==="Escape") close(); });
-
-async function submit(e){
-  e.preventDefault();
-  const form = e.target;
-  let ok = true;
-  form.querySelectorAll("[required]").forEach(i=>{ const bad=!i.value.trim(); i.style.borderColor = bad ? "#c0392b" : ""; if(bad) ok=false; });
-  if(!ok) return;
-
-  const fd = new FormData(form);
-  const data = { kind: form.dataset.kind, ts: new Date().toISOString(), page: location.href, ref: document.referrer || "", ...utm };
-  for(const [k,v] of fd.entries()){ data[k] = data[k] ? data[k] + "; " + v : v; }
-
-  const btn = form.querySelector("button[type=submit]");
-  btn.disabled = true; btn.textContent = "Отправляем…";
-  try{
-    if(ENDPOINT){
-      // text/plain, чтобы не было CORS-preflight к Google Apps Script
-      await fetch(ENDPOINT,{method:"POST",mode:"no-cors",headers:{"Content-Type":"text/plain;charset=utf-8"},body:JSON.stringify(data)});
-    } else {
-      const k="cc_leads"; const arr=JSON.parse(localStorage.getItem(k)||"[]"); arr.push(data); localStorage.setItem(k,JSON.stringify(arr));
-      console.warn("ENDPOINT не задан, заявка сохранена только локально", data);
-    }
-    goal("submit_"+data.kind);
-    body.innerHTML = data.kind==="client"
-      ? '<div class="done"><div class="big">🙌</div><h3>Запрос принят</h3><p>Как только найдём помощника из твоего вуза, напишем в Telegram. Обычно это занимает 1–2 дня.</p></div>'
-      : '<div class="done"><div class="big">🎓</div><h3>Ты в списке первых помощников</h3><p>Напишем в Telegram, когда в твоём вузе откроется каталог. Анкета в каталоге бесплатная.</p></div>';
-  }catch(err){
-    btn.disabled=false; btn.textContent="Отправить ещё раз";
-    form.querySelector(".err").style.display="block";
-  }
-}
-
-if(METRIKA_ID){
+if (METRIKA_ID) {
   (function(m,e,t,r,i,k,a){m[i]=m[i]||function(){(m[i].a=m[i].a||[]).push(arguments)};m[i].l=1*new Date();k=e.createElement(t),a=e.getElementsByTagName(t)[0],k.async=1,k.src=r,a.parentNode.insertBefore(k,a)})(window,document,"script","https://mc.yandex.ru/metrika/tag.js","ym");
-  ym(+METRIKA_ID,"init",{clickmap:true,trackLinks:true,accurateTrackBounce:true,webvisor:true});
+  ym(+METRIKA_ID, "init", { clickmap: true, trackLinks: true, accurateTrackBounce: true, webvisor: true });
 }
 </script>
 </body>
