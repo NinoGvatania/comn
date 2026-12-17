@@ -206,10 +206,6 @@ textarea { resize: none; min-height: 110px; display: block; }
 /* цифры профиля */
 .stat-row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 .stat-row.three { grid-template-columns: 1fr 1fr 1fr; }
-.stat-row.one { grid-template-columns: 1fr; }
-/* одна плитка во всю ширину: число слева, подпись справа, чтобы не пустовала */
-.stat-row.one .stat { display: flex; align-items: center; gap: 14px; }
-.stat-row.one .lbl { margin-top: 0; }
 .stat { border-radius: 18px; padding: 13px 14px; box-shadow: var(--shadow-card); min-width: 0; }
 .stat.tap { cursor: pointer; transition: background .15s, transform .15s; }
 .stat.tap:active { background: var(--surface-2); transform: scale(.97); }
@@ -223,6 +219,8 @@ textarea { resize: none; min-height: 110px; display: block; }
 .stat-row.fit .num { white-space: nowrap; }
 .stat .lbl { font-size: 12.5px; color: var(--text-2); margin-top: 6px; line-height: 1.25; }
 .stat .lbl span { display: block; color: var(--hint); font-size: 12px; margin-top: 1px; }
+/* что пришло нового: «+2 отклика», «+1 новый» */
+.stat .lbl span.fresh { color: var(--accent-text); font-weight: 600; }
 
 .profile-head { text-align: center; padding: 10px 0 4px; position: relative; container-type: inline-size; }
 .profile-head > .avatar { margin: 8px auto 14px; }
@@ -459,6 +457,7 @@ html.dark .lc-bar { background: rgba(255, 255, 255, .1); }
 .pt { width: 40px; height: 30px; border-radius: 10px; flex: none; display: grid; place-items: center; font: 400 14px/1 var(--display); border: 1.5px solid var(--c-ink); color: var(--c-ink); }
 .pt.plus { background: var(--c-lime); }
 .pt.minus { background: var(--c-pink); }
+.pt.zero { background: #ebe9e1; }
 .info-ic { width: 40px; height: 40px; border-radius: 12px; flex: none; display: grid; place-items: center; background: var(--surface-2); color: var(--text-2); }
 .info-ic svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
 
@@ -615,12 +614,13 @@ html.typing .tabbar, html.typing .fab { display: none; }
 
 /* Кто нажал «Написать» */
 .badge.new { background: var(--accent); color: #fff; }
-.menu .badge.new { margin-left: auto; }
+
 .menu button .grow { flex: 1; }
-.menu .menu-n { color: var(--hint); font-weight: 500; font-variant-numeric: tabular-nums; }
+/* отклики на своём запросе: число и метка новых */
+.resp-mark { display: inline-flex; align-items: center; gap: 6px; flex: none; }
+.card.is-new { box-shadow: var(--shadow-card), inset 0 0 0 1.5px var(--accent); }
+.ex-name .badge { vertical-align: 2px; margin-left: 4px; }
 .new-count { color: var(--accent-text); }
-.contact-item .row.tap { cursor: pointer; }
 .contact-item.is-new { box-shadow: var(--shadow-card), inset 0 0 0 1.5px var(--accent); }
-.contact-where { margin: 10px 0 12px; }
+.contact-where { min-width: 0; flex: 1; }
 .contact-where .link { color: var(--accent-text); cursor: pointer; text-decoration: underline; text-underline-offset: 2px; }
-.contact-item .title .badge { vertical-align: 2px; margin-left: 4px; }

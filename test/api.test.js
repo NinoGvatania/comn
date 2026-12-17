@@ -524,7 +524,7 @@ test('лиги: обращения и отзывы к человеку как к
     await vasya('POST', '/api/contact', { user_id: 20 });
     await vasya('POST', '/api/reviews', { target_id: 20, role: 'executor', rating: 5 });
     r = await petya('GET', '/api/me');
-    assert.equal(r.data.league.points, 8);
+    assert.equal(r.data.league.points, 5, 'очки только за отзыв, нажатие «Написать» не в счёт');
     assert.equal(r.data.stats.contacts, 1);
     assert.equal(r.data.ratings.executor.count, 1);
   } finally {
@@ -532,7 +532,7 @@ test('лиги: обращения и отзывы к человеку как к
   }
 });
 
-test('лиги: очки за уникальные контакты и отзывы на 5★, откат на одну лигу, Ректор = топ-10 вуза', async () => {
+test('лиги: очки только за отзывы на 5★, откат на одну лигу, Ректор = топ-10 вуза', async () => {
   const { db, sent, server, port } = await setup();
   try {
     const exec = client(port, { id: 20, first_name: 'Петя', username: 'petya' });
@@ -541,25 +541,37 @@ test('лиги: очки за уникальные контакты и отзы�
     assert.equal(r.data.league.key, 'applicant');
     assert.equal(r.data.league.points, 0);
     assert.equal(r.data.league.next.need_points, 15);
+    assert.deepEqual(r.data.leagues.points, { review5: 5, reviewLow: -5 });
 
-    // Один и тот же человек жмёт «Написать» много раз — это один контакт (+3)
+    // Нажатия «Написать» очков не дают, сколько бы их ни было
     const c1 = client(port, { id: 11, first_name: 'А' });
     for (let i = 0; i < 3; i++) await c1('POST', '/api/contact', { user_id: 20 });
     db.prepare('UPDATE contacts SET created_at = created_at - 7200').run();
     await c1('POST', '/api/contact', { user_id: 20 });
+    await client(port, { id: 12, first_name: 'Б' })('POST', '/api/contact', { user_id: 20 });
+    r = await exec('GET', '/api/me');
+    assert.equal(r.data.league.points, 0);
+
     // Отзыв от одного человека один, повторный перезаписывает (+5)
     await c1('POST', '/api/reviews', { target_id: 20, role: 'executor', rating: 5 });
     await c1('POST', '/api/reviews', { target_id: 20, role: 'executor', rating: 5, text: 'ещё раз' });
     r = await exec('GET', '/api/me');
-    assert.equal(r.data.league.points, 8);
-
-    await client(port, { id: 12, first_name: 'Б' })('POST', '/api/contact', { user_id: 20 });
-    sent.length = 0;
-    const c3 = client(port, { id: 13, first_name: 'В' });
-    await c3('POST', '/api/contact', { user_id: 20 });
-    await c3('POST', '/api/reviews', { target_id: 20, role: 'executor', rating: 5 });
+    assert.equal(r.data.league.points, 5);
+    // Отзыв на 4★ очков не меняет
+    const c4 = client(port, { id: 15, first_name: 'Д' });
+    await c4('POST', '/api/contact', { user_id: 20 });
+    await c4('POST', '/api/reviews', { target_id: 20, role: 'executor', rating: 4 });
     r = await exec('GET', '/api/me');
-    assert.equal(r.data.league.points, 19);
+    assert.equal(r.data.league.points, 5);
+
+    sent.length = 0;
+    for (const id of [13, 14]) {
+      const c = client(port, { id, first_name: 'В' + id });
+      await c('POST', '/api/contact', { user_id: 20 });
+      await c('POST', '/api/reviews', { target_id: 20, role: 'executor', rating: 5 });
+    }
+    r = await exec('GET', '/api/me');
+    assert.equal(r.data.league.points, 15);
     assert.equal(r.data.league.key, 'student');
     assert.ok(sent.some((s) => s.body?.chat_id === 20 && /Новая лига/.test(s.body.text)), 'поздравили с новой лигой');
 
@@ -575,18 +587,22 @@ test('лиги: очки за уникальные контакты и отзы�
     await client(port, { id: 12, first_name: 'Б' })('POST', '/api/reviews', { target_id: 20, role: 'executor', rating: 1 });
     db.prepare('UPDATE users SET is_banned = 1 WHERE id = 13').run();
     r = await exec('GET', '/api/me');
-    assert.equal(r.data.league.points, 6, '19 − 5 (плохой отзыв) − 3 − 5 (заблокированный)');
+    assert.equal(r.data.league.points, 5, '15 − 5 (плохой отзыв) − 5 (заблокированный)');
 
     // Новый сезон: всё сдвигаем на полгода назад. Прошлый сезон закончился Старостой → сейчас Студент
     const half = 200 * 86400;
     db.prepare('UPDATE users SET is_banned = 0').run();
-    for (let i = 14; i < 24; i++) await client(port, { id: i, first_name: 'Г' + i })('POST', '/api/contact', { user_id: 20 });
+    for (let id = 30; id < 36; id++) {
+      const c = client(port, { id, first_name: 'Г' + id });
+      await c('POST', '/api/contact', { user_id: 20 });
+      await c('POST', '/api/reviews', { target_id: 20, role: 'executor', rating: 5 });
+    }
     db.prepare('UPDATE contacts SET created_at = created_at - ?').run(half);
     db.prepare('UPDATE reviews SET created_at = created_at - ?').run(half);
     db.prepare('UPDATE executor_profiles SET created_at = created_at - ?').run(half);
     r = await exec('GET', '/api/me');
     assert.equal(r.data.league.points, 0);
-    assert.equal(r.data.league.key, 'student', 'было Староста (44 очка), в новом сезоне на одну ниже');
+    assert.equal(r.data.league.key, 'student', 'было Староста (40 очков), в новом сезоне на одну ниже');
     assert.equal(r.data.league.carried, true);
 
     // Ректор: топ-10 вуза среди набравших очки Профессора
@@ -709,7 +725,9 @@ test('история «Написать»: кто нажал, по какому 
     await spam('POST', '/api/contact', { user_id: 40 });
     db.prepare('UPDATE users SET is_banned = 1 WHERE id = 43').run();
 
-    assert.equal((await author('GET', '/api/me')).data.stats.contacts_new, 2, 'заблокированный не считается');
+    let stats = (await author('GET', '/api/me')).data.stats;
+    // Плитка «написали» в анкете: только обращения к исполнителю. «Кто мне написал»: все
+    assert.deepEqual([stats.contacts, stats.contacts_new, stats.inbox, stats.inbox_new], [1, 1, 2, 2], 'заблокированный не считается');
     const { items, people } = (await author('GET', '/api/contacts')).data;
     assert.equal(people, 2);
     assert.deepEqual(items.map((i) => [i.user.id, i.user.name, i.role, i.request?.title ?? null, i.is_new]), [
@@ -719,11 +737,53 @@ test('история «Написать»: кто нажал, по какому 
     assert.equal(items[1].user.username, 'kate');
     assert.ok(items[0].created_at > 0);
 
-    // Открыл раздел: новых больше нет
-    assert.equal((await author('GET', '/api/me')).data.stats.contacts_new, 0);
+    // Открыл раздел: новых больше нет, а всего столько же
+    stats = (await author('GET', '/api/me')).data.stats;
+    assert.deepEqual([stats.contacts, stats.contacts_new, stats.inbox, stats.inbox_new], [1, 0, 2, 0]);
+    // Чужие видят только число «написали», без новых
+    assert.deepEqual((await kate('GET', '/api/users/40')).data.stats, { contacts: 1, requests: 1 });
     assert.ok((await author('GET', '/api/contacts')).data.items.every((i) => !i.is_new));
     // Чужую историю не видно: у Кати своя, пустая
     assert.equal((await kate('GET', '/api/contacts')).data.items.length, 0);
+  } finally {
+    server.close();
+  }
+});
+
+test('новые отклики: видны автору запроса до первого открытия, без заблокированных', async () => {
+  const { db, server, port } = await setup();
+  try {
+    const cust = client(port, { id: 50, first_name: 'Заказчик' });
+    const ex1 = client(port, { id: 51, first_name: 'Первый' });
+    const ex2 = client(port, { id: 52, first_name: 'Второй' });
+    const ex3 = client(port, { id: 53, first_name: 'Третий' });
+    for (const x of [ex1, ex2, ex3]) await x('PUT', '/api/executor', { university: 'МГУ', subjects: ['Физика'] });
+    const req = (await cust('POST', '/api/requests', { category: 'work', title: 'Задачи по физике', subject: 'Физика' })).data;
+    const reqId = req.id ?? req.request?.id;
+    const fresh = async () => [(await cust('GET', '/api/me')).data.stats.requests_new, (await cust('GET', '/api/requests?scope=mine')).data.items[0].responses_new];
+
+    assert.deepEqual(await fresh(), [0, 0]);
+    await ex1('POST', `/api/requests/${reqId}/responses`, { message: 'Помогу' });
+    await ex2('POST', `/api/requests/${reqId}/responses`, { message: 'И я' });
+    assert.deepEqual(await fresh(), [2, 2]);
+    // В ленте у своего запроса тоже видно, у чужого нет
+    const feedItem = async (who) => (await who('GET', '/api/requests')).data.items.find((x) => x.id === reqId);
+    assert.equal((await feedItem(cust)).responses_new, 2);
+    assert.equal((await feedItem(ex1)).responses_new, undefined);
+
+    // Автор открыл запрос: оба отклика помечены новыми, дальше уже нет
+    let r = await cust('GET', `/api/requests/${reqId}`);
+    assert.deepEqual(r.data.responses.map((x) => x.is_new), [true, true]);
+    assert.deepEqual(await fresh(), [0, 0]);
+    r = await cust('GET', `/api/requests/${reqId}`);
+    assert.deepEqual(r.data.responses.map((x) => x.is_new), [false, false]);
+    // Исполнитель, открыв чужой запрос, ничего не сбрасывает
+    await ex3('POST', `/api/requests/${reqId}/responses`, { message: 'Тоже могу' });
+    await ex1('GET', `/api/requests/${reqId}`);
+    assert.deepEqual(await fresh(), [1, 1]);
+    // Отклик заблокированного не считается
+    db.prepare('UPDATE users SET is_banned = 1 WHERE id = 53').run();
+    assert.deepEqual(await fresh(), [0, 0]);
   } finally {
     server.close();
   }

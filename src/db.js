@@ -177,6 +177,12 @@ export function openDb(file) {
         WHERE request_id IN (SELECT id FROM requests WHERE customer_id = contacts.to_user)
            OR NOT EXISTS (SELECT 1 FROM executor_profiles p WHERE p.user_id = contacts.to_user AND p.created_at <= contacts.created_at);`);
   }
+  // Последний отклик (responses.id), который автор запроса уже видел: всё после него новое.
+  // Старые отклики считаем просмотренными, чтобы после обновления не вспыхнули метки «новый»
+  if (!cols('requests').includes('responses_seen_id')) {
+    db.exec(`ALTER TABLE requests ADD COLUMN responses_seen_id INTEGER NOT NULL DEFAULT 0;
+      UPDATE requests SET responses_seen_id = COALESCE((SELECT MAX(id) FROM responses WHERE request_id = requests.id), 0);`);
+  }
   if (!cols('payments').includes('request_id')) db.exec('ALTER TABLE payments ADD COLUMN request_id INTEGER');
   // Партнёрская программа
   const userCols = cols('users');
