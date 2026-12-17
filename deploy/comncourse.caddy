@@ -21,3 +21,9 @@ app.comncourse.com {
 	encode zstd gzip
 	reverse_proxy comncourse-app:3000
 }
+
+# Админка: та же программа, на поддомене корень сайта открывает панель. Вход через /admin в боте
+admin.comncourse.com {
+	encode zstd gzip
+	reverse_proxy comncourse-app:3000
+}

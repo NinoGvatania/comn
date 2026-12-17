@@ -16,6 +16,8 @@ const num = (v, d) => (v === undefined || v === '' ? d : Number.parseFloat(Strin
 export const config = {
   botToken: process.env.BOT_TOKEN || '',
   webappUrl: (process.env.WEBAPP_URL || '').replace(/\/$/, ''),
+  // Адрес веб-админки, например https://admin.comncourse.com. Пусто: WEBAPP_URL/admin
+  adminUrl: (process.env.ADMIN_URL || '').replace(/\/$/, ''),
   port: int(process.env.PORT, 3000),
   dbPath: process.env.DB_PATH || './data/comncourse.db',
   adminIds: (process.env.ADMIN_IDS || '').split(',').map((s) => Number(s.trim())).filter(Boolean),
