@@ -456,14 +456,12 @@ $tabbar.addEventListener('click', (e) => {
   if (b.dataset.tab === 'my' && state.me?.stats?.requests_new) (state.inboxSeg = 'incoming'), set('inboxSeg', 'incoming');
   go(b.dataset.tab);
 });
-// Метка на вкладке «Мои»: сколько новых откликов на мои запросы
+// Точка на вкладке «Мои», пока есть новые отклики на мои запросы. Без числа, как и на переключателе внутри
 function paintTabs() {
-  const n = state.me?.stats?.requests_new || 0;
   const tab = $tabbar.querySelector('[data-tab="my"]');
-  let mark = tab.querySelector('.tab-badge');
-  if (!n) return mark?.remove();
-  if (!mark) (mark = document.createElement('span')), (mark.className = 'tab-badge'), tab.append(mark);
-  mark.textContent = n > 9 ? '9+' : String(n);
+  let mark = tab.querySelector('.new-dot');
+  if (!state.me?.stats?.requests_new) return mark?.remove();
+  if (!mark) (mark = document.createElement('span')), (mark.className = 'new-dot'), mark.setAttribute('role', 'img'), mark.setAttribute('aria-label', 'есть новые отклики'), tab.append(mark);
 }
 
 // ---------- шторки (bottom sheet) ----------
@@ -966,7 +964,7 @@ async function renderMy(_, alive) {
   const seg = state.inboxSeg === 'responded' ? 'responded' : 'incoming';
   const fresh = state.me?.stats?.requests_new || 0;
   $app.innerHTML = `
-    <div class="seg"><button data-seg="incoming">На мои запросы${fresh ? `<span class="badge new">+${fmtCount(fresh)}</span>` : ''}</button><button data-seg="responded">Мои отклики</button></div>
+    <div class="seg"><button data-seg="incoming">Мне откликнулись${fresh ? '<span class="new-dot" role="img" aria-label="есть новые отклики"></span>' : ''}</button><button data-seg="responded">Мои отклики</button></div>
     <div data-list class="list-gap">${skeleton()}</div>`;
   $app.querySelectorAll('[data-seg]').forEach((b) => {
     b.classList.toggle('on', b.dataset.seg === seg);
