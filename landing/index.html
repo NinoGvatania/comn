@@ -193,16 +193,6 @@
   .sheet{border-radius:18px 18px 0 0}
   @media(min-width:700px){.sheet{border-radius:18px}}
   .x{border-radius:10px}
-
-  /* наклейки в блоках «Нужна помощь» / «Хочешь помогать» */
-  .side{position:relative;overflow:hidden}
-  .side>*:not(.side-art){position:relative;z-index:1}
-  .side ul{max-width:72%}
-  .side-art{position:absolute;display:block;width:190px;height:190px;right:-18px;bottom:-26px;rotate:-12deg;pointer-events:none}
-  .side-art.s2{width:96px;height:96px;right:150px;bottom:18px;rotate:14deg}
-  .side.e .side-art{rotate:10deg}.side.e .side-art.s2{rotate:-10deg;right:160px}
-  .side-art svg{width:100%;height:100%;overflow:visible}
-  @media(max-width:520px){.side ul{max-width:none}.side{padding-bottom:150px}.side-art{width:150px;height:150px}.side-art.s2{width:76px;height:76px;right:auto;left:24px;bottom:22px}.side.e .side-art.s2{right:auto}}
 </style>
 </head>
 <body>
@@ -265,7 +255,6 @@
           <li>Занятия со старшекурсником</li>
         </ul>
         <button class="btn btn-primary" data-open="client">Оставить запрос бесплатно</button>
-        <i class="side-art" data-art="books" aria-hidden="true"></i><i class="side-art s2" data-art="pencil" aria-hidden="true"></i>
       </div>
       <div class="side e">
         <h3>Хочешь помогать</h3>
@@ -276,7 +265,6 @@
           <li>Деньги получаешь напрямую, сервис не берёт процент</li>
         </ul>
         <button class="btn btn-primary" data-open="executor">Стать помощником</button>
-        <i class="side-art" data-art="cap" aria-hidden="true"></i><i class="side-art s2" data-art="medal" aria-hidden="true"></i>
       </div>
     </div>
   </div>
@@ -475,7 +463,6 @@ const LG = [['applicant','Абитуриент','старт'],['student','Сту
 const emblem = (k) => `<svg viewBox="0 0 64 64" aria-hidden="true"><circle cx="32" cy="32" r="31" fill="#fff" fill-opacity=".7"/>${ART[LEAGUE_ART[k]]}</svg>`;
 document.getElementById('leagues-list').innerHTML = LG.map(([k,t,r]) => `<div class="lg lg-${k}">${emblem(k)}<b>${t}</b><small>${r}</small></div>`).join('');
 const T = Object.fromEntries(LG.map(([k,t]) => [k,t]));
-document.querySelectorAll('[data-art]').forEach((el) => { el.innerHTML = `<svg viewBox="0 0 64 64">${ART[el.dataset.art]}</svg>`; });
 document.querySelectorAll('[data-lg]').forEach((el) => { const k = el.dataset.lg; el.innerHTML = `<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${LEAGUE_ICONS[k]}</svg>${T[k]}`; });
 }
 </script>
