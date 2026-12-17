@@ -241,20 +241,35 @@ export function createApp({ db, bot, config, log = console }) {
     const r = q('SELECT COUNT(*) AS count, AVG(rating) AS avg FROM reviews WHERE target_id = ? AND role = ?').get(userId, role);
     return { count: r.count, avg: r.count ? Math.round(r.avg * 10) / 10 : null };
   };
-  // Сколько людей написали человеку как исполнителю (обращения к нему как к заказчику не в счёт)
-  // Сколько нажатий «Написать» пришло с последнего захода в раздел «Кто мне писал»
-  const contactsNew = (u) => q(`SELECT COUNT(*) AS c FROM contacts c JOIN users a ON a.id = c.from_user
-    WHERE c.to_user = ? AND c.id > ? AND a.is_banned = 0`).get(u.id, u.contacts_seen_id || 0).c;
-  const contactsCount = (userId) => q("SELECT COUNT(DISTINCT from_user) AS c FROM contacts WHERE to_user = ? AND role = 'executor'").get(userId).c;
+  // Сколько человек нажали «Написать» этому человеку. role 'executor': только как исполнителю (плитка «написали»
+  // в анкете), без role: все обращения, как в разделе «Кто мне написал». Заблокированные не считаются.
+  // since: только нажатия новее этого contacts.id (то, что человек ещё не видел)
+  const contactsCount = (userId, { role = null, since = 0 } = {}) =>
+    q(`SELECT COUNT(DISTINCT c.from_user) AS c FROM contacts c JOIN users a ON a.id = c.from_user
+       WHERE c.to_user = ? AND a.is_banned = 0 AND c.id > ? ${role ? 'AND c.role = ?' : ''}`).get(userId, since, ...(role ? [role] : [])).c;
   const requestsCount = (userId) => q('SELECT COUNT(*) AS c FROM requests WHERE customer_id = ?').get(userId).c;
+  // Новые отклики на запросы человека: пришли после того, как он последний раз открывал этот запрос
+  const responsesNew = (userId) => q(`SELECT COUNT(*) AS c FROM responses r JOIN requests rq ON rq.id = r.request_id
+    JOIN users a ON a.id = r.executor_id WHERE rq.customer_id = ? AND r.id > rq.responses_seen_id AND a.is_banned = 0`).get(userId).c;
+  // Цифры профиля: «написали» и запросы, у своего профиля ещё и сколько из них новых
+  const statsOf = (u, own = false) => {
+    const out = { contacts: contactsCount(u.id, { role: 'executor' }), requests: requestsCount(u.id) };
+    if (!own) return out;
+    const seen = u.contacts_seen_id || 0;
+    return {
+      ...out,
+      contacts_new: contactsCount(u.id, { role: 'executor', since: seen }),
+      inbox: contactsCount(u.id),
+      inbox_new: contactsCount(u.id, { since: seen }),
+      requests_new: responsesNew(u.id),
+    };
+  };
 
   // ---------- лиги исполнителей (см. leagues.js) ----------
   // Очки всех исполнителей вуза за сезон одним запросом
   const POINTS_SQL = `
     SELECT p.user_id,
-      ${POINTS.contact} * (SELECT COUNT(DISTINCT c.from_user) FROM contacts c JOIN users a ON a.id = c.from_user
-         WHERE c.to_user = p.user_id AND c.role = 'executor' AND a.is_banned = 0 AND c.created_at >= :start AND c.created_at < :end)
-      + ${POINTS.review5} * (SELECT COUNT(*) FROM reviews r JOIN users a ON a.id = r.author_id
+      ${POINTS.review5} * (SELECT COUNT(*) FROM reviews r JOIN users a ON a.id = r.author_id
          WHERE r.target_id = p.user_id AND r.role = 'executor' AND r.rating = 5 AND a.is_banned = 0 AND r.created_at >= :start AND r.created_at < :end)
       + ${POINTS.reviewLow} * (SELECT COUNT(*) FROM reviews r JOIN users a ON a.id = r.author_id
          WHERE r.target_id = p.user_id AND r.role = 'executor' AND r.rating <= 2 AND a.is_banned = 0 AND r.created_at >= :start AND r.created_at < :end)
@@ -516,7 +531,7 @@ export function createApp({ db, bot, config, log = console }) {
       user: { ...publicUser(user), university: user.university },
       executor: ex && { ...executorRow(ex), ...(ex.bumped_until > now() ? { bump_rank: bumpPlace('executor_profiles', 'user_id', user.id, ex.bump_stars) } : {}) },
       ratings: { executor: ratingOf(user.id, 'executor'), customer: ratingOf(user.id, 'customer') },
-      stats: { contacts: contactsCount(user.id), requests: requestsCount(user.id), contacts_new: contactsNew(user) },
+      stats: statsOf(user, true),
       league: leagueOf(user.id, ex),
       // Лестница лиг и правила очков: экран «Как работают лиги» рисуется по ним
       leagues: { list: LEAGUES.map(({ key, title, points }) => ({ key, title, points })), top: LEGEND_TOP, points: POINTS },
@@ -567,11 +582,12 @@ export function createApp({ db, bot, config, log = console }) {
     return { executor: executorRow(getExecutor(user.id)) };
   });
 
-  // Каталог исполнителей
+  // Каталог исполнителей. Своя анкета не смешивается с остальными: она закреплена наверху отдельно (pinned),
+  // без фильтров и даже скрытая, чтобы исполнитель всегда мог открыть её из каталога
   route('GET', '/api/executors', ({ user, query }) => {
     const t = now();
-    const where = ['u.is_banned = 0', 'p.is_hidden = 0'];
-    const args = [];
+    const where = ['u.is_banned = 0', 'p.is_hidden = 0', 'p.user_id != ?'];
+    const args = [user.id];
     if (query.university) (where.push('p.university = ?'), args.push(query.university));
     if (query.subject) (where.push('EXISTS (SELECT 1 FROM json_each(p.subjects) WHERE value = ?)'), args.push(query.subject));
     if (query.work_type) (where.push('EXISTS (SELECT 1 FROM json_each(p.work_types) WHERE value = ?)'), args.push(query.work_type));
@@ -582,25 +598,26 @@ export function createApp({ db, bot, config, log = console }) {
     }
     const minRating = Number(query.min_rating) || 0;
     const favs = favSet(user.id, 'executor');
-    const rows = q(`
-      SELECT u.*, p.*, p.user_id AS uid, p.created_at AS p_created_at,
+    const SELECT = `SELECT u.*, p.*, p.user_id AS uid, p.created_at AS p_created_at,
         (SELECT AVG(rating) FROM reviews r WHERE r.target_id = p.user_id AND r.role = 'executor') AS avg_rating,
         (SELECT COUNT(*) FROM reviews r WHERE r.target_id = p.user_id AND r.role = 'executor') AS reviews_count
-      FROM executor_profiles p JOIN users u ON u.id = p.user_id
+      FROM executor_profiles p JOIN users u ON u.id = p.user_id`;
+    const card = (r) => ({
+      user: publicUser({ ...r, id: r.uid }),
+      executor: executorRow(r, t),
+      rating: { avg: r.avg_rating ? Math.round(r.avg_rating * 10) / 10 : null, count: r.reviews_count },
+      league: leagueOf(r.uid, { ...r, user_id: r.uid, created_at: r.p_created_at }),
+      is_favorite: favs.has(r.uid),
+    });
+    const rows = q(`${SELECT}
       WHERE ${where.join(' AND ')}
       ORDER BY (CASE WHEN p.bumped_until > ${t} THEN p.bump_stars ELSE 0 END) DESC, (p.bumped_until > ${t}) DESC, ${query.university ? '' : `(p.university = ${user.university ? '?' : "''"}) DESC,`}
         COALESCE(avg_rating, 0) DESC, reviews_count DESC, p.updated_at DESC
       LIMIT 100`).all(...args, ...(query.university || !user.university ? [] : [user.university]));
+    const mine = q(`${SELECT} WHERE p.user_id = ?`).get(user.id);
     return {
-      items: rows
-        .filter((r) => !minRating || (r.avg_rating || 0) >= minRating)
-        .map((r) => ({
-          user: publicUser({ ...r, id: r.uid }),
-          executor: executorRow(r, t),
-          rating: { avg: r.avg_rating ? Math.round(r.avg_rating * 10) / 10 : null, count: r.reviews_count },
-          league: leagueOf(r.uid, { ...r, user_id: r.uid, created_at: r.p_created_at }),
-          is_favorite: favs.has(r.uid),
-        })),
+      items: rows.filter((r) => !minRating || (r.avg_rating || 0) >= minRating).map(card),
+      pinned: mine ? card(mine) : null,
     };
   });
 
@@ -622,7 +639,7 @@ export function createApp({ db, bot, config, log = console }) {
     return {
       user: { ...publicUser(target), university: target.university, created_at: target.created_at },
       executor: executorRow(ex),
-      stats: { contacts: contactsCount(target.id), requests: requestsCount(target.id) },
+      stats: statsOf(target),
       league: leagueOf(target.id, ex),
       ratings: { executor: ratingOf(target.id, 'executor'), customer: ratingOf(target.id, 'customer') },
       reviews: {
@@ -667,23 +684,28 @@ export function createApp({ db, bot, config, log = console }) {
       + CASE WHEN (COALESCE(cs.s, 0) + 8.0) / (COALESCE(cs.n, 0) + 2) >= 4 THEN 2.4 * MIN(COALESCE(cs.n, 0), 10) ELSE 0 END))`;
 
   const REQ_SELECT = `SELECT rq.*, u.id AS c_id, u.first_name AS c_first, u.last_name AS c_last, u.username AS c_username, u.photo_url AS c_photo,
-      (SELECT COUNT(*) FROM responses r WHERE r.request_id = rq.id) AS responses_count
+      (SELECT COUNT(*) FROM responses r WHERE r.request_id = rq.id) AS responses_count,
+      (SELECT COUNT(*) FROM responses r JOIN users a ON a.id = r.executor_id
+        WHERE r.request_id = rq.id AND r.id > rq.responses_seen_id AND a.is_banned = 0) AS responses_new
     FROM requests rq JOIN users u ON u.id = rq.customer_id`;
+  // Сколько откликов автор запроса ещё не видел: показываем только ему самому
+  const withNew = (r, row) => ({ ...row, responses_new: r.responses_new });
 
   route('GET', '/api/requests', ({ user, query }) => {
     const favs = favSet(user.id, 'request');
     const withFav = (r) => ({ ...requestRow(r), is_favorite: favs.has(r.id) });
     if (query.scope === 'mine') {
-      return { items: q(`${REQ_SELECT} WHERE rq.customer_id = ? ORDER BY rq.status = 'open' DESC, rq.created_at DESC LIMIT 100`).all(user.id).map(withFav) };
+      return { items: q(`${REQ_SELECT} WHERE rq.customer_id = ? ORDER BY rq.status = 'open' DESC, rq.created_at DESC LIMIT 100`).all(user.id).map((r) => withNew(r, withFav(r))) };
     }
     if (query.scope === 'responded') {
       return {
         items: q(`${REQ_SELECT} JOIN responses me ON me.request_id = rq.id AND me.executor_id = ? ORDER BY me.created_at DESC LIMIT 100`).all(user.id).map(withFav),
       };
     }
-    // Свои запросы тоже видны в ленте, с пометкой is_mine
-    const where = ["rq.status = 'open'", 'u.is_banned = 0'];
-    const args = [];
+    // Свои открытые запросы в общий список не попадают: они закреплены наверху ленты отдельно (pinned),
+    // без фильтров и поиска, с пометкой is_mine
+    const where = ["rq.status = 'open'", 'u.is_banned = 0', 'rq.customer_id != ?'];
+    const args = [user.id];
     for (const k of ['university', 'subject', 'category', 'work_type']) {
       if (query[k]) (where.push(`rq.${k} = ?`), args.push(String(query[k])));
     }
@@ -701,8 +723,29 @@ export function createApp({ db, bot, config, log = console }) {
       ORDER BY (CASE WHEN rq.bumped_until > ${now()} THEN rq.bump_stars ELSE 0 END) DESC, (rq.bumped_until > ${now()}) DESC,
         rq.created_at + ${CUSTOMER_BOOST_SQL} DESC, rq.id DESC LIMIT 100`).all(...args);
     const mineResp = new Set(q('SELECT request_id FROM responses WHERE executor_id = ?').all(user.id).map((r) => r.request_id));
-    return { items: rows.map((r) => (r.customer_id === user.id ? { ...withFav(r), is_mine: true } : { ...withFav(r), i_responded: mineResp.has(r.id) })) };
+    const pinned = q(`${REQ_SELECT} WHERE rq.customer_id = ? AND rq.status = 'open' ORDER BY rq.created_at DESC LIMIT 20`).all(user.id);
+    return {
+      items: rows.map((r) => ({ ...withFav(r), i_responded: mineResp.has(r.id) })),
+      pinned: pinned.map((r) => ({ ...withNew(r, withFav(r)), is_mine: true })),
+    };
   });
+
+  // «Мои» → отклики на мои запросы: свежие сверху. Новый, пока автор не открыл запрос; от заблокированных не показываем
+  route('GET', '/api/responses/incoming', ({ user }) => ({
+    items: q(`SELECT r.id, r.message, r.price, r.created_at, r.updated_at, r.executor_id,
+          rq.id AS rid, rq.title, rq.subject, rq.status, rq.responses_seen_id, rq.chosen_executor_id,
+          u.first_name, u.last_name, u.username, u.photo_url
+        FROM responses r JOIN requests rq ON rq.id = r.request_id JOIN users u ON u.id = r.executor_id
+        WHERE rq.customer_id = ? AND u.is_banned = 0 ORDER BY r.created_at DESC, r.id DESC LIMIT 100`)
+      .all(user.id)
+      .map((x) => ({
+        id: x.id, message: x.message, price: x.price, created_at: x.created_at, updated_at: x.updated_at || null,
+        is_new: x.id > x.responses_seen_id,
+        is_chosen: x.chosen_executor_id === x.executor_id,
+        request: { id: x.rid, title: x.title, subject: x.subject, status: x.status },
+        executor: { ...publicUser({ ...x, id: x.executor_id }), rating: ratingOf(x.executor_id, 'executor'), league: leagueOf(x.executor_id) },
+      })),
+  }));
 
   const requestFields = (body) => {
     const category = str(body.category, 20, 'Категория', { required: true });
@@ -752,8 +795,11 @@ export function createApp({ db, bot, config, log = console }) {
         .all(r.id)
         .map((x) => ({
           id: x.id, message: x.message, price: x.price, created_at: x.created_at, updated_at: x.updated_at || null,
+          is_new: x.id > r.responses_seen_id,
           executor: { ...publicUser({ ...x, id: x.uid }), rating: ratingOf(x.uid, 'executor'), league: leagueOf(x.uid), profile: executorRow(getExecutor(x.uid)) },
         }));
+      // Автор открыл запрос: все отклики на нём теперь просмотрены
+      q('UPDATE requests SET responses_seen_id = (SELECT COALESCE(MAX(id), 0) FROM responses WHERE request_id = ?) WHERE id = ?').run(r.id, r.id);
     } else {
       out.my_response = q('SELECT message, price, created_at, updated_at FROM responses WHERE request_id = ? AND executor_id = ?').get(r.id, user.id) || null;
       out.has_executor_profile = !!getExecutor(user.id);
@@ -905,11 +951,10 @@ export function createApp({ db, bot, config, log = console }) {
     const requestId = body.request_id ? Number(body.request_id) : null;
     const reqRow = requestId ? q('SELECT * FROM requests WHERE id = ?').get(requestId) : null;
     const recent = q('SELECT 1 FROM contacts WHERE from_user = ? AND to_user = ? AND created_at > ?').get(user.id, target.id, now() - 3600);
-    // Пишут заказчику, если это его запрос или у него нет анкеты исполнителя. Такие обращения не дают очков лиги.
+    // Пишут заказчику, если это его запрос или у него нет анкеты исполнителя. В плитку «написали» в анкете
+    // идут только обращения к исполнителю. Очков лиги нажатия не дают: лига растёт только от отзывов
     const role = (reqRow && reqRow.customer_id === target.id) || !getExecutor(target.id) ? 'customer' : 'executor';
-    const before = recent || role !== 'executor' ? null : leagueOf(target.id);
     if (!recent) q('INSERT INTO contacts (from_user, to_user, request_id, role, created_at) VALUES (?, ?, ?, ?, ?)').run(user.id, target.id, reqRow ? reqRow.id : null, role, now());
-    if (before) (resetBoards(), notifyLeagueUp(target.id, before, leagueOf(target.id)));
 
     // Свежие настройки приватности обоих: от них зависит, какую ссылку можно дать
     [target, user] = await Promise.all([refreshProfile(target.id), refreshProfile(user.id)]);

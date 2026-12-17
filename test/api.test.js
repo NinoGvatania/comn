@@ -109,6 +109,12 @@ test('полный сценарий: запрос → отклик → конт�
     assert.deepEqual(r.data.items.map((x) => x.user.id), [20]);
     r = await customer('GET', '/api/executors?university=' + encodeURIComponent('МФТИ'));
     assert.deepEqual(r.data.items.map((x) => x.user.id), [30]);
+    assert.equal(r.data.pinned, null, 'у заказчика без анкеты закрепа нет');
+    r = await exec('GET', '/api/executors');
+    assert.deepEqual(r.data.items.map((x) => x.user.id), [30], 'себя в общем списке нет');
+    assert.equal(r.data.pinned.user.id, 20, 'своя анкета закреплена наверху');
+    r = await exec('GET', '/api/executors?university=' + encodeURIComponent('МФТИ'));
+    assert.equal(r.data.pinned.user.id, 20, 'и не пропадает из-за фильтров');
 
     // Запрос: уходит пуш исполнителю ВШЭ по матану
     sent.length = 0;
@@ -129,8 +135,11 @@ test('полный сценарий: запрос → отклик → конт�
     r = await exec('GET', '/api/requests?scope=feed&university=' + encodeURIComponent('НИУ ВШЭ'));
     assert.equal(r.data.items.length, 1);
     r = await customer('GET', '/api/requests?scope=feed');
-    assert.equal(r.data.items.length, 1, 'свой запрос виден в ленте');
-    assert.equal(r.data.items[0].is_mine, true, 'с пометкой «ваш запрос»');
+    assert.equal(r.data.items.length, 0, 'свой запрос не смешан с чужими');
+    assert.deepEqual(r.data.pinned.map((x) => [x.id, x.is_mine]), [[reqId, true]], 'он закреплён наверху ленты');
+    r = await customer('GET', '/api/requests?scope=feed&university=' + encodeURIComponent('МФТИ'));
+    assert.equal(r.data.pinned.length, 1, 'закреп не зависит от фильтров');
+    assert.equal((await exec('GET', '/api/requests?scope=feed')).data.pinned.length, 0, 'у исполнителя своих запросов нет');
     r = await exec('GET', '/api/requests?scope=feed&q=' + encodeURIComponent('билеты'));
     assert.equal(r.data.items.length, 1, 'поиск по запросам находит по названию');
     r = await exec('GET', '/api/requests?scope=feed&q=' + encodeURIComponent('химия'));
@@ -450,7 +459,7 @@ test('редактирование запроса и отклика, избра�
     assert.equal((await exec('POST', '/api/favorites/executor/20')).status, 200, 'себя тоже можно');
     assert.equal((await customer('GET', `/api/requests/${id}`)).data.is_favorite, true, 'владелец видит сердечко');
     assert.equal((await customer('GET', '/api/requests?scope=mine')).data.items[0].is_favorite, true);
-    assert.equal((await customer('GET', '/api/requests?scope=feed')).data.items.find((x) => x.id === id).is_favorite, true);
+    assert.equal((await customer('GET', '/api/requests?scope=feed')).data.pinned.find((x) => x.id === id).is_favorite, true);
     assert.equal((await exec('GET', '/api/users/20')).data.is_favorite, true);
     assert.equal((await exec('DELETE', '/api/favorites/executor/20')).status, 200);
 
@@ -524,7 +533,7 @@ test('лиги: обращения и отзывы к человеку как к
     await vasya('POST', '/api/contact', { user_id: 20 });
     await vasya('POST', '/api/reviews', { target_id: 20, role: 'executor', rating: 5 });
     r = await petya('GET', '/api/me');
-    assert.equal(r.data.league.points, 8);
+    assert.equal(r.data.league.points, 5, 'очки только за отзыв, нажатие «Написать» не в счёт');
     assert.equal(r.data.stats.contacts, 1);
     assert.equal(r.data.ratings.executor.count, 1);
   } finally {
@@ -532,7 +541,7 @@ test('лиги: обращения и отзывы к человеку как к
   }
 });
 
-test('лиги: очки за уникальные контакты и отзывы на 5★, откат на одну лигу, Ректор = топ-10 вуза', async () => {
+test('лиги: очки только за отзывы на 5★, откат на одну лигу, Ректор = топ-10 вуза', async () => {
   const { db, sent, server, port } = await setup();
   try {
     const exec = client(port, { id: 20, first_name: 'Петя', username: 'petya' });
@@ -541,25 +550,37 @@ test('лиги: очки за уникальные контакты и отзы�
     assert.equal(r.data.league.key, 'applicant');
     assert.equal(r.data.league.points, 0);
     assert.equal(r.data.league.next.need_points, 15);
+    assert.deepEqual(r.data.leagues.points, { review5: 5, reviewLow: -5 });
 
-    // Один и тот же человек жмёт «Написать» много раз — это один контакт (+3)
+    // Нажатия «Написать» очков не дают, сколько бы их ни было
     const c1 = client(port, { id: 11, first_name: 'А' });
     for (let i = 0; i < 3; i++) await c1('POST', '/api/contact', { user_id: 20 });
     db.prepare('UPDATE contacts SET created_at = created_at - 7200').run();
     await c1('POST', '/api/contact', { user_id: 20 });
+    await client(port, { id: 12, first_name: 'Б' })('POST', '/api/contact', { user_id: 20 });
+    r = await exec('GET', '/api/me');
+    assert.equal(r.data.league.points, 0);
+
     // Отзыв от одного человека один, повторный перезаписывает (+5)
     await c1('POST', '/api/reviews', { target_id: 20, role: 'executor', rating: 5 });
     await c1('POST', '/api/reviews', { target_id: 20, role: 'executor', rating: 5, text: 'ещё раз' });
     r = await exec('GET', '/api/me');
-    assert.equal(r.data.league.points, 8);
-
-    await client(port, { id: 12, first_name: 'Б' })('POST', '/api/contact', { user_id: 20 });
-    sent.length = 0;
-    const c3 = client(port, { id: 13, first_name: 'В' });
-    await c3('POST', '/api/contact', { user_id: 20 });
-    await c3('POST', '/api/reviews', { target_id: 20, role: 'executor', rating: 5 });
+    assert.equal(r.data.league.points, 5);
+    // Отзыв на 4★ очков не меняет
+    const c4 = client(port, { id: 15, first_name: 'Д' });
+    await c4('POST', '/api/contact', { user_id: 20 });
+    await c4('POST', '/api/reviews', { target_id: 20, role: 'executor', rating: 4 });
     r = await exec('GET', '/api/me');
-    assert.equal(r.data.league.points, 19);
+    assert.equal(r.data.league.points, 5);
+
+    sent.length = 0;
+    for (const id of [13, 14]) {
+      const c = client(port, { id, first_name: 'В' + id });
+      await c('POST', '/api/contact', { user_id: 20 });
+      await c('POST', '/api/reviews', { target_id: 20, role: 'executor', rating: 5 });
+    }
+    r = await exec('GET', '/api/me');
+    assert.equal(r.data.league.points, 15);
     assert.equal(r.data.league.key, 'student');
     assert.ok(sent.some((s) => s.body?.chat_id === 20 && /Новая лига/.test(s.body.text)), 'поздравили с новой лигой');
 
@@ -575,18 +596,22 @@ test('лиги: очки за уникальные контакты и отзы�
     await client(port, { id: 12, first_name: 'Б' })('POST', '/api/reviews', { target_id: 20, role: 'executor', rating: 1 });
     db.prepare('UPDATE users SET is_banned = 1 WHERE id = 13').run();
     r = await exec('GET', '/api/me');
-    assert.equal(r.data.league.points, 6, '19 − 5 (плохой отзыв) − 3 − 5 (заблокированный)');
+    assert.equal(r.data.league.points, 5, '15 − 5 (плохой отзыв) − 5 (заблокированный)');
 
     // Новый сезон: всё сдвигаем на полгода назад. Прошлый сезон закончился Старостой → сейчас Студент
     const half = 200 * 86400;
     db.prepare('UPDATE users SET is_banned = 0').run();
-    for (let i = 14; i < 24; i++) await client(port, { id: i, first_name: 'Г' + i })('POST', '/api/contact', { user_id: 20 });
+    for (let id = 30; id < 36; id++) {
+      const c = client(port, { id, first_name: 'Г' + id });
+      await c('POST', '/api/contact', { user_id: 20 });
+      await c('POST', '/api/reviews', { target_id: 20, role: 'executor', rating: 5 });
+    }
     db.prepare('UPDATE contacts SET created_at = created_at - ?').run(half);
     db.prepare('UPDATE reviews SET created_at = created_at - ?').run(half);
     db.prepare('UPDATE executor_profiles SET created_at = created_at - ?').run(half);
     r = await exec('GET', '/api/me');
     assert.equal(r.data.league.points, 0);
-    assert.equal(r.data.league.key, 'student', 'было Староста (44 очка), в новом сезоне на одну ниже');
+    assert.equal(r.data.league.key, 'student', 'было Староста (40 очков), в новом сезоне на одну ниже');
     assert.equal(r.data.league.carried, true);
 
     // Ректор: топ-10 вуза среди набравших очки Профессора
@@ -709,7 +734,9 @@ test('история «Написать»: кто нажал, по какому 
     await spam('POST', '/api/contact', { user_id: 40 });
     db.prepare('UPDATE users SET is_banned = 1 WHERE id = 43').run();
 
-    assert.equal((await author('GET', '/api/me')).data.stats.contacts_new, 2, 'заблокированный не считается');
+    let stats = (await author('GET', '/api/me')).data.stats;
+    // Плитка «написали» в анкете: только обращения к исполнителю. «Кто мне написал»: все
+    assert.deepEqual([stats.contacts, stats.contacts_new, stats.inbox, stats.inbox_new], [1, 1, 2, 2], 'заблокированный не считается');
     const { items, people } = (await author('GET', '/api/contacts')).data;
     assert.equal(people, 2);
     assert.deepEqual(items.map((i) => [i.user.id, i.user.name, i.role, i.request?.title ?? null, i.is_new]), [
@@ -719,11 +746,62 @@ test('история «Написать»: кто нажал, по какому 
     assert.equal(items[1].user.username, 'kate');
     assert.ok(items[0].created_at > 0);
 
-    // Открыл раздел: новых больше нет
-    assert.equal((await author('GET', '/api/me')).data.stats.contacts_new, 0);
+    // Открыл раздел: новых больше нет, а всего столько же
+    stats = (await author('GET', '/api/me')).data.stats;
+    assert.deepEqual([stats.contacts, stats.contacts_new, stats.inbox, stats.inbox_new], [1, 0, 2, 0]);
+    // Чужие видят только число «написали», без новых
+    assert.deepEqual((await kate('GET', '/api/users/40')).data.stats, { contacts: 1, requests: 1 });
     assert.ok((await author('GET', '/api/contacts')).data.items.every((i) => !i.is_new));
     // Чужую историю не видно: у Кати своя, пустая
     assert.equal((await kate('GET', '/api/contacts')).data.items.length, 0);
+  } finally {
+    server.close();
+  }
+});
+
+test('новые отклики: видны автору запроса до первого открытия, без заблокированных', async () => {
+  const { db, server, port } = await setup();
+  try {
+    const cust = client(port, { id: 50, first_name: 'Заказчик' });
+    const ex1 = client(port, { id: 51, first_name: 'Первый' });
+    const ex2 = client(port, { id: 52, first_name: 'Второй' });
+    const ex3 = client(port, { id: 53, first_name: 'Третий' });
+    for (const x of [ex1, ex2, ex3]) await x('PUT', '/api/executor', { university: 'МГУ', subjects: ['Физика'] });
+    const req = (await cust('POST', '/api/requests', { category: 'work', title: 'Задачи по физике', subject: 'Физика' })).data;
+    const reqId = req.id ?? req.request?.id;
+    const fresh = async () => [(await cust('GET', '/api/me')).data.stats.requests_new, (await cust('GET', '/api/requests?scope=mine')).data.items[0].responses_new];
+
+    assert.deepEqual(await fresh(), [0, 0]);
+    await ex1('POST', `/api/requests/${reqId}/responses`, { message: 'Помогу' });
+    await ex2('POST', `/api/requests/${reqId}/responses`, { message: 'И я' });
+    assert.deepEqual(await fresh(), [2, 2]);
+    // В ленте у своего запроса тоже видно, у чужого нет
+    const feedItem = async (who) => {
+      const { items, pinned } = (await who('GET', '/api/requests')).data;
+      return [...items, ...pinned].find((x) => x.id === reqId);
+    };
+    assert.equal((await feedItem(cust)).responses_new, 2);
+    assert.equal((await feedItem(ex1)).responses_new, undefined);
+    // «Мои» → отклики на мои запросы: свежие сверху, новые помечены, чужим не видны
+    const incoming = async () => (await cust('GET', '/api/responses/incoming')).data.items.map((x) => [x.executor.id, x.is_new, x.request.id]);
+    assert.deepEqual(await incoming(), [[52, true, reqId], [51, true, reqId]]);
+    assert.equal((await ex1('GET', '/api/responses/incoming')).data.items.length, 0);
+
+    // Автор открыл запрос: оба отклика помечены новыми, дальше уже нет
+    let r = await cust('GET', `/api/requests/${reqId}`);
+    assert.deepEqual(r.data.responses.map((x) => x.is_new), [true, true]);
+    assert.deepEqual(await fresh(), [0, 0]);
+    r = await cust('GET', `/api/requests/${reqId}`);
+    assert.deepEqual(r.data.responses.map((x) => x.is_new), [false, false]);
+    assert.deepEqual(await incoming(), [[52, false, reqId], [51, false, reqId]], 'открыл запрос: во входящих тоже просмотрены');
+    // Исполнитель, открыв чужой запрос, ничего не сбрасывает
+    await ex3('POST', `/api/requests/${reqId}/responses`, { message: 'Тоже могу' });
+    await ex1('GET', `/api/requests/${reqId}`);
+    assert.deepEqual(await fresh(), [1, 1]);
+    // Отклик заблокированного не считается
+    db.prepare('UPDATE users SET is_banned = 1 WHERE id = 53').run();
+    assert.deepEqual(await fresh(), [0, 0]);
+    assert.deepEqual((await incoming()).map(([id]) => id), [52, 51], 'и во входящих его нет');
   } finally {
     server.close();
   }
@@ -1212,6 +1290,7 @@ test('исполнитель может скрыть анкету из ката�
     assert.equal(r.data.executor.is_hidden, true);
     assert.equal((await exec('GET', '/api/me')).data.executor.is_hidden, true);
     assert.equal((await customer('GET', '/api/executors')).data.items.length, 0, 'нет в каталоге');
+    assert.equal((await exec('GET', '/api/executors')).data.pinned.executor.is_hidden, true, 'а себе видна наверху с пометкой');
     assert.equal((await customer('GET', '/api/favorites')).data.executors.length, 0, 'нет в чужом избранном');
     assert.equal((await exec('POST', '/api/invoice', { product: 'bump', stars: 50 })).status, 400, 'скрытую не поднять');
 

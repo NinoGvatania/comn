@@ -71,7 +71,7 @@ html.dark {
   --star: #ffa53a;
   --btn: #f3f2ee;
   --btn-text: #141413;
-  --shadow-card: none;
+  --shadow-card: 0 0 #0000; /* не none: тень складывается с обводкой новых карточек, а с none всё правило отбрасывается */
   --shadow-float: 0 12px 30px -10px rgba(0, 0, 0, .7), 0 0 0 1px rgba(255, 255, 255, .06);
   color-scheme: dark;
 }
@@ -219,6 +219,8 @@ textarea { resize: none; min-height: 110px; display: block; }
 .stat-row.fit .num { white-space: nowrap; }
 .stat .lbl { font-size: 12.5px; color: var(--text-2); margin-top: 6px; line-height: 1.25; }
 .stat .lbl span { display: block; color: var(--hint); font-size: 12px; margin-top: 1px; }
+/* что пришло нового: «+2 отклика», «+1 новый» */
+.stat .lbl span.fresh { color: var(--accent-text); font-weight: 600; }
 
 .profile-head { text-align: center; padding: 10px 0 4px; position: relative; container-type: inline-size; }
 .profile-head > .avatar { margin: 8px auto 14px; }
@@ -455,6 +457,7 @@ html.dark .lc-bar { background: rgba(255, 255, 255, .1); }
 .pt { width: 40px; height: 30px; border-radius: 10px; flex: none; display: grid; place-items: center; font: 400 14px/1 var(--display); border: 1.5px solid var(--c-ink); color: var(--c-ink); }
 .pt.plus { background: var(--c-lime); }
 .pt.minus { background: var(--c-pink); }
+.pt.zero { background: #ebe9e1; }
 .info-ic { width: 40px; height: 40px; border-radius: 12px; flex: none; display: grid; place-items: center; background: var(--surface-2); color: var(--text-2); }
 .info-ic svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
 
@@ -611,11 +614,33 @@ html.typing .tabbar, html.typing .fab { display: none; }
 
 /* Кто нажал «Написать» */
 .badge.new { background: var(--accent); color: #fff; }
-.menu .badge.new { margin-left: auto; }
+
 .menu button .grow { flex: 1; }
+/* отклики на своём запросе: число и метка новых */
+.resp-mark { display: inline-flex; align-items: center; gap: 6px; flex: none; }
+.card.is-new { box-shadow: var(--shadow-card), inset 0 0 0 1.5px var(--accent); }
+.ex-name .badge { vertical-align: 2px; margin-left: 4px; }
 .new-count { color: var(--accent-text); }
-.contact-item .row.tap { cursor: pointer; }
 .contact-item.is-new { box-shadow: var(--shadow-card), inset 0 0 0 1.5px var(--accent); }
-.contact-where { margin: 10px 0 12px; }
+.contact-where { min-width: 0; flex: 1; }
 .contact-where .link { color: var(--accent-text); cursor: pointer; text-decoration: underline; text-underline-offset: 2px; }
-.contact-item .title .badge { vertical-align: 2px; margin-left: 4px; }
+
+/* Закреплённое наверху: свои открытые запросы в ленте и своя анкета в каталоге.
+   Скрепка стоит на месте сердечка и наклонена, как у закреплённого чата в Telegram */
+.pin { flex: none; width: 36px; height: 36px; margin: -7px -8px -7px 0; display: grid; place-items: center; color: var(--hint); }
+.pin svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; transform: rotate(40deg); }
+/* после закреплённых чуть больше воздуха, чтобы они читались отдельной группой */
+.list-gap > .pinned + :not(.pinned) { margin-top: 18px; }
+
+/* «Мои»: метка новых откликов на вкладке и в переключателе */
+.tabbar button { position: relative; }
+.tab-badge { position: absolute; top: 3px; left: calc(50% + 4px); min-width: 17px; height: 17px; padding: 0 5px; border-radius: 9px; background: var(--accent); color: #fff; font: 700 10.5px/17px var(--body); text-align: center; box-shadow: 0 0 0 2px var(--surface); }
+.seg button .badge { margin-left: 6px; padding: 3px 6px; font-size: 11px; vertical-align: 1px; }
+
+/* отклик на мой запрос во входящих */
+.resp-item { padding: 14px 16px; }
+.resp-item .req-top { margin-bottom: 10px; }
+.resp-msg { margin-top: 10px; font-size: 14.5px; line-height: 1.4; white-space: pre-line; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.seg button { white-space: nowrap; }
+/* на 320 px число новых в переключателе не помещается: остаётся точка, число видно на вкладке */
+@media (max-width: 350px) { .seg button .badge { font-size: 0; width: 8px; height: 8px; padding: 0; margin-left: 5px; vertical-align: 2px; } }
