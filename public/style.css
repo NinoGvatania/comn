@@ -206,9 +206,10 @@ textarea { resize: none; min-height: 110px; display: block; }
 /* цифры профиля */
 .stat-row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 .stat-row.three { grid-template-columns: 1fr 1fr 1fr; }
-/* плитки профиля по ролям: подпись роли над парой плиток */
-.stat-groups { display: grid; gap: 12px; }
-.stat-cap { font-weight: 600; text-transform: uppercase; letter-spacing: .06em; font-size: 11.5px; color: var(--hint); margin: 0 4px 6px; }
+.stat-row.one { grid-template-columns: 1fr; }
+/* одна плитка во всю ширину: число слева, подпись справа, чтобы не пустовала */
+.stat-row.one .stat { display: flex; align-items: center; gap: 14px; }
+.stat-row.one .lbl { margin-top: 0; }
 .stat { border-radius: 18px; padding: 13px 14px; box-shadow: var(--shadow-card); min-width: 0; }
 .stat.tap { cursor: pointer; transition: background .15s, transform .15s; }
 .stat.tap:active { background: var(--surface-2); transform: scale(.97); }
@@ -616,6 +617,7 @@ html.typing .tabbar, html.typing .fab { display: none; }
 .badge.new { background: var(--accent); color: #fff; }
 .menu .badge.new { margin-left: auto; }
 .menu button .grow { flex: 1; }
+.menu .menu-n { color: var(--hint); font-weight: 500; font-variant-numeric: tabular-nums; }
 .new-count { color: var(--accent-text); }
 .contact-item .row.tap { cursor: pointer; }
 .contact-item.is-new { box-shadow: var(--shadow-card), inset 0 0 0 1.5px var(--accent); }

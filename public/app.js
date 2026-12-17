@@ -1240,33 +1240,17 @@ async function renderExecutors(_, alive) {
   await load();
 }
 
-// Плитки с цифрами профиля, сгруппированные по ролям. Сверху всегда «Как заказчик»: рейтинг и запросы.
-// Когда человек публикует анкету, под ней появляется «Как исполнитель»: рейтинг и сколько человек написали.
-// Так цифры каждой роли стоят рядом и не путаются: запросы относятся к заказчику, «написали» к исполнителю
+// Плитки рейтингов наверху профиля. У заказчика одна, после публикации анкеты слева добавляется рейтинг исполнителя.
+// Запросы и «кто написал» живут ниже, в меню «Ещё»
 const reviewsWord = (n) => `${n} ${plural(n, 'отзыв', 'отзыва', 'отзывов')}`;
-const tileAttrs = (href, rev) =>
-  `class="stat${href || rev ? ' tap' : ''}"${href ? ` data-href="${href}"` : ''}${rev ? ` data-rev="${rev}" role="button"` : ''}`;
 // Плитка рейтинга. href: переход на другой экран, rev: прокрутка к отзывам этой стороны в анкете
-const ratingTile = (r, { href, rev } = {}) =>
-  `<div ${tileAttrs(href, rev)}><div class="num${r.avg != null ? '' : ' none'}">${r.avg != null ? `${fmtRating(r.avg)}<small>★</small>` : '—'}</div><div class="lbl">рейтинг<span>${r.count ? reviewsWord(r.count) : 'нет отзывов'}</span></div></div>`;
-const contactsTile = (n, href) =>
-  `<div ${tileAttrs(href)}><div class="num">${fmtCount(n)}</div><div class="lbl">${plural(n, 'написал', 'написали', 'написали')}<span>в Telegram</span></div></div>`;
-const requestsTile = (n, href) =>
-  `<div ${tileAttrs(href)}><div class="num">${fmtCount(n)}</div><div class="lbl">${plural(n, 'запрос', 'запроса', 'запросов')}<span>за всё время</span></div></div>`;
-const statGroup = (title, tiles) => `<div class="stat-group"><div class="stat-cap">${title}</div><div class="stat-row">${tiles}</div></div>`;
-// own: свой профиль (плитки ведут на экраны), иначе чужая анкета (рейтинги прокручивают к отзывам)
-const roleStats = ({ ratings, stats, ex, uid, own }) =>
-  `<div class="stat-groups">${statGroup(
-    'Как заказчик',
-    ratingTile(ratings.customer, own ? { href: `user/${uid}/customer` } : { rev: 'customer' }) + requestsTile(stats.requests, own ? 'my' : ''),
-  )}${
-    ex
-      ? statGroup(
-          'Как исполнитель',
-          ratingTile(ratings.executor, own ? { href: `user/${uid}/executor` } : { rev: 'executor' }) + contactsTile(stats.contacts, own ? 'contacts' : ''),
-        )
-      : ''
-  }</div>`;
+const ratingTile = (r, label, { href, rev } = {}) =>
+  `<div class="stat${href || rev ? ' tap' : ''}"${href ? ` data-href="${href}"` : ''}${rev ? ` data-rev="${rev}" role="button"` : ''}><div class="num${r.avg != null ? '' : ' none'}">${r.avg != null ? `${fmtRating(r.avg)}<small>★</small>` : '—'}</div><div class="lbl">${label}<span>${r.count ? reviewsWord(r.count) : 'нет отзывов'}</span></div></div>`;
+// own: свой профиль (плитки ведут на экраны отзывов), иначе чужая анкета (прокрутка к отзывам)
+const ratingTiles = ({ ratings, ex, uid, own }) =>
+  `<div class="stat-row${ex ? '' : ' one'}">${ex ? ratingTile(ratings.executor, 'исполнитель', own ? { href: `user/${uid}/executor` } : { rev: 'executor' }) : ''}${ratingTile(ratings.customer, 'заказчик', own ? { href: `user/${uid}/customer` } : { rev: 'customer' })}</div>`;
+// Число справа в строке меню
+const menuCount = (n) => (n ? `<span class="menu-n">${fmtCount(n)}</span>` : '');
 
 // Звёзды, которыми ставят оценку: наклейки с контуром, как значки лиг
 const RATE_STAR = '<svg viewBox="0 0 32 32" aria-hidden="true"><path d="M16 3.6 19.6 11.6 28.4 12.6 21.9 18.5 23.6 27.1 16 22.8 8.4 27.1 10.1 18.5 3.6 12.6 12.4 11.6Z"/></svg>';
@@ -1364,7 +1348,7 @@ async function renderUser([, id, tab, side], alive) {
       <div class="sub meta">${[u.username ? '@' + esc(u.username) : '', where ? esc(where) : ''].filter(Boolean).join(' · ')}</div>
       ${ex?.is_bumped ? `<div class="chips"><span class="badge top">${ICON.flame}Топ</span></div>` : ''}
       ${ex ? `<div class="fav-corner">${favBtn('executor', u.id, d.is_favorite)}</div>` : ''}</div>
-    <div style="margin-top:16px">${roleStats({ ratings: d.ratings, stats: d.stats, ex, uid: u.id })}</div>
+    <div style="margin-top:16px">${ratingTiles({ ratings: d.ratings, ex, uid: u.id })}</div>
     ${ex ? '' : `<p class="sub since">В Comn Course с ${fmtDate(u.created_at)}</p>`}
     ${ex && d.league ? `<div style="margin-top:10px">${leagueCard(d.league, { compact: true, mine: d.is_me })}</div>` : ''}
     ${ex ? `<div class="card info-card" style="margin-top:10px">
@@ -1512,14 +1496,14 @@ async function renderProfile(_, alive) {
   $app.innerHTML = `
     <div class="profile-head">${leagueAvatar(u, me.league)}<div class="name" style="--w:${nameW(u.name)}">${esc(u.name)}</div><div class="sub meta">${[u.username ? '@' + esc(u.username) : '', u.university ? esc(u.university) : ''].filter(Boolean).join(' · ')}</div></div>
     ${!u.can_open_chat ? '<div class="warn" style="margin:10px 0">У тебя скрыт профиль в настройках приватности Telegram и нет юзернейма, поэтому открыть чат с тобой нельзя. Когда кто-то захочет связаться, бот пришлёт тебе кнопку «Написать».</div>' : ''}
-    <div style="margin:16px 0 10px">${roleStats({ ratings: me.ratings, stats: me.stats, ex, uid: u.id, own: true })}</div>
+    <div style="margin:16px 0 10px">${ratingTiles({ ratings: me.ratings, ex, uid: u.id, own: true })}</div>
     ${me.league ? `<div style="margin-bottom:10px">${leagueCard(me.league)}</div>` : ''}
     ${execBlock}
     ${affBlock}
     <h2>Ещё</h2>
     <div class="menu">
-      <button class="chev" data-href="my">Мои запросы</button>
-      ${ex || me.stats.contacts ? `<button class="chev" data-href="contacts"><span class="grow">Кто нажал «Написать»</span>${me.stats.contacts_new ? `<span class="badge new">+${fmtCount(me.stats.contacts_new)}</span>` : ''}</button>` : ''}
+      <button class="chev" data-href="my"><span class="grow">История запросов</span>${menuCount(me.stats.requests)}</button>
+      ${ex || me.stats.contacts ? `<button class="chev" data-href="contacts"><span class="grow">Кто мне написал</span>${me.stats.contacts_new ? `<span class="badge new">+${fmtCount(me.stats.contacts_new)}</span>` : menuCount(me.stats.contacts)}</button>` : ''}
       <button class="chev" data-href="favorites">Избранное</button>
       <button class="chev" data-href="user/${u.id}">Как меня видят другие</button>
       <button class="chev" data-href="payments">История оплат</button>
@@ -1624,7 +1608,7 @@ async function renderContacts(_, alive) {
   if (!alive()) return;
   // Новые просмотрены: метка в профиле должна пропасть
   if (state.me?.stats) state.me.stats.contacts_new = 0;
-  const head = `<h1>Кто нажал «Написать»</h1>`;
+  const head = `<h1>Кто мне написал</h1>`;
   if (!items.length) {
     $app.innerHTML = head + emptyState({
       icon: 'chat', color: 'var(--c-sky)', center: true, title: 'Пока никто',
