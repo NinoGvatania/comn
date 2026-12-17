@@ -758,11 +758,13 @@ const reqFacts = (r) =>
 const responsesWord = (n) => `${n} ${plural(n, 'отклик', 'отклика', 'откликов')}`;
 // Отклики в нижней строке карточки: число жирным, а пока их нет, спокойная подпись
 const responsesMark = (n) => (n ? `<b class="price">${responsesWord(n)}</b>` : '<span class="sub nowrap">нет откликов</span>');
-// В нижней строке карточки всегда два элемента: кто слева и одно значение справа.
+// Карточка запроса без нагромождения. Вверху предмет, справа только метка «Топ» или «Закрыт» и избранное:
+// время публикации есть на экране запроса, а лента и так идёт от свежих к старым (выше только «Топ»).
+// В нижней строке всегда два элемента: кто слева и одно значение справа.
 // У своего запроса имя не нужно, на его месте стоит метка «Твой запрос»
 const requestCard = (r, { showCustomer = true } = {}) => `
   <div class="card tap req-card" data-href="request/${r.id}">
-    <div class="row between req-top"><span class="ellipsis">${esc(r.subject || reqKind(r))}</span><span class="row" style="gap:6px;flex:none">${r.is_bumped && r.status === 'open' ? `<span class="badge top">${ICON.flame}Топ</span>` : ''}${r.status === 'closed' && showCustomer ? '<span class="badge grey">Закрыт</span>' : ''}<span>${ago(r.created_at)}</span>${r.is_favorite !== undefined ? favBtn('request', r.id, r.is_favorite) : ''}</span></div>
+    <div class="row between req-top"><span class="ellipsis">${esc(r.subject || reqKind(r))}</span><span class="row" style="gap:6px;flex:none">${r.is_bumped && r.status === 'open' ? `<span class="badge top">${ICON.flame}Топ</span>` : ''}${r.status === 'closed' && showCustomer ? '<span class="badge grey">Закрыт</span>' : ''}${r.is_favorite !== undefined ? favBtn('request', r.id, r.is_favorite) : ''}</span></div>
     <div class="title">${esc(r.title)}</div>
     <div class="req-facts">${reqFacts(r)}</div>
     <div class="row between req-bottom">
