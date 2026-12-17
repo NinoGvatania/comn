@@ -463,7 +463,7 @@ function paintTabs() {
   let mark = tab.querySelector('.tab-badge');
   if (!n) return mark?.remove();
   if (!mark) (mark = document.createElement('span')), (mark.className = 'tab-badge'), tab.append(mark);
-  mark.textContent = n > 9 ? '9+' : String(n);
+  mark.textContent = n > 99 ? '99+' : String(n);
 }
 
 // ---------- шторки (bottom sheet) ----------
@@ -966,7 +966,7 @@ async function renderMy(_, alive) {
   const seg = state.inboxSeg === 'responded' ? 'responded' : 'incoming';
   const fresh = state.me?.stats?.requests_new || 0;
   $app.innerHTML = `
-    <div class="seg"><button data-seg="incoming">Мне откликнулись${fresh ? '<span class="seg-dot" role="img" aria-label="есть новые"></span>' : ''}</button><button data-seg="responded">Мои отклики</button></div>
+    <div class="seg inbox"><button data-seg="incoming">Мне откликнулись${fresh ? `<span class="seg-count" aria-label="новых: ${fresh}">${fresh > 99 ? '99+' : fresh}</span>` : ''}</button><button data-seg="responded">Мои отклики</button></div>
     <div data-list class="list-gap">${skeleton()}</div>`;
   $app.querySelectorAll('[data-seg]').forEach((b) => {
     b.classList.toggle('on', b.dataset.seg === seg);

@@ -641,5 +641,8 @@ html.typing .tabbar, html.typing .fab { display: none; }
 .resp-item .req-top { margin-bottom: 10px; }
 .resp-msg { margin-top: 10px; font-size: 14.5px; line-height: 1.4; white-space: pre-line; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
 .seg button { white-space: nowrap; position: relative; min-width: 0; }
-/* новые отклики: точка в углу переключателя, не сдвигает название; само число видно на вкладке «Мои» */
-.seg-dot { position: absolute; top: 5px; right: 5px; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); }
+/* «Мои»: число новых откликов прямо на переключателе, как счётчики папок в Telegram.
+   Половинки по ширине содержимого, чтобы название и число помещались в строку и на 320 px */
+.seg.inbox button { flex: 1 1 auto; display: inline-flex; align-items: center; justify-content: center; gap: 6px; }
+.seg-count { flex: none; min-width: 19px; height: 19px; padding: 0 6px; border-radius: 10px; background: var(--accent); color: #fff; font: 700 11.5px/19px var(--body); text-align: center; font-variant-numeric: tabular-nums; }
+@media (max-width: 350px) { .seg.inbox button { font-size: 13px; padding-inline: 5px; gap: 5px; } }
