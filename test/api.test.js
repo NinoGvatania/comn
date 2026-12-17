@@ -1261,3 +1261,140 @@ test('приветствие: обложка по ссылке, потом по 
     noPhoto.server.close();
   }
 });
+
+test('админка: вход по ссылке из /admin, доступ только админам, модерация, обращения, возврат', async () => {
+  const cfg = { ...config, adminUrl: 'https://admin.example' };
+  const { db, sent, botHandler, server, port } = await setup({ cfg });
+  const base = `http://127.0.0.1:${port}`;
+  const msg = (from, text, id = 1) => botHandler.handleUpdate({ update_id: id, message: { message_id: id, chat: { id: from, type: 'private' }, from: { id: from, first_name: 'U' + from }, text } });
+  const lastTo = (chat) => sent.filter((s) => s.method === 'sendMessage' && s.body.chat_id === chat).at(-1)?.body;
+  // fetch не даёт поменять Host, поэтому запросы «на поддомен» через http.get
+  const onHost = (path) =>
+    new Promise((resolve, reject) => {
+      http.get({ port, path, headers: { host: 'admin.example' } }, (r) => {
+        let body = '';
+        r.on('data', (c) => (body += c));
+        r.on('end', () => resolve({ status: r.statusCode, headers: r.headers, body }));
+      }).on('error', reject);
+    });
+  try {
+    // Страница админки: на поддомене admin.… в корне и по пути /admin на любом адресе
+    assert.match((await onHost('/')).body, /Админка · Comn Course/);
+    let res;
+    assert.match(await (await fetch(`${base}/admin`)).text(), /src="\/admin\/admin\.js\?v=[0-9a-f]{10}"/);
+    assert.match(await (await fetch(`${base}/`)).text(), /<title>Comn Course<\/title>/, 'обычный адрес отдаёт мини-приложение');
+
+    // Без входа API закрыт
+    assert.equal((await fetch(`${base}/api/admin/stats`)).status, 401);
+    // Не админ по /admin получает обычное приветствие, ссылки нет
+    await msg(10, '/admin');
+    assert.doesNotMatch(JSON.stringify(lastTo(10) || sent.filter((s) => s.body?.chat_id === 10).at(-1)), /login\?t=/);
+    // Пользователь из приложения с initData, но не админ, не проходит
+    const stranger = client(port, { id: 10, first_name: 'Маша' });
+    assert.equal((await stranger('GET', '/api/admin/stats')).status, 401);
+
+    await msg(999, '/admin', 2);
+    const link = lastTo(999).reply_markup.inline_keyboard[0][0].url;
+    assert.match(link, /^https:\/\/admin\.example\/login\?t=/);
+    const t = new URL(link).searchParams.get('t');
+    // Подделанная ссылка не пускает
+    assert.equal((await onHost(`/login?t=${t.replace(/^999/, '998')}`)).headers.location, '/#expired');
+    const login = await onHost(`/login?t=${t}`);
+    assert.equal(login.status, 302);
+    assert.equal(login.headers.location, '/');
+    const cookie = login.headers['set-cookie'][0];
+    assert.match(cookie, /cc_admin=.+; Path=\/; HttpOnly; SameSite=Strict; Max-Age=2592000; Secure/);
+    // Ссылка одноразовая
+    res = await fetch(`${base}/admin/login?t=${t}`, { redirect: 'manual' });
+    assert.equal(res.headers.get('location'), '/admin/#expired');
+
+    const jar = cookie.split(';')[0];
+    const adm = async (method, path, body, extra = {}) => {
+      const r = await fetch(`${base}/api/admin${path}`, { method, headers: { cookie: jar, 'x-admin': '1', 'content-type': 'application/json', ...extra }, body: body ? JSON.stringify(body) : undefined });
+      return { status: r.status, data: await r.json() };
+    };
+    assert.equal((await adm('GET', '/me')).data.id, 999);
+
+    // Данные: запрос, отклик, отзыв, жалоба, обращение, платёж
+    const exec = client(port, { id: 20, first_name: 'Петя' });
+    await exec('PUT', '/api/executor', { university: 'МГУ', subjects: ['Физика'] });
+    const rq = (await stranger('POST', '/api/requests', { category: 'work', title: 'Решить на экзамене', subject: 'Физика' })).data;
+    await exec('POST', `/api/requests/${rq.id}/responses`, { message: 'Помогу', price: 500 });
+    await stranger('POST', '/api/reviews', { target_id: 20, role: 'executor', rating: 1, text: 'Грубил' });
+    await exec('POST', '/api/complaints', { target_id: 10, text: 'Просит помочь на экзамене' });
+    await stranger('POST', '/api/support', { text: 'Верните звёзды', topic: 'payment' });
+    db.prepare("INSERT INTO payments (user_id, product, stars, charge_id, status, created_at) VALUES (10, 'bump', 100, 'ch_adm', 'paid', ?)").run(Math.floor(Date.now() / 1000));
+
+    const stats = (await adm('GET', '/stats')).data;
+    assert.equal(stats.totals.users >= 2, true);
+    assert.equal(stats.inbox.complaints, 1);
+    assert.equal(stats.inbox.support, 1);
+    assert.equal(stats.daily.users.length, 30);
+    assert.equal(stats.daily.stars.at(-1), 100);
+
+    assert.equal((await adm('GET', '/users?q=@test')).data.total, 0);
+    assert.equal((await adm('GET', '/users?q=Маша')).data.items[0].id, 10);
+    assert.equal((await adm('GET', '/users?filter=executors')).data.items[0].id, 20);
+    const card = (await adm('GET', '/users/10')).data;
+    assert.equal(card.complaints_about.length, 1);
+    assert.equal(card.support[0].text, 'Верните звёзды');
+    assert.equal(card.payments[0].stars, 100);
+
+    // Меняющие запросы только со страницы панели (заголовок x-admin)
+    assert.equal((await adm('POST', `/requests/${rq.id}/remove`, {}, { 'x-admin': '' })).status, 403);
+    // Снять запрос: закрыт, автору сообщение с причиной, сам открыть снова не может
+    assert.equal((await adm('POST', `/requests/${rq.id}/remove`, { reason: 'Помощь на экзамене запрещена' })).status, 200);
+    assert.match(lastTo(10).text, /Запрос снят с публикации[\s\S]*Помощь на экзамене запрещена/);
+    assert.equal((await stranger('POST', `/api/requests/${rq.id}/reopen`)).status, 403);
+    assert.equal((await adm('GET', '/requests?status=removed')).data.total, 1);
+    await adm('POST', `/requests/${rq.id}/restore`);
+    assert.equal(db.prepare('SELECT status FROM requests WHERE id = ?').get(rq.id).status, 'open');
+
+    // Удалить отзыв
+    const rv = (await adm('GET', '/reviews?rating=low')).data.items[0];
+    assert.equal(rv.text, 'Грубил');
+    await adm('DELETE', `/reviews/${rv.id}`);
+    assert.equal((await adm('GET', '/reviews')).data.total, 0);
+
+    // Ответить на обращение: уходит от бота, обращение больше не «без ответа»
+    assert.equal((await adm('GET', '/support')).data.items[0].user_id, 10);
+    assert.equal((await adm('POST', '/users/10/message', { text: 'Вернули' })).status, 200);
+    assert.match(lastTo(10).text, /Ответ команды Comn Course[\s\S]*Вернули/);
+    assert.equal((await adm('GET', '/support')).data.unanswered, 0);
+    assert.equal((await adm('GET', '/support/10')).data.messages.length, 2);
+    // Сообщение боту в чат тоже попадает во входящие
+    await msg(20, 'Как поднять анкету?', 3);
+    assert.equal((await adm('GET', '/support')).data.items[0].user_id, 20);
+
+    // Возврат звёзд
+    const pay = (await adm('GET', '/payments?q=10')).data.items[0];
+    assert.equal((await adm('POST', `/payments/${pay.id}/refund`)).status, 200);
+    assert.ok(sent.some((s) => s.method === 'refundStarPayment' && s.body.telegram_payment_charge_id === 'ch_adm'));
+    assert.equal((await adm('POST', `/payments/${pay.id}/refund`)).status, 400, 'дважды не возвращаем');
+
+    // Блокировка: жалоба разобрана, человек не может войти в приложение, админа заблокировать нельзя
+    const c = (await adm('GET', '/complaints')).data.items[0];
+    await adm('POST', '/users/10/ban', { banned: true, reason: 'экзамены' });
+    await adm('POST', `/complaints/${c.id}/resolve`, { resolved: true });
+    assert.equal((await adm('GET', '/complaints')).data.total, 0);
+    assert.equal((await stranger('GET', '/api/me')).status, 403);
+    assert.equal((await adm('GET', '/users/10')).data.user.ban_reason, 'экзамены');
+    assert.equal((await adm('POST', '/users/999/ban', { banned: true })).status, 400);
+    await adm('POST', '/users/10/ban', { banned: false });
+    assert.equal((await stranger('GET', '/api/me')).status, 200);
+
+    // Журнал действий
+    const log = (await adm('GET', '/log')).data.items.map((r) => r.action);
+    for (const a of ['login', 'remove_request', 'restore_request', 'delete_review', 'reply', 'refund', 'ban', 'unban', 'resolve_complaint']) assert.ok(log.includes(a), a);
+
+    // «Выйти везде» обнуляет все сессии; админа убрали из ADMIN_IDS — доступ пропадает сразу
+    await new Promise((r) => setTimeout(r, 1100));
+    res = await fetch(`${base}/api/admin/logout`, { method: 'POST', headers: { cookie: jar, 'content-type': 'application/json' }, body: '{"all":true}' });
+    assert.match(res.headers.get('set-cookie'), /Max-Age=0/);
+    assert.equal((await adm('GET', '/me')).status, 401);
+    cfg.adminIds = [];
+    assert.equal((await adm('GET', '/me')).status, 401);
+  } finally {
+    server.close();
+  }
+});

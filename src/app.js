@@ -7,6 +7,7 @@ import { CATEGORIES, UNIVERSITIES, UNIVERSITY_GROUPS, SUBJECTS, SUBJECT_GROUPS, 
 import { POINTS, LEGEND, DIAMOND, LEGEND_TOP, LEAGUES, seasonAt, prevSeason, rankByPoints, leagueInfo } from './leagues.js';
 import { AFF_PREFIX, isAffiliateParam, findAffiliateLinks, affiliateTerms, toNano, fromNano, fmtNum, plural, SHARE_TEXT } from './affiliate.js';
 import { rulesList } from './rules.js';
+import { createAdmin } from './admin.js';
 
 const PUBLIC_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../public');
 const MIME = { '.woff2': 'font/woff2', '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.ico': 'image/x-icon' };
@@ -495,6 +496,9 @@ export function createApp({ db, bot, config, log = console }) {
     return { ...t, link: affiliateLinkOf(user.id), share_text: SHARE_TEXT, stats: affiliateStats(user.id), recent };
   };
 
+  // ---------- админка (см. admin.js) ----------
+  const admin = createAdmin({ db, bot, config, getUser, photoOf, log });
+
   // ---------- API ----------
   const routes = [];
   const route = (method, pattern, handler) => {
@@ -787,6 +791,7 @@ export function createApp({ db, bot, config, log = console }) {
   route('POST', '/api/requests/:id/reopen', ({ user, params }) => {
     const r = q('SELECT * FROM requests WHERE id = ?').get(params.id);
     if (!r || r.customer_id !== user.id) throw new HttpError(404, 'Запрос не найден');
+    if (r.moderated) throw new HttpError(403, 'Запрос снят модератором. Если это ошибка, напиши команде');
     q("UPDATE requests SET status = 'open', closed_at = NULL WHERE id = ?").run(r.id);
     return { ok: true };
   });
@@ -981,6 +986,8 @@ export function createApp({ db, bot, config, log = console }) {
   const supportFoot = (user) => `\n\nОтветить: <code>/reply ${user.id} </code>`;
   // true, если сообщение дошло хотя бы до одного админа
   const toSupport = async (user, text, { via = 'из приложения', topic = '' } = {}) => {
+    // Сообщение остаётся во «Входящих» админки, даже если до чата админов не дошло
+    admin.logSupport(user.id, 'in', text, { topic });
     let ok = false;
     for (const admin of config.adminIds) {
       const sent = await bot.safe('sendMessage', { chat_id: admin, parse_mode: 'HTML', link_preview_options: { is_disabled: true }, text: `${supportHead(user, via, topic)}${quote(text, 3000)}${supportFoot(user)}` });
@@ -1274,12 +1281,14 @@ export function createApp({ db, bot, config, log = console }) {
       res.writeHead(404, { 'content-type': 'text/plain; charset=utf-8' });
       return res.end('Not found');
     }
-    if (rel === 'index.html') {
+    if (rel === 'index.html' || rel === 'admin/index.html') {
       // Ссылки на app.js и style.css с хешем содержимого: Telegram держит старые файлы в кэше,
       // и после деплоя люди видели старую версию. Новый хеш = новый адрес = свежий файл.
       const ver = (f) => crypto.createHash('sha1').update(fs.readFileSync(path.join(PUBLIC_DIR, f))).digest('hex').slice(0, 10);
-      const html = fs.readFileSync(file, 'utf8').replace(/(src|href)="(app\.js|style\.css)"/g, (_, a, f) => `${a}="${f}?v=${ver(f)}"`);
-      res.writeHead(200, { 'content-type': MIME['.html'], 'cache-control': 'no-store' });
+      const html = fs.readFileSync(file, 'utf8').replace(/(src|href)="(\/?)((?:admin\/)?(?:app|admin)\.js|(?:admin\/)?(?:style|admin)\.css)"/g, (_, a, slash, f) => `${a}="${slash}${f}?v=${ver(f)}"`);
+      // Админку нельзя встроить в чужую страницу и проиндексировать
+      const adminHeaders = rel.startsWith('admin/') ? { 'x-frame-options': 'DENY', 'x-robots-tag': 'noindex, nofollow', 'referrer-policy': 'no-referrer' } : {};
+      res.writeHead(200, { 'content-type': MIME['.html'], 'cache-control': 'no-store', ...adminHeaders });
       return res.end(html);
     }
     res.writeHead(200, { 'content-type': MIME[path.extname(file)] || 'application/octet-stream', 'cache-control': 'public, max-age=300' });
@@ -1298,7 +1307,12 @@ export function createApp({ db, bot, config, log = console }) {
       }
       const ava = /^\/api\/avatar\/(\d{1,15})$/.exec(url.pathname);
       if (ava && (req.method === 'GET' || req.method === 'HEAD')) return serveAvatar(req, res, Number(ava[1]), url.searchParams);
-      if (!url.pathname.startsWith('/api/')) return serveStatic(res, url.pathname);
+      if (await admin.handle(req, res, url, readBody)) return;
+      if (!url.pathname.startsWith('/api/')) {
+        // Админка: корень поддомена admin.… или путь /admin
+        const adminPage = url.pathname === '/admin' || url.pathname === '/admin/' || (url.pathname === '/' && admin.isAdminHost(req));
+        return serveStatic(res, adminPage ? '/admin/index.html' : url.pathname);
+      }
       const r = routes.find((x) => x.method === req.method && x.re.test(url.pathname));
       if (!r) throw new HttpError(404, 'Не найдено');
       const m = url.pathname.match(r.re);
@@ -1349,5 +1363,5 @@ export function createApp({ db, bot, config, log = console }) {
     return asked;
   }
 
-  return { handleHttp, applyPayment, checkPromotion, tick, refreshProfiles, profilesIdle, webhookSecret, upsertUser, getUser, notify, appButton, webAppButton, trackStart, syncStarTransactions, saveAffiliateLink, affiliateLinkOf, toSupport, supportAllowed, supportHead, supportFoot, metaGet, metaSet };
+  return { handleHttp, applyPayment, checkPromotion, tick, refreshProfiles, profilesIdle, webhookSecret, upsertUser, getUser, notify, appButton, webAppButton, trackStart, syncStarTransactions, saveAffiliateLink, affiliateLinkOf, toSupport, supportAllowed, supportHead, supportFoot, metaGet, metaSet, admin };
 }

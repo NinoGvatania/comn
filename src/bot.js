@@ -9,7 +9,6 @@ import { rulesList } from './rules.js';
 // Картинки бота лежат в public/bot: обложку приветствия Telegram забирает оттуда по ссылке
 const BOT_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../public/bot');
 
-const PRODUCT_TITLES = { placement: 'размещение анкеты', bump: 'поднятие анкеты в топ', request_bump: 'поднятие запроса в топ' };
 const PAID_TITLES = { placement: 'размещение анкеты', bump: 'анкета в топе', request_bump: 'запрос в топе' };
 const num = (n) => Number(n).toLocaleString('ru-RU');
 
@@ -131,6 +130,8 @@ export function createBotHandler({ db, bot, app, config, log = console }) {
     const media = msg.photo || msg.document || msg.video || msg.voice || msg.video_note || msg.audio;
     let ok = false;
     if (media) {
+      const kind = msg.photo ? 'фото' : msg.document ? 'файл' : msg.video || msg.video_note ? 'видео' : msg.voice ? 'голосовое' : 'аудио';
+      app.admin.logSupport(user.id, 'in', `[${kind}]${text ? ' ' + text : ''}`, { topic });
       for (const admin of config.adminIds) {
         await reply(admin, app.supportHead(user, 'из чата с ботом', topic) + app.supportFoot(user));
         ok = !!(await bot.safe('forwardMessage', { chat_id: admin, from_chat_id: msg.chat.id, message_id: msg.message_id })) || ok;
@@ -238,19 +239,28 @@ export function createBotHandler({ db, bot, app, config, log = console }) {
       case '/terms':
         return reply(msg.chat.id, `<b>Правила Comn Course</b>\n\n${rulesList(config).map((t, i) => `${i + 1}. ${escapeHtml(t)}`).join('\n\n')}`);
       // ---- админ ----
+      // Вход в веб-админку: одноразовая ссылка на 10 минут
+      case '/admin': {
+        if (!isAdmin(from)) return onStart(msg);
+        const link = app.admin.loginLink(from);
+        if (!link || !link.startsWith('http')) return reply(msg.chat.id, 'Адрес админки не задан: укажи ADMIN_URL (или WEBAPP_URL) в .env');
+        const https = link.startsWith('https://');
+        return reply(
+          msg.chat.id,
+          `🛠 <b>Админка Comn Course</b>\n\nСсылка для входа работает 10 минут и один раз. После входа браузер запомнит тебя на 30 дней.${https ? '' : `\n\n${escapeHtml(link)}`}`,
+          https ? keyboard([{ text: 'Войти в админку', url: link, style: 'primary' }]) : {},
+        );
+      }
       case '/refund': {
         if (!isAdmin(from)) return;
         const chargeId = args[0];
         const p = chargeId && db.prepare('SELECT * FROM payments WHERE charge_id = ?').get(chargeId);
         if (!p) return reply(msg.chat.id, 'Использование: /refund &lt;charge_id&gt; (список: /payments &lt;user_id&gt;)');
-        if (p.status === 'refunded') return reply(msg.chat.id, 'Уже возвращено');
         try {
-          await bot.call('refundStarPayment', { user_id: p.user_id, telegram_payment_charge_id: chargeId });
-          db.prepare("UPDATE payments SET status = 'refunded' WHERE id = ?").run(p.id);
-          await reply(p.user_id, `↩️ <b>Вернули ${num(p.stars)} ⭐</b>\n\nЗа ${PRODUCT_TITLES[p.product] || escapeHtml(p.product)}. Звёзды уже на твоём балансе в Telegram.`);
+          await app.admin.refundPayment(p, { adminId: from });
           return reply(msg.chat.id, `Возвращено ${p.stars} ⭐ пользователю ${p.user_id}`);
         } catch (e) {
-          return reply(msg.chat.id, `Ошибка возврата: ${escapeHtml(e.message)}`);
+          return reply(msg.chat.id, e.message === 'Уже возвращено' ? 'Уже возвращено' : `Ошибка возврата: ${escapeHtml(e.message)}`);
         }
       }
       case '/payments': {
@@ -266,7 +276,7 @@ export function createBotHandler({ db, bot, app, config, log = console }) {
         const uid = Number(args[0]);
         const text = msg.text.trim().replace(/^\S+\s+\S+\s*/, '');
         if (!uid || !text) return reply(msg.chat.id, 'Использование: /reply &lt;user_id&gt; текст ответа');
-        const ok = await reply(uid, `💬 <b>Ответ команды Comn Course</b>\n\n${escapeHtml(text)}\n\n<i>Чтобы ответить, просто напиши сюда.</i>`);
+        const ok = await app.admin.sendReply(uid, text, { adminId: from });
         return reply(msg.chat.id, ok ? `Ответ отправлен пользователю ${uid}` : `Не получилось: пользователь ${uid} не открывал бота или заблокировал его`);
       }
       // Поставить боту аватарку из репозитория (public/bot/avatar.jpg). Описание, картинку над ним
@@ -286,8 +296,12 @@ export function createBotHandler({ db, bot, app, config, log = console }) {
         if (!isAdmin(from)) return;
         const uid = Number(args[0]);
         if (!uid) return reply(msg.chat.id, `Использование: ${cmd} &lt;user_id&gt;`);
-        db.prepare('UPDATE users SET is_banned = ? WHERE id = ?').run(cmd === '/ban' ? 1 : 0, uid);
-        if (cmd === '/ban') db.prepare("UPDATE requests SET status = 'closed' WHERE customer_id = ? AND status = 'open'").run(uid);
+        if (cmd === '/ban' && isAdmin(uid)) return reply(msg.chat.id, 'Админа заблокировать нельзя');
+        try {
+          app.admin.setBanned(uid, cmd === '/ban', { adminId: from, reason: args.slice(1).join(' ') });
+        } catch (e) {
+          return reply(msg.chat.id, escapeHtml(e.message));
+        }
         return reply(msg.chat.id, cmd === '/ban' ? `Пользователь ${uid} заблокирован` : `Пользователь ${uid} разблокирован`);
       }
       case '/stats': {
