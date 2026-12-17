@@ -9,7 +9,7 @@ import { AFF_PREFIX, isAffiliateParam, findAffiliateLinks, affiliateTerms, toNan
 import { rulesList } from './rules.js';
 
 const PUBLIC_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../public');
-const MIME = { '.woff2': 'font/woff2', '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon' };
+const MIME = { '.woff2': 'font/woff2', '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.ico': 'image/x-icon' };
 
 const now = () => Math.floor(Date.now() / 1000);
 const DAY = 86400;
@@ -29,7 +29,6 @@ const starsLine = (n) => '★'.repeat(n) + '☆'.repeat(5 - n);
 const ratingText = (r) => (r?.count ? `★ ${r.avg.toFixed(1).replace('.', ',')} · ${r.count} ${plural(r.count, 'отзыв', 'отзыва', 'отзывов')}` : '');
 // Срок раньше сохранялся со словом «сегодня» или «завтра»: назавтра оно уже неверно
 const cleanDeadline = (d) => String(d || '').replace(/^(сегодня|завтра),\s*/i, '');
-const capital = (t) => (t ? t[0].toUpperCase() + t.slice(1) : t);
 
 class HttpError extends Error {
   constructor(status, message) {
@@ -597,8 +596,8 @@ export function createApp({ db, bot, config, log = console }) {
          AND EXISTS (SELECT 1 FROM json_each(p.subjects) WHERE value = ?)
          AND (? = '' OR p.university = ?)
        ORDER BY (CASE WHEN p.bumped_until > CAST(strftime('%s','now') AS INTEGER) THEN p.bump_stars ELSE 0 END) DESC, p.bumped_until DESC LIMIT 50`).all(user.id, subject, university, university);
-    const terms = [budget ? `бюджет до ${money(budget)} ₽` : 'бюджет договорной', deadline ? `срок: ${escapeHtml(cleanDeadline(deadline))}` : ''].filter(Boolean).join(' · ');
-    const text = `🆕 <b>Новый запрос по твоему предмету</b>\n\n<b>${escapeHtml(title)}</b>\n${[subject, workType, university].filter(Boolean).map(escapeHtml).join(' · ')}\n${capital(terms)}${quote(description, 220)}`;
+    const terms = [budget ? `Бюджет: до ${money(budget)} ₽` : 'Цена договорная', deadline ? `срок: ${escapeHtml(cleanDeadline(deadline))}` : ''].filter(Boolean).join(' · ');
+    const text = `🆕 <b>Новый запрос по твоему предмету</b>\n\n<b>${escapeHtml(title)}</b>\n${[subject, workType, university].filter(Boolean).map(escapeHtml).join(' · ')}\n${terms}${quote(description, 220)}`;
     for (const tgt of targets) notify(tgt.user_id, text, [appButton('Посмотреть и откликнуться', `request/${id}`)]);
     return { id: Number(id) };
   });
@@ -647,7 +646,7 @@ export function createApp({ db, bot, config, log = console }) {
       const reviewed = q("SELECT 1 FROM reviews WHERE author_id = ? AND target_id = ? AND role = 'customer'").get(chosen, user.id);
       notify(
         chosen,
-        `🤝 <b>Тебя выбрали исполнителем</b>\n\nЗапрос «${escapeHtml(r.title)}» закрыт. Заказчик: ${mention(user)}.${reviewed ? '' : '\n\nОцени, как всё прошло: отзыв о заказчике увидят другие исполнители.'}`,
+        `🤝 <b>Тебя выбрали исполнителем</b>\n\nЗапрос «${escapeHtml(r.title)}» закрыт. Заказчик: ${mention(user)}.${reviewed ? '' : '\n\nКогда закончите работу, оцени заказчика: отзыв увидят другие исполнители.'}`,
         [reviewed ? appButton('Профиль заказчика', `user/${user.id}`) : appButton('Оценить заказчика', `user/${user.id}/review/customer`)],
       );
     }
@@ -762,7 +761,7 @@ export function createApp({ db, bot, config, log = console }) {
     let reachable = true;
     if (!target.username) {
       reachable = await notifyWithChat(user.id, target,
-        `✉️ <b>Открой чат</b>\n\nНажми «Написать», чтобы начать разговор с ${mention(target)}.`,
+        `✉️ <b>Открой чат</b>\n\n${mention(target)} уже знает, что ты хочешь связаться. Нажми «Написать», чтобы открыть личный чат.`,
         `🔒 <b>Чат отсюда не открыть</b>\n\nУ ${name(target)} скрыт профиль в настройках приватности Telegram и нет юзернейма. Бот уже передал, что ты хочешь связаться: жди сообщение в личке.`,
         profile(target));
     }
@@ -1206,7 +1205,7 @@ export function createApp({ db, bot, config, log = console }) {
         if (q('SELECT 1 FROM reviews WHERE author_id = ? AND target_id = ? AND role = ?').get(me.id, other.id, side)) continue;
         notify(
           me.id,
-          `⭐ <b>Как всё прошло с ${linkName(other)}?</b>\n\nВы связались ${about}. Если поработали вместе, оцени ${side === 'executor' ? 'исполнителя' : 'заказчика'}: это полминуты, а другим студентам будет проще выбирать.`,
+          `⭐ <b>Как всё прошло?</b>\n\nВы связались ${about}. ${side === 'executor' ? 'Исполнитель' : 'Заказчик'}: ${mention(other)}.\n\nЕсли поработали вместе, поставь оценку: это полминуты, а другим студентам будет проще выбирать.`,
           [appButton(side === 'executor' ? 'Оценить исполнителя' : 'Оценить заказчика', `user/${other.id}/review/${side}`)],
         );
         asked++;

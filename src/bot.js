@@ -92,22 +92,23 @@ export function createBotHandler({ db, bot, app, config, log = console }) {
     const key = `welcome_photo_${welcomeVer}`;
     return { key, photo: app.metaGet(key) || `${config.webappUrl}/bot/welcome.png?v=${welcomeVer}` };
   };
+  // text(cover): на обложке уже написано, что такое Comn Course, поэтому подпись под ней короче
   async function sendWelcome(chatId, text, markup) {
     const w = welcomePhoto();
     if (w) {
-      const res = await bot.safe('sendPhoto', { chat_id: chatId, photo: w.photo, caption: text, parse_mode: 'HTML', ...markup });
+      const res = await bot.safe('sendPhoto', { chat_id: chatId, photo: w.photo, caption: text(true), parse_mode: 'HTML', ...markup });
       const fileId = res?.photo?.at?.(-1)?.file_id;
       if (fileId && fileId !== w.photo) app.metaSet(w.key, fileId);
       if (res) return res;
     }
-    return reply(chatId, text, markup);
+    return reply(chatId, text(false), markup);
   }
 
   async function onStart(msg) {
     const aff = affiliateTerms(config);
     const name = escapeHtml((msg.from.first_name || '').trim());
-    const text = [
-      `<b>Привет${name ? ', ' + name : ''}!</b> Это Comn Course: студенты помогают студентам.`,
+    const text = (cover) => [
+      `<b>Привет${name ? ', ' + name : ''}!</b>${cover ? '' : ' Это Comn Course: студенты помогают студентам.'}`,
       '',
       '<b>Нужна помощь с учёбой?</b>',
       'Опиши задачу, и откликнутся те, кто уже сдал этот предмет в твоём вузе.',

@@ -1002,7 +1002,7 @@ async function renderRequest([, id], alive) {
                 (x) => `<div class="card">
           <div class="ex-head tap" data-href="user/${x.executor.id}">${listAvatar(x.executor, x.executor.league)}<div class="grow"><div class="ex-name">${esc(x.executor.name)}</div><div class="ex-meta">${leagueTag(x.executor.league)}${ratingLine(x.executor.rating, '')}</div>${x.executor.profile?.university ? `<div class="sub ellipsis" style="margin-top:3px">${esc(x.executor.profile.university)}</div>` : ''}</div>${x.price ? `<b style="white-space:nowrap">${fmtNum(x.price)} ₽</b>` : ''}</div>
           <div style="white-space:pre-wrap;margin:10px 0">${esc(x.message)}</div>${x.updated_at ? `<div class="sub" style="margin:-4px 0 10px">изменён ${ago(x.updated_at)}</div>` : ''}
-          <div class="row"><button class="btn small grow" data-contact="${x.executor.id}">${ICON.send}Написать в Telegram</button><button class="btn small soft" data-href="user/${x.executor.id}">Профиль</button></div>
+          <div class="row"><button class="btn small grow" data-contact="${x.executor.id}">${ICON.send}Написать<span class="hide-xs">&nbsp;в Telegram</span></button><button class="btn small soft" data-href="user/${x.executor.id}">Профиль</button></div>
           ${data.chosen_executor_id === x.executor.id ? '<div class="badge ok" style="margin-top:8px">Выбран исполнителем</div>' : ''}
         </div>`,
               )
@@ -1572,7 +1572,7 @@ async function renderPayments(_, alive) {
   const names = { placement: 'Размещение анкеты', bump: 'Анкета в топе', request_bump: 'Запрос в топе' };
   $app.innerHTML = `<h1>История оплат</h1>${
     items.length
-      ? `<div class="menu">${items.map((p) => `<div class="row between" style="padding:12px 14px"><div><div>${names[p.product] || esc(p.product)}</div><div class="sub">${fmtDateTime(p.created_at)}${p.status === 'refunded' ? ' · звёзды вернули' : ''}</div></div><b class="${p.status === 'refunded' ? 'muted' : ''}">${p.status === 'refunded' ? '<s>' : ''}−${fmtNum(p.stars)} ⭐${p.status === 'refunded' ? '</s>' : ''}</b></div>`).join('')}</div>`
+      ? `<div class="menu">${items.map((p) => `<div class="row between" style="padding:12px 14px;gap:12px"><div><div>${names[p.product] || esc(p.product)}</div><div class="sub">${fmtDateTime(p.created_at)}${p.status === 'refunded' ? ' · звёзды вернули' : ''}</div></div><b class="nowrap${p.status === 'refunded' ? ' muted' : ''}">${p.status === 'refunded' ? '<s>' : ''}−${fmtNum(p.stars)} ⭐${p.status === 'refunded' ? '</s>' : ''}</b></div>`).join('')}</div>`
       : emptyState({ icon: 'star', title: 'Оплат пока не было', text: 'Пользоваться Comn Course можно бесплатно. Звёзды нужны только для продвижения в топ.' })
   }<div class="card help-card"><div class="grow"><b>Оплата прошла, а продвижение не включилось?</b><div class="sub">Напиши нам, и мы вернём звёзды.</div></div><button class="btn small soft" data-support>Написать</button></div>`;
   $app.querySelector('[data-support]').addEventListener('click', () => supportSheet('payment'));

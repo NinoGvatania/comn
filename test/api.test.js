@@ -14,7 +14,7 @@ const config = {
 };
 
 // stars: транзакции бота для getStarTransactions (массив в том порядке, в каком их отдаёт Telegram)
-function setup({ cfg = config, stars = null, rejectSafe, chats = {}, me = null } = {}) {
+function setup({ cfg = config, stars = null, rejectSafe, chats = {}, me = null, answers = {} } = {}) {
   const db = openDb(':memory:');
   const sent = [];
   const bot = {
@@ -28,7 +28,8 @@ function setup({ cfg = config, stars = null, rejectSafe, chats = {}, me = null }
       sent.push({ method, body });
       if (method === 'getChat') return chats[body.chat_id] || true;
       if (method === 'getMe' && me) return me;
-      return rejectSafe?.(method, body) ? null : true;
+      if (rejectSafe?.(method, body)) return null;
+      return answers[method] ?? true;
     },
     async upload(method, fields, files) {
       sent.push({ method, body: fields, files: Object.keys(files) });
@@ -257,9 +258,9 @@ test('полный сценарий: запрос → отклик → конт�
     db.prepare('INSERT INTO contacts (from_user, to_user, created_at) VALUES (50, 20, 0)').run();
     assert.equal(app.tick(), 2, 'напоминание получают оба');
     const ask = (id) => sent.find((s) => s.method === 'sendMessage' && s.body.chat_id === id).body;
-    assert.match(ask(50).text, /оцени исполнителя/);
+    assert.match(ask(50).text, /Как всё прошло\?<\/b>\n\nВы связались через Comn Course\. Исполнитель: <a href="tg:\/\/user\?id=20">Петя<\/a>\./);
     assert.equal(appUrl(ask(50)), 'https://app.example/#user/20/review/executor', 'кнопка сразу открывает отзыв об исполнителе');
-    assert.match(ask(20).text, /оцени заказчика/);
+    assert.match(ask(20).text, /Заказчик: /);
     assert.equal(appUrl(ask(20)), 'https://app.example/#user/50/review/customer', 'исполнителю кнопка на отзыв о заказчике');
     assert.equal(app.tick(), 0, 'второй раз не спрашиваем');
     // Кто свою оценку уже поставил, того не беспокоим
@@ -389,6 +390,10 @@ test('статика отдаётся, выход за пределы public з�
     assert.match(html, /href="style\.css\?v=[0-9a-f]{10}"/);
     res = await fetch(`http://127.0.0.1:${port}/..%2fsrc%2fconfig.js`);
     assert.equal(res.status, 404);
+    // Обложку приветствия Telegram забирает по ссылке с хешем
+    res = await fetch(`http://127.0.0.1:${port}/bot/welcome.png?v=0123456789`);
+    assert.equal(res.status, 200);
+    assert.equal(res.headers.get('content-type'), 'image/png');
   } finally {
     server.close();
   }
@@ -702,7 +707,10 @@ test('партнёрская программа: ссылка, приглашё�
     assert.equal(db.prepare('SELECT referrer_id FROM users WHERE id = 200').get().referrer_id, 100);
     assert.ok(sent.some((s) => s.body?.chat_id === 100 && /пришёл новый человек/.test(s.body.text)), 'партнёру сообщили о новом приглашённом');
     const hello = sent.find((s) => s.body?.chat_id === 200);
-    assert.match(textOf(hello), /Привет, U200!<\/b> Это Comn Course/, 'новичок получил приветствие');
+    assert.equal(hello.method, 'sendPhoto', 'приветствие с обложкой');
+    assert.match(hello.body.photo, /^https:\/\/app\.example\/bot\/welcome\.png\?v=[0-9a-f]{10}$/);
+    assert.match(hello.body.caption, /^<b>Привет, U200!<\/b>\n\n<b>Нужна помощь с учёбой\?<\/b>/, 'название уже на обложке, подпись начинается с дела');
+    assert.ok(hello.body.caption.length < 1024, 'подпись к картинке не длиннее лимита Telegram');
     assert.equal(appUrl(hello.body), 'https://app.example/', 'главная кнопка открывает приложение');
     assert.equal(hello.body.reply_markup.inline_keyboard[1][0].text, 'Звёзды за друзей: 20%');
     // Уже знакомый боту пользователь по ссылке приглашённым не становится
@@ -886,7 +894,7 @@ test('партнёрская ссылка сохраняется сама: из 
     assert.equal(sent.length, 0);
     // Стикер вместо слов: показываем, с чего начать
     await botHandler.handleUpdate({ update_id: 84, message: { message_id: 84, chat: { id: 102, type: 'private' }, from: { id: 102, first_name: 'В' }, sticker: { file_id: 's' } } });
-    assert.match(textOf(sent.find((s) => s.body?.chat_id === 102)), /студенты помогают студентам/);
+    assert.match(textOf(sent.find((s) => s.body?.chat_id === 102)), /Нужна помощь с учёбой/);
 
     // Партнёр 103 ссылку не сохранял. По ней пришёл 200 и поднял анкету: Telegram показал партнёра,
     // и бот сам сохранил 103 его ссылку. 104 ещё не открывал бота: ссылка появится, когда откроет
@@ -971,7 +979,7 @@ test('партнёрская программа выключена: раздел
     assert.match(sent[0].body.text, /пока не запущена/);
     sent.length = 0;
     await botHandler.handleUpdate(msgFrom(1, '/start'));
-    assert.match(textOf(sent[0]), /Comn Course/);
+    assert.match(textOf(sent[0]), /Нужна помощь с учёбой/);
     assert.doesNotMatch(JSON.stringify(sent[0].body), /earn|Звёзды за друзей/);
     sent.length = 0;
     await botHandler.handleUpdate(msgFrom(1, '/terms'));
@@ -1077,5 +1085,38 @@ test('сообщение команде из приложения, правил�
   } finally {
     server.close();
     down.server.close();
+  }
+});
+
+test('приветствие: обложка по ссылке, потом по file_id; без картинки уходит текстом; /avatar ставит аватарку', async () => {
+  const withId = await setup({ answers: { sendPhoto: { message_id: 1, photo: [{ file_id: 'small' }, { file_id: 'BIG' }] } } });
+  const noPhoto = await setup({ rejectSafe: (m) => m === 'sendPhoto' });
+  try {
+    // Первый раз Telegram забирает картинку по ссылке, дальше шлём её по file_id
+    await withId.botHandler.handleUpdate(msgFrom(1, '/start'));
+    await withId.botHandler.handleUpdate(msgFrom(2, '/start'));
+    const photos = withId.sent.filter((s) => s.method === 'sendPhoto').map((s) => s.body.photo);
+    assert.match(photos[0], /^https:\/\/app\.example\/bot\/welcome\.png\?v=/);
+    assert.equal(photos[1], 'BIG');
+    assert.ok(!withId.sent.some((s) => s.method === 'sendMessage'), 'второго сообщения с тем же текстом нет');
+
+    // Картинка не отправилась: приветствие всё равно приходит, текстом и с названием
+    await noPhoto.botHandler.handleUpdate(msgFrom(1, '/start'));
+    const plain = noPhoto.sent.find((s) => s.method === 'sendMessage').body;
+    assert.match(plain.text, /^<b>Привет, U1!<\/b> Это Comn Course: студенты помогают студентам\./);
+    assert.equal(appUrl(plain), 'https://app.example/');
+
+    // Аватарку бота ставит админ, из файла в репозитории
+    withId.sent.length = 0;
+    await withId.botHandler.handleUpdate(msgFrom(1, '/avatar'));
+    assert.ok(!withId.sent.some((s) => s.method === 'setMyProfilePhoto'), 'не админу команда недоступна');
+    await withId.botHandler.handleUpdate(msgFrom(999, '/avatar'));
+    const up = withId.sent.find((s) => s.method === 'setMyProfilePhoto');
+    assert.deepEqual(up.body, { photo: { type: 'static', photo: 'attach://avatar' } });
+    assert.deepEqual(up.files, ['avatar']);
+    assert.match(withId.sent.at(-1).body.text, /Аватарка бота обновлена/);
+  } finally {
+    withId.server.close();
+    noPhoto.server.close();
   }
 });
