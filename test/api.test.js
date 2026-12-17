@@ -109,6 +109,12 @@ test('полный сценарий: запрос → отклик → конт�
     assert.deepEqual(r.data.items.map((x) => x.user.id), [20]);
     r = await customer('GET', '/api/executors?university=' + encodeURIComponent('МФТИ'));
     assert.deepEqual(r.data.items.map((x) => x.user.id), [30]);
+    assert.equal(r.data.pinned, null, 'у заказчика без анкеты закрепа нет');
+    r = await exec('GET', '/api/executors');
+    assert.deepEqual(r.data.items.map((x) => x.user.id), [30], 'себя в общем списке нет');
+    assert.equal(r.data.pinned.user.id, 20, 'своя анкета закреплена наверху');
+    r = await exec('GET', '/api/executors?university=' + encodeURIComponent('МФТИ'));
+    assert.equal(r.data.pinned.user.id, 20, 'и не пропадает из-за фильтров');
 
     // Запрос: уходит пуш исполнителю ВШЭ по матану
     sent.length = 0;
@@ -129,8 +135,11 @@ test('полный сценарий: запрос → отклик → конт�
     r = await exec('GET', '/api/requests?scope=feed&university=' + encodeURIComponent('НИУ ВШЭ'));
     assert.equal(r.data.items.length, 1);
     r = await customer('GET', '/api/requests?scope=feed');
-    assert.equal(r.data.items.length, 1, 'свой запрос виден в ленте');
-    assert.equal(r.data.items[0].is_mine, true, 'с пометкой «ваш запрос»');
+    assert.equal(r.data.items.length, 0, 'свой запрос не смешан с чужими');
+    assert.deepEqual(r.data.pinned.map((x) => [x.id, x.is_mine]), [[reqId, true]], 'он закреплён наверху ленты');
+    r = await customer('GET', '/api/requests?scope=feed&university=' + encodeURIComponent('МФТИ'));
+    assert.equal(r.data.pinned.length, 1, 'закреп не зависит от фильтров');
+    assert.equal((await exec('GET', '/api/requests?scope=feed')).data.pinned.length, 0, 'у исполнителя своих запросов нет');
     r = await exec('GET', '/api/requests?scope=feed&q=' + encodeURIComponent('билеты'));
     assert.equal(r.data.items.length, 1, 'поиск по запросам находит по названию');
     r = await exec('GET', '/api/requests?scope=feed&q=' + encodeURIComponent('химия'));
@@ -450,7 +459,7 @@ test('редактирование запроса и отклика, избра�
     assert.equal((await exec('POST', '/api/favorites/executor/20')).status, 200, 'себя тоже можно');
     assert.equal((await customer('GET', `/api/requests/${id}`)).data.is_favorite, true, 'владелец видит сердечко');
     assert.equal((await customer('GET', '/api/requests?scope=mine')).data.items[0].is_favorite, true);
-    assert.equal((await customer('GET', '/api/requests?scope=feed')).data.items.find((x) => x.id === id).is_favorite, true);
+    assert.equal((await customer('GET', '/api/requests?scope=feed')).data.pinned.find((x) => x.id === id).is_favorite, true);
     assert.equal((await exec('GET', '/api/users/20')).data.is_favorite, true);
     assert.equal((await exec('DELETE', '/api/favorites/executor/20')).status, 200);
 
@@ -767,9 +776,16 @@ test('новые отклики: видны автору запроса до п�
     await ex2('POST', `/api/requests/${reqId}/responses`, { message: 'И я' });
     assert.deepEqual(await fresh(), [2, 2]);
     // В ленте у своего запроса тоже видно, у чужого нет
-    const feedItem = async (who) => (await who('GET', '/api/requests')).data.items.find((x) => x.id === reqId);
+    const feedItem = async (who) => {
+      const { items, pinned } = (await who('GET', '/api/requests')).data;
+      return [...items, ...pinned].find((x) => x.id === reqId);
+    };
     assert.equal((await feedItem(cust)).responses_new, 2);
     assert.equal((await feedItem(ex1)).responses_new, undefined);
+    // «Мои» → отклики на мои запросы: свежие сверху, новые помечены, чужим не видны
+    const incoming = async () => (await cust('GET', '/api/responses/incoming')).data.items.map((x) => [x.executor.id, x.is_new, x.request.id]);
+    assert.deepEqual(await incoming(), [[52, true, reqId], [51, true, reqId]]);
+    assert.equal((await ex1('GET', '/api/responses/incoming')).data.items.length, 0);
 
     // Автор открыл запрос: оба отклика помечены новыми, дальше уже нет
     let r = await cust('GET', `/api/requests/${reqId}`);
@@ -777,6 +793,7 @@ test('новые отклики: видны автору запроса до п�
     assert.deepEqual(await fresh(), [0, 0]);
     r = await cust('GET', `/api/requests/${reqId}`);
     assert.deepEqual(r.data.responses.map((x) => x.is_new), [false, false]);
+    assert.deepEqual(await incoming(), [[52, false, reqId], [51, false, reqId]], 'открыл запрос: во входящих тоже просмотрены');
     // Исполнитель, открыв чужой запрос, ничего не сбрасывает
     await ex3('POST', `/api/requests/${reqId}/responses`, { message: 'Тоже могу' });
     await ex1('GET', `/api/requests/${reqId}`);
@@ -784,6 +801,7 @@ test('новые отклики: видны автору запроса до п�
     // Отклик заблокированного не считается
     db.prepare('UPDATE users SET is_banned = 1 WHERE id = 53').run();
     assert.deepEqual(await fresh(), [0, 0]);
+    assert.deepEqual((await incoming()).map(([id]) => id), [52, 51], 'и во входящих его нет');
   } finally {
     server.close();
   }
@@ -1272,6 +1290,7 @@ test('исполнитель может скрыть анкету из ката�
     assert.equal(r.data.executor.is_hidden, true);
     assert.equal((await exec('GET', '/api/me')).data.executor.is_hidden, true);
     assert.equal((await customer('GET', '/api/executors')).data.items.length, 0, 'нет в каталоге');
+    assert.equal((await exec('GET', '/api/executors')).data.pinned.executor.is_hidden, true, 'а себе видна наверху с пометкой');
     assert.equal((await customer('GET', '/api/favorites')).data.executors.length, 0, 'нет в чужом избранном');
     assert.equal((await exec('POST', '/api/invoice', { product: 'bump', stars: 50 })).status, 400, 'скрытую не поднять');
 

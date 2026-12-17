@@ -582,11 +582,12 @@ export function createApp({ db, bot, config, log = console }) {
     return { executor: executorRow(getExecutor(user.id)) };
   });
 
-  // Каталог исполнителей
+  // Каталог исполнителей. Своя анкета не смешивается с остальными: она закреплена наверху отдельно (pinned),
+  // без фильтров и даже скрытая, чтобы исполнитель всегда мог открыть её из каталога
   route('GET', '/api/executors', ({ user, query }) => {
     const t = now();
-    const where = ['u.is_banned = 0', 'p.is_hidden = 0'];
-    const args = [];
+    const where = ['u.is_banned = 0', 'p.is_hidden = 0', 'p.user_id != ?'];
+    const args = [user.id];
     if (query.university) (where.push('p.university = ?'), args.push(query.university));
     if (query.subject) (where.push('EXISTS (SELECT 1 FROM json_each(p.subjects) WHERE value = ?)'), args.push(query.subject));
     if (query.work_type) (where.push('EXISTS (SELECT 1 FROM json_each(p.work_types) WHERE value = ?)'), args.push(query.work_type));
@@ -597,25 +598,26 @@ export function createApp({ db, bot, config, log = console }) {
     }
     const minRating = Number(query.min_rating) || 0;
     const favs = favSet(user.id, 'executor');
-    const rows = q(`
-      SELECT u.*, p.*, p.user_id AS uid, p.created_at AS p_created_at,
+    const SELECT = `SELECT u.*, p.*, p.user_id AS uid, p.created_at AS p_created_at,
         (SELECT AVG(rating) FROM reviews r WHERE r.target_id = p.user_id AND r.role = 'executor') AS avg_rating,
         (SELECT COUNT(*) FROM reviews r WHERE r.target_id = p.user_id AND r.role = 'executor') AS reviews_count
-      FROM executor_profiles p JOIN users u ON u.id = p.user_id
+      FROM executor_profiles p JOIN users u ON u.id = p.user_id`;
+    const card = (r) => ({
+      user: publicUser({ ...r, id: r.uid }),
+      executor: executorRow(r, t),
+      rating: { avg: r.avg_rating ? Math.round(r.avg_rating * 10) / 10 : null, count: r.reviews_count },
+      league: leagueOf(r.uid, { ...r, user_id: r.uid, created_at: r.p_created_at }),
+      is_favorite: favs.has(r.uid),
+    });
+    const rows = q(`${SELECT}
       WHERE ${where.join(' AND ')}
       ORDER BY (CASE WHEN p.bumped_until > ${t} THEN p.bump_stars ELSE 0 END) DESC, (p.bumped_until > ${t}) DESC, ${query.university ? '' : `(p.university = ${user.university ? '?' : "''"}) DESC,`}
         COALESCE(avg_rating, 0) DESC, reviews_count DESC, p.updated_at DESC
       LIMIT 100`).all(...args, ...(query.university || !user.university ? [] : [user.university]));
+    const mine = q(`${SELECT} WHERE p.user_id = ?`).get(user.id);
     return {
-      items: rows
-        .filter((r) => !minRating || (r.avg_rating || 0) >= minRating)
-        .map((r) => ({
-          user: publicUser({ ...r, id: r.uid }),
-          executor: executorRow(r, t),
-          rating: { avg: r.avg_rating ? Math.round(r.avg_rating * 10) / 10 : null, count: r.reviews_count },
-          league: leagueOf(r.uid, { ...r, user_id: r.uid, created_at: r.p_created_at }),
-          is_favorite: favs.has(r.uid),
-        })),
+      items: rows.filter((r) => !minRating || (r.avg_rating || 0) >= minRating).map(card),
+      pinned: mine ? card(mine) : null,
     };
   });
 
@@ -700,9 +702,10 @@ export function createApp({ db, bot, config, log = console }) {
         items: q(`${REQ_SELECT} JOIN responses me ON me.request_id = rq.id AND me.executor_id = ? ORDER BY me.created_at DESC LIMIT 100`).all(user.id).map(withFav),
       };
     }
-    // Свои запросы тоже видны в ленте, с пометкой is_mine
-    const where = ["rq.status = 'open'", 'u.is_banned = 0'];
-    const args = [];
+    // Свои открытые запросы в общий список не попадают: они закреплены наверху ленты отдельно (pinned),
+    // без фильтров и поиска, с пометкой is_mine
+    const where = ["rq.status = 'open'", 'u.is_banned = 0', 'rq.customer_id != ?'];
+    const args = [user.id];
     for (const k of ['university', 'subject', 'category', 'work_type']) {
       if (query[k]) (where.push(`rq.${k} = ?`), args.push(String(query[k])));
     }
@@ -720,8 +723,29 @@ export function createApp({ db, bot, config, log = console }) {
       ORDER BY (CASE WHEN rq.bumped_until > ${now()} THEN rq.bump_stars ELSE 0 END) DESC, (rq.bumped_until > ${now()}) DESC,
         rq.created_at + ${CUSTOMER_BOOST_SQL} DESC, rq.id DESC LIMIT 100`).all(...args);
     const mineResp = new Set(q('SELECT request_id FROM responses WHERE executor_id = ?').all(user.id).map((r) => r.request_id));
-    return { items: rows.map((r) => (r.customer_id === user.id ? { ...withNew(r, withFav(r)), is_mine: true } : { ...withFav(r), i_responded: mineResp.has(r.id) })) };
+    const pinned = q(`${REQ_SELECT} WHERE rq.customer_id = ? AND rq.status = 'open' ORDER BY rq.created_at DESC LIMIT 20`).all(user.id);
+    return {
+      items: rows.map((r) => ({ ...withFav(r), i_responded: mineResp.has(r.id) })),
+      pinned: pinned.map((r) => ({ ...withNew(r, withFav(r)), is_mine: true })),
+    };
   });
+
+  // «Мои» → отклики на мои запросы: свежие сверху. Новый, пока автор не открыл запрос; от заблокированных не показываем
+  route('GET', '/api/responses/incoming', ({ user }) => ({
+    items: q(`SELECT r.id, r.message, r.price, r.created_at, r.updated_at, r.executor_id,
+          rq.id AS rid, rq.title, rq.subject, rq.status, rq.responses_seen_id, rq.chosen_executor_id,
+          u.first_name, u.last_name, u.username, u.photo_url
+        FROM responses r JOIN requests rq ON rq.id = r.request_id JOIN users u ON u.id = r.executor_id
+        WHERE rq.customer_id = ? AND u.is_banned = 0 ORDER BY r.created_at DESC, r.id DESC LIMIT 100`)
+      .all(user.id)
+      .map((x) => ({
+        id: x.id, message: x.message, price: x.price, created_at: x.created_at, updated_at: x.updated_at || null,
+        is_new: x.id > x.responses_seen_id,
+        is_chosen: x.chosen_executor_id === x.executor_id,
+        request: { id: x.rid, title: x.title, subject: x.subject, status: x.status },
+        executor: { ...publicUser({ ...x, id: x.executor_id }), rating: ratingOf(x.executor_id, 'executor'), league: leagueOf(x.executor_id) },
+      })),
+  }));
 
   const requestFields = (body) => {
     const category = str(body.category, 20, 'Категория', { required: true });
