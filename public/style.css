@@ -92,8 +92,8 @@ svg { flex: none; }
 
 h1 { font: 400 28px/1.1 var(--display); margin: 10px 2px 18px; letter-spacing: -.01em; }
 h2 { font: 400 17px/1.2 var(--display); margin: 28px 2px 12px; }
-/* счётчик рядом с заголовком раздела: «Отклики 3» */
-h2 .n { margin-left: 8px; font: 600 14px/1 var(--body); color: var(--hint); }
+/* счётчик рядом с заголовком раздела, «Отклики 3»: шрифт и размер заголовка, отличается только цветом */
+h2 .n { margin-left: 8px; font: inherit; color: var(--hint); }
 .sub { color: var(--hint); font-size: 13.5px; }
 .muted { color: var(--hint); }
 .row { display: flex; align-items: center; gap: 10px; }
@@ -569,8 +569,9 @@ html.typing .tabbar, html.typing .fab { display: none; }
 .earn-card-text { margin-top: 8px; font-size: 14px; line-height: 1.35; max-width: calc(100% - 92px); }
 .earn-card-foot { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
 .earn-card .btn { background: var(--c-ink); color: #fff; }
-/* что ссылка уже принесла: белая метка с контуром, как на афише приветствия */
-.earn-card-stat { display: inline-flex; border-radius: 999px; overflow: hidden; background: #fff; border: 2px solid var(--c-ink); font: 400 12px/1 var(--display); white-space: nowrap; }
+/* что ссылка уже принесла: белая метка с контуром, как на афише приветствия.
+   Метка прижата вправо: её край стоит на одной вертикали с правым краем звезды «20%» (12px от рамки) */
+.earn-card-stat { display: inline-flex; margin-left: auto; margin-right: -6px; border-radius: 999px; overflow: hidden; background: #fff; border: 2px solid var(--c-ink); font: 400 12px/1 var(--display); white-space: nowrap; }
 .earn-card-stat span { padding: 8px 11px; }
 .earn-card-stat span + span { border-left: 2px solid var(--c-ink); }
 /* на узком экране кнопка и метка должны остаться в одной строке */
@@ -592,4 +593,9 @@ html.typing .tabbar, html.typing .fab { display: none; }
   .lc-top { font-size: 11.5px; gap: 6px; }
   .lc-top .lbl { letter-spacing: .03em; font-size: 10.5px; }
   .earn-ex { font-size: 10px; padding: 8px 10px; white-space: nowrap; }
+  /* кнопка и метка с начислениями остаются в одной строке и на 320 px */
+  .earn-card-foot.has-stat { gap: 6px; }
+  .earn-card-foot.has-stat .btn.small { padding-inline: 11px; }
+  .earn-card-stat { font-size: 11px; }
+  .earn-card-stat span { padding: 8px; }
 }

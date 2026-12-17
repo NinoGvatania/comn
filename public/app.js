@@ -756,14 +756,18 @@ const reqFacts = (r) =>
     .map(([ic, v]) => `<span>${ic}<span>${esc(v)}</span></span>`)
     .join('');
 const responsesWord = (n) => `${n} ${plural(n, 'отклик', 'отклика', 'откликов')}`;
+// Отклики в нижней строке карточки: число жирным, а пока их нет, спокойная подпись
+const responsesMark = (n) => (n ? `<b class="price">${responsesWord(n)}</b>` : '<span class="sub nowrap">нет откликов</span>');
+// В нижней строке карточки всегда два элемента: кто слева и одно значение справа.
+// У своего запроса имя не нужно, на его месте стоит метка «Твой запрос»
 const requestCard = (r, { showCustomer = true } = {}) => `
   <div class="card tap req-card" data-href="request/${r.id}">
     <div class="row between req-top"><span class="ellipsis">${esc(r.subject || reqKind(r))}</span><span class="row" style="gap:6px;flex:none">${r.is_bumped && r.status === 'open' ? `<span class="badge top">${ICON.flame}Топ</span>` : ''}${r.status === 'closed' && showCustomer ? '<span class="badge grey">Закрыт</span>' : ''}<span>${ago(r.created_at)}</span>${r.is_favorite !== undefined ? favBtn('request', r.id, r.is_favorite) : ''}</span></div>
     <div class="title">${esc(r.title)}</div>
     <div class="req-facts">${reqFacts(r)}</div>
     <div class="row between req-bottom">
-      ${showCustomer && r.customer ? `<div class="row grow" style="gap:8px">${avatar(r.customer, 'sm')}<span class="ellipsis sub">${esc(r.customer.name)}</span></div>` : `<span class="${r.status === 'open' ? 'badge ok' : 'badge grey'}">${r.status === 'open' ? 'Открыт' : 'Закрыт'}</span>`}
-      ${showCustomer && r.is_mine ? `<span class="row" style="gap:8px;flex:none"><span class="badge mine">Твой запрос</span><b class="price">${responsesWord(r.responses_count)}</b></span>` : showCustomer ? (r.i_responded ? '<span class="badge ok">Отклик отправлен</span>' : r.budget ? `<b class="price">до ${fmtNum(r.budget)} ₽</b>` : '<span class="sub">цена договорная</span>') : `<b class="price">${responsesWord(r.responses_count)}</b>`}
+      ${showCustomer && r.customer ? `<div class="row grow" style="gap:8px">${avatar(r.customer, 'sm')}${r.is_mine ? '<span class="badge mine">Твой запрос</span>' : `<span class="ellipsis sub">${esc(r.customer.name)}</span>`}</div>` : `<span class="${r.status === 'open' ? 'badge ok' : 'badge grey'}">${r.status === 'open' ? 'Открыт' : 'Закрыт'}</span>`}
+      ${!showCustomer || r.is_mine ? responsesMark(r.responses_count) : r.i_responded ? '<span class="badge ok">Отклик отправлен</span>' : r.budget ? `<b class="price">до ${fmtNum(r.budget)} ₽</b>` : '<span class="sub">цена договорная</span>'}
     </div>
   </div>`;
 
