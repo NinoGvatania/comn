@@ -690,6 +690,45 @@ test('контакт: id, если приватность позволяет, и
   }
 });
 
+test('история «Написать»: кто нажал, по какому запросу, новые до первого просмотра, без заблокированных', async () => {
+  const { db, server, port } = await setup();
+  try {
+    const author = client(port, { id: 40, first_name: 'Автор', username: 'author' });
+    const kate = client(port, { id: 41, first_name: 'Катя', username: 'kate' });
+    const lev = client(port, { id: 42, first_name: 'Лёва' });
+    const spam = client(port, { id: 43, first_name: 'Спам' });
+    for (const x of [author, kate, lev, spam]) await x('GET', '/api/me');
+    await author('PUT', '/api/executor', { university: 'МГУ', subjects: ['Физика'], about: 'Помогу' });
+    const req = (await author('POST', '/api/requests', { category: 'work', title: 'Курсовая по праву', subject: 'Право' })).data;
+    const reqId = req.id ?? req.request?.id;
+
+    assert.deepEqual((await author('GET', '/api/contacts')).data, { items: [], people: 0 });
+    await kate('POST', '/api/contact', { user_id: 40 });
+    await kate('POST', '/api/contact', { user_id: 40 }); // повтор в течение часа не пишется
+    await lev('POST', '/api/contact', { user_id: 40, request_id: reqId });
+    await spam('POST', '/api/contact', { user_id: 40 });
+    db.prepare('UPDATE users SET is_banned = 1 WHERE id = 43').run();
+
+    assert.equal((await author('GET', '/api/me')).data.stats.contacts_new, 2, 'заблокированный не считается');
+    const { items, people } = (await author('GET', '/api/contacts')).data;
+    assert.equal(people, 2);
+    assert.deepEqual(items.map((i) => [i.user.id, i.user.name, i.role, i.request?.title ?? null, i.is_new]), [
+      [42, 'Лёва', 'customer', 'Курсовая по праву', true],
+      [41, 'Катя', 'executor', null, true],
+    ]);
+    assert.equal(items[1].user.username, 'kate');
+    assert.ok(items[0].created_at > 0);
+
+    // Открыл раздел: новых больше нет
+    assert.equal((await author('GET', '/api/me')).data.stats.contacts_new, 0);
+    assert.ok((await author('GET', '/api/contacts')).data.items.every((i) => !i.is_new));
+    // Чужую историю не видно: у Кати своя, пустая
+    assert.equal((await kate('GET', '/api/contacts')).data.items.length, 0);
+  } finally {
+    server.close();
+  }
+});
+
 test('профиль из Telegram: имя, ник и фото обновляются сами, фото отдаём со своего адреса', async () => {
   const jpeg = (n) => Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0, 16, 0x4a, 0x46, 0x49, 0x46, 0, n, 1, 1, 0, 0]);
   const photo = (v) => ({ small_file_id: `cs${v}`, small_file_unique_id: `S${v}`, big_file_id: `cb${v}`, big_file_unique_id: `B${v}` });

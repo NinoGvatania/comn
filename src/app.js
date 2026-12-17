@@ -242,6 +242,9 @@ export function createApp({ db, bot, config, log = console }) {
     return { count: r.count, avg: r.count ? Math.round(r.avg * 10) / 10 : null };
   };
   // Сколько людей написали человеку как исполнителю (обращения к нему как к заказчику не в счёт)
+  // Сколько нажатий «Написать» пришло с последнего захода в раздел «Кто мне писал»
+  const contactsNew = (u) => q(`SELECT COUNT(*) AS c FROM contacts c JOIN users a ON a.id = c.from_user
+    WHERE c.to_user = ? AND c.id > ? AND a.is_banned = 0`).get(u.id, u.contacts_seen_id || 0).c;
   const contactsCount = (userId) => q("SELECT COUNT(DISTINCT from_user) AS c FROM contacts WHERE to_user = ? AND role = 'executor'").get(userId).c;
   const requestsCount = (userId) => q('SELECT COUNT(*) AS c FROM requests WHERE customer_id = ?').get(userId).c;
 
@@ -513,7 +516,7 @@ export function createApp({ db, bot, config, log = console }) {
       user: { ...publicUser(user), university: user.university },
       executor: ex && { ...executorRow(ex), ...(ex.bumped_until > now() ? { bump_rank: bumpPlace('executor_profiles', 'user_id', user.id, ex.bump_stars) } : {}) },
       ratings: { executor: ratingOf(user.id, 'executor'), customer: ratingOf(user.id, 'customer') },
-      stats: { contacts: contactsCount(user.id), requests: requestsCount(user.id) },
+      stats: { contacts: contactsCount(user.id), requests: requestsCount(user.id), contacts_new: contactsNew(user) },
       league: leagueOf(user.id, ex),
       // Лестница лиг и правила очков: экран «Как работают лиги» рисуется по ним
       leagues: { list: LEAGUES.map(({ key, title, points }) => ({ key, title, points })), top: LEGEND_TOP, points: POINTS },
@@ -877,6 +880,25 @@ export function createApp({ db, bot, config, log = console }) {
   });
 
   // ---------- связь ----------
+  // Кто нажимал «Написать» мне: вся история, свежие сверху. Открыл раздел — всё помечается просмотренным
+  route('GET', '/api/contacts', ({ user }) => {
+    const seen = user.contacts_seen_id || 0;
+    const items = q(`
+      SELECT a.*, c.id AS contact_id, c.role AS contact_role, c.created_at AS contact_at, c.request_id AS contact_request, rq.title AS request_title
+      FROM contacts c JOIN users a ON a.id = c.from_user LEFT JOIN requests rq ON rq.id = c.request_id
+      WHERE c.to_user = ? AND a.is_banned = 0
+      ORDER BY c.created_at DESC, c.id DESC LIMIT 300`).all(user.id).map((r) => ({
+      id: r.contact_id,
+      user: publicUser(r),
+      role: r.contact_role,
+      request: r.contact_request && r.request_title != null ? { id: r.contact_request, title: r.request_title } : null,
+      created_at: r.contact_at,
+      is_new: r.contact_id > seen,
+    }));
+    q('UPDATE users SET contacts_seen_id = (SELECT COALESCE(MAX(id), 0) FROM contacts WHERE to_user = ?) WHERE id = ?').run(user.id, user.id);
+    return { items, people: new Set(items.map((i) => i.user.id)).size };
+  });
+
   route('POST', '/api/contact', async ({ user, body }) => {
     let target = getUser(Number(body.user_id));
     if (!target || target.id === user.id) throw bad('Некому писать');
