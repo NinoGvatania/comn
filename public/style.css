@@ -632,15 +632,14 @@ html.typing .tabbar, html.typing .fab { display: none; }
 /* после закреплённых чуть больше воздуха, чтобы они читались отдельной группой */
 .list-gap > .pinned + :not(.pinned) { margin-top: 18px; }
 
-/* «Мои»: метка новых откликов на вкладке и в переключателе */
+/* «Мои»: метка новых откликов на вкладке */
 .tabbar button { position: relative; }
 .tab-badge { position: absolute; top: 3px; left: calc(50% + 4px); min-width: 17px; height: 17px; padding: 0 5px; border-radius: 9px; background: var(--accent); color: #fff; font: 700 10.5px/17px var(--body); text-align: center; box-shadow: 0 0 0 2px var(--surface); }
-.seg button .badge { margin-left: 6px; padding: 3px 6px; font-size: 11px; vertical-align: 1px; }
 
 /* отклик на мой запрос во входящих */
 .resp-item { padding: 14px 16px; }
 .resp-item .req-top { margin-bottom: 10px; }
 .resp-msg { margin-top: 10px; font-size: 14.5px; line-height: 1.4; white-space: pre-line; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
-.seg button { white-space: nowrap; }
-/* на 320 px число новых в переключателе не помещается: остаётся точка, число видно на вкладке */
-@media (max-width: 350px) { .seg button .badge { font-size: 0; width: 8px; height: 8px; padding: 0; margin-left: 5px; vertical-align: 2px; } }
+.seg button { white-space: nowrap; position: relative; min-width: 0; }
+/* новые отклики: точка в углу переключателя, не сдвигает название; само число видно на вкладке «Мои» */
+.seg-dot { position: absolute; top: 7px; right: 8px; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); }
