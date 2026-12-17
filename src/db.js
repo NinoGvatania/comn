@@ -190,6 +190,9 @@ export function openDb(file) {
   if (!userCols.includes('private_forwards')) db.exec('ALTER TABLE users ADD COLUMN private_forwards INTEGER');
   // Когда последний раз сверяли профиль с Telegram (getChat): имя, юзернейм, приватность, фото
   if (!userCols.includes('privacy_checked_at')) db.exec('ALTER TABLE users ADD COLUMN privacy_checked_at INTEGER');
+  // Последнее нажатие «Написать» (contacts.id), которое человек уже видел в разделе «Кто нажал»: всё после него новое
+  if (!userCols.includes('contacts_seen_id')) db.exec('ALTER TABLE users ADD COLUMN contacts_seen_id INTEGER NOT NULL DEFAULT 0');
+  db.exec('CREATE INDEX IF NOT EXISTS contacts_to ON contacts(to_user, created_at)');
   const payCols = cols('payments');
   // Когда платёж сверен с транзакциями бота в Telegram (getStarTransactions)
   if (!payCols.includes('tx_checked_at')) db.exec('ALTER TABLE payments ADD COLUMN tx_checked_at INTEGER');

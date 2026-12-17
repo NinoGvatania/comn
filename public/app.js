@@ -371,6 +371,7 @@ const routes = [
   [/^user\/(\d+)(?:\/(review|executor|customer))?(?:\/(executor|customer))?$/, renderUser],
   [/^executor\/edit$/, renderExecutorForm],
   [/^payments$/, renderPayments],
+  [/^contacts$/, renderContacts],
   [/^earn$/, renderEarn],
   [/^rules$/, renderRules],
 ];
@@ -1244,8 +1245,8 @@ const reviewsWord = (n) => `${n} ${plural(n, 'отзыв', 'отзыва', 'от
 // Плитка рейтинга. href: переход на другой экран, rev: прокрутка к отзывам этой стороны в анкете
 const ratingTile = (r, label, { href, rev } = {}) =>
   `<div class="stat${href || rev ? ' tap' : ''}"${href ? ` data-href="${href}"` : ''}${rev ? ` data-rev="${rev}" role="button"` : ''}><div class="num${r.avg != null ? '' : ' none'}">${r.avg != null ? `${fmtRating(r.avg)}<small>★</small>` : '—'}</div><div class="lbl">${label}<span>${r.count ? reviewsWord(r.count) : 'нет отзывов'}</span></div></div>`;
-const contactsTile = (n) =>
-  `<div class="stat"><div class="num">${fmtCount(n)}</div><div class="lbl">${plural(n, 'написал', 'написали', 'написали')}<span>в Telegram</span></div></div>`;
+const contactsTile = (n, href) =>
+  `<div class="stat${href ? ' tap' : ''}"${href ? ` data-href="${href}"` : ''}><div class="num">${fmtCount(n)}</div><div class="lbl">${plural(n, 'написал', 'написали', 'написали')}<span>в Telegram</span></div></div>`;
 // У того, кто только заказывает, рядом с рейтингом стоит число его запросов: одна плитка в ряду смотрелась обрывком
 const requestsTile = (n, href) =>
   `<div class="stat${href ? ' tap' : ''}"${href ? ` data-href="${href}"` : ''}><div class="num">${fmtCount(n)}</div><div class="lbl">${plural(n, 'запрос', 'запроса', 'запросов')}<span>за всё время</span></div></div>`;
@@ -1497,13 +1498,14 @@ async function renderProfile(_, alive) {
     <div class="profile-head">${leagueAvatar(u, me.league)}<div class="name" style="--w:${nameW(u.name)}">${esc(u.name)}</div><div class="sub meta">${[u.username ? '@' + esc(u.username) : '', u.university ? esc(u.university) : ''].filter(Boolean).join(' · ')}</div></div>
     ${!u.can_open_chat ? '<div class="warn" style="margin:10px 0">У тебя скрыт профиль в настройках приватности Telegram и нет юзернейма, поэтому открыть чат с тобой нельзя. Когда кто-то захочет связаться, бот пришлёт тебе кнопку «Написать».</div>' : ''}
     <div class="stat-row ${ex ? 'three' : ''}" style="margin:16px 0 10px">
-      ${ex ? ratingTile(me.ratings.executor, 'исполнитель', { href: `user/${u.id}/executor` }) : ''}${ratingTile(me.ratings.customer, 'заказчик', { href: `user/${u.id}/customer` })}${ex ? contactsTile(me.stats.contacts) : requestsTile(me.stats.requests, 'my')}
+      ${ex ? ratingTile(me.ratings.executor, 'исполнитель', { href: `user/${u.id}/executor` }) : ''}${ratingTile(me.ratings.customer, 'заказчик', { href: `user/${u.id}/customer` })}${ex ? contactsTile(me.stats.contacts, 'contacts') : requestsTile(me.stats.requests, 'my')}
     </div>
     ${me.league ? `<div style="margin-bottom:10px">${leagueCard(me.league)}</div>` : ''}
     ${execBlock}
     ${affBlock}
     <h2>Ещё</h2>
     <div class="menu">
+      <button class="chev" data-href="contacts"><span class="grow">Кто нажал «Написать»</span>${me.stats.contacts_new ? `<span class="badge new">+${fmtCount(me.stats.contacts_new)}</span>` : ''}</button>
       <button class="chev" data-href="favorites">Избранное</button>
       <button class="chev" data-href="user/${u.id}">Как меня видят другие</button>
       <button class="chev" data-href="payments">История оплат</button>
@@ -1598,6 +1600,42 @@ async function renderFavorites(_, alive) {
     list.innerHTML = items.map((r) => requestCard(r)).join('');
   }
   bindHrefs(list);
+}
+
+// Кто нажимал «Написать» в моей анкете, отклике или запросе: вся история, свежие сверху
+const contactWhere = (c) =>
+  c.request ? `по запросу «${esc(c.request.title)}»` : c.role === 'executor' ? 'из твоей анкеты' : 'из твоего профиля';
+async function renderContacts(_, alive) {
+  const { items, people } = await api('/api/contacts', { fresh: true });
+  if (!alive()) return;
+  // Новые просмотрены: метка в профиле должна пропасть
+  if (state.me?.stats) state.me.stats.contacts_new = 0;
+  const head = `<h1>Кто нажал «Написать»</h1>`;
+  if (!items.length) {
+    $app.innerHTML = head + emptyState({
+      icon: 'chat', color: 'var(--c-sky)', center: true, title: 'Пока никто',
+      text: state.me?.executor
+        ? 'Когда кто-то нажмёт «Написать» в твоей анкете или отклике, он появится здесь. Бот тоже пришлёт уведомление.'
+        : 'Когда кто-то нажмёт «Написать» в твоём профиле или запросе, он появится здесь. Бот тоже пришлёт уведомление.',
+      actions: state.me?.executor ? [] : ['<button class="btn small soft" data-href="executor/edit">Заполнить анкету исполнителя</button>'],
+    });
+    bindHrefs();
+    return;
+  }
+  const fresh = items.filter((c) => c.is_new).length;
+  $app.innerHTML = `${head}
+    <p class="sub" style="margin:-4px 0 12px">${people} ${plural(people, 'человек', 'человека', 'человек')} · ${items.length} ${plural(items.length, 'нажатие', 'нажатия', 'нажатий')}${fresh ? ` · <b class="new-count">${fresh} ${plural(fresh, 'новое', 'новых', 'новых')}</b>` : ''}</p>
+    <div class="list-gap">${items.map((c) => `
+      <div class="card contact-item${c.is_new ? ' is-new' : ''}">
+        <div class="row tap" data-href="user/${c.user.id}">${avatar(c.user)}<div class="grow" style="min-width:0">
+          <div class="title ellipsis">${esc(c.user.name)}${c.is_new ? ' <span class="badge new">новое</span>' : ''}</div>
+          <div class="sub ellipsis">${c.user.username ? '@' + esc(c.user.username) + ' · ' : ''}${ago(c.created_at)}</div>
+        </div></div>
+        <div class="sub contact-where">${c.request ? `<span class="link" role="link" data-href="request/${c.request.id}">${contactWhere(c)}</span>` : contactWhere(c)} · ${fmtDateTime(c.created_at)}</div>
+        <button class="btn small soft block" data-contact="${c.user.id}">Написать в ответ</button>
+      </div>`).join('')}</div>`;
+  $app.querySelectorAll('[data-contact]').forEach((b) => b.addEventListener('click', () => contact(Number(b.dataset.contact))));
+  bindHrefs();
 }
 
 async function renderPayments(_, alive) {

@@ -608,3 +608,14 @@ html.typing .tabbar, html.typing .fab { display: none; }
   .earn-card-stat { font-size: 11px; }
   .earn-card-stat span { padding: 8px; }
 }
+
+/* Кто нажал «Написать» */
+.badge.new { background: var(--accent); color: #fff; }
+.menu .badge.new { margin-left: auto; }
+.menu button .grow { flex: 1; }
+.new-count { color: var(--accent-text); }
+.contact-item .row.tap { cursor: pointer; }
+.contact-item.is-new { box-shadow: var(--shadow-card), inset 0 0 0 1.5px var(--accent); }
+.contact-where { margin: 10px 0 12px; }
+.contact-where .link { color: var(--accent-text); cursor: pointer; text-decoration: underline; text-underline-offset: 2px; }
+.contact-item .title .badge { vertical-align: 2px; margin-left: 4px; }
