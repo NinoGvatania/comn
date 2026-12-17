@@ -1240,16 +1240,33 @@ async function renderExecutors(_, alive) {
   await load();
 }
 
-// Плитки с цифрами профиля: рейтинги и сколько человек нажали «Написать»
+// Плитки с цифрами профиля, сгруппированные по ролям. Сверху всегда «Как заказчик»: рейтинг и запросы.
+// Когда человек публикует анкету, под ней появляется «Как исполнитель»: рейтинг и сколько человек написали.
+// Так цифры каждой роли стоят рядом и не путаются: запросы относятся к заказчику, «написали» к исполнителю
 const reviewsWord = (n) => `${n} ${plural(n, 'отзыв', 'отзыва', 'отзывов')}`;
+const tileAttrs = (href, rev) =>
+  `class="stat${href || rev ? ' tap' : ''}"${href ? ` data-href="${href}"` : ''}${rev ? ` data-rev="${rev}" role="button"` : ''}`;
 // Плитка рейтинга. href: переход на другой экран, rev: прокрутка к отзывам этой стороны в анкете
-const ratingTile = (r, label, { href, rev } = {}) =>
-  `<div class="stat${href || rev ? ' tap' : ''}"${href ? ` data-href="${href}"` : ''}${rev ? ` data-rev="${rev}" role="button"` : ''}><div class="num${r.avg != null ? '' : ' none'}">${r.avg != null ? `${fmtRating(r.avg)}<small>★</small>` : '—'}</div><div class="lbl">${label}<span>${r.count ? reviewsWord(r.count) : 'нет отзывов'}</span></div></div>`;
+const ratingTile = (r, { href, rev } = {}) =>
+  `<div ${tileAttrs(href, rev)}><div class="num${r.avg != null ? '' : ' none'}">${r.avg != null ? `${fmtRating(r.avg)}<small>★</small>` : '—'}</div><div class="lbl">рейтинг<span>${r.count ? reviewsWord(r.count) : 'нет отзывов'}</span></div></div>`;
 const contactsTile = (n, href) =>
-  `<div class="stat${href ? ' tap' : ''}"${href ? ` data-href="${href}"` : ''}><div class="num">${fmtCount(n)}</div><div class="lbl">${plural(n, 'написал', 'написали', 'написали')}<span>в Telegram</span></div></div>`;
-// У того, кто только заказывает, рядом с рейтингом стоит число его запросов: одна плитка в ряду смотрелась обрывком
+  `<div ${tileAttrs(href)}><div class="num">${fmtCount(n)}</div><div class="lbl">${plural(n, 'написал', 'написали', 'написали')}<span>в Telegram</span></div></div>`;
 const requestsTile = (n, href) =>
-  `<div class="stat${href ? ' tap' : ''}"${href ? ` data-href="${href}"` : ''}><div class="num">${fmtCount(n)}</div><div class="lbl">${plural(n, 'запрос', 'запроса', 'запросов')}<span>за всё время</span></div></div>`;
+  `<div ${tileAttrs(href)}><div class="num">${fmtCount(n)}</div><div class="lbl">${plural(n, 'запрос', 'запроса', 'запросов')}<span>за всё время</span></div></div>`;
+const statGroup = (title, tiles) => `<div class="stat-group"><div class="stat-cap">${title}</div><div class="stat-row">${tiles}</div></div>`;
+// own: свой профиль (плитки ведут на экраны), иначе чужая анкета (рейтинги прокручивают к отзывам)
+const roleStats = ({ ratings, stats, ex, uid, own }) =>
+  `<div class="stat-groups">${statGroup(
+    'Как заказчик',
+    ratingTile(ratings.customer, own ? { href: `user/${uid}/customer` } : { rev: 'customer' }) + requestsTile(stats.requests, own ? 'my' : ''),
+  )}${
+    ex
+      ? statGroup(
+          'Как исполнитель',
+          ratingTile(ratings.executor, own ? { href: `user/${uid}/executor` } : { rev: 'executor' }) + contactsTile(stats.contacts, own ? 'contacts' : ''),
+        )
+      : ''
+  }</div>`;
 
 // Звёзды, которыми ставят оценку: наклейки с контуром, как значки лиг
 const RATE_STAR = '<svg viewBox="0 0 32 32" aria-hidden="true"><path d="M16 3.6 19.6 11.6 28.4 12.6 21.9 18.5 23.6 27.1 16 22.8 8.4 27.1 10.1 18.5 3.6 12.6 12.4 11.6Z"/></svg>';
@@ -1347,9 +1364,7 @@ async function renderUser([, id, tab, side], alive) {
       <div class="sub meta">${[u.username ? '@' + esc(u.username) : '', where ? esc(where) : ''].filter(Boolean).join(' · ')}</div>
       ${ex?.is_bumped ? `<div class="chips"><span class="badge top">${ICON.flame}Топ</span></div>` : ''}
       ${ex ? `<div class="fav-corner">${favBtn('executor', u.id, d.is_favorite)}</div>` : ''}</div>
-    <div class="stat-row ${ex ? 'three' : ''}" style="margin-top:16px">
-      ${ex ? ratingTile(d.ratings.executor, 'исполнитель', { rev: 'executor' }) : ''}${ratingTile(d.ratings.customer, 'заказчик', { rev: 'customer' })}${ex ? contactsTile(d.stats.contacts) : requestsTile(d.stats.requests)}
-    </div>
+    <div style="margin-top:16px">${roleStats({ ratings: d.ratings, stats: d.stats, ex, uid: u.id })}</div>
     ${ex ? '' : `<p class="sub since">В Comn Course с ${fmtDate(u.created_at)}</p>`}
     ${ex && d.league ? `<div style="margin-top:10px">${leagueCard(d.league, { compact: true, mine: d.is_me })}</div>` : ''}
     ${ex ? `<div class="card info-card" style="margin-top:10px">
@@ -1497,15 +1512,14 @@ async function renderProfile(_, alive) {
   $app.innerHTML = `
     <div class="profile-head">${leagueAvatar(u, me.league)}<div class="name" style="--w:${nameW(u.name)}">${esc(u.name)}</div><div class="sub meta">${[u.username ? '@' + esc(u.username) : '', u.university ? esc(u.university) : ''].filter(Boolean).join(' · ')}</div></div>
     ${!u.can_open_chat ? '<div class="warn" style="margin:10px 0">У тебя скрыт профиль в настройках приватности Telegram и нет юзернейма, поэтому открыть чат с тобой нельзя. Когда кто-то захочет связаться, бот пришлёт тебе кнопку «Написать».</div>' : ''}
-    <div class="stat-row ${ex ? 'three' : ''}" style="margin:16px 0 10px">
-      ${ex ? ratingTile(me.ratings.executor, 'исполнитель', { href: `user/${u.id}/executor` }) : ''}${ratingTile(me.ratings.customer, 'заказчик', { href: `user/${u.id}/customer` })}${ex ? contactsTile(me.stats.contacts, 'contacts') : requestsTile(me.stats.requests, 'my')}
-    </div>
+    <div style="margin:16px 0 10px">${roleStats({ ratings: me.ratings, stats: me.stats, ex, uid: u.id, own: true })}</div>
     ${me.league ? `<div style="margin-bottom:10px">${leagueCard(me.league)}</div>` : ''}
     ${execBlock}
     ${affBlock}
     <h2>Ещё</h2>
     <div class="menu">
-      <button class="chev" data-href="contacts"><span class="grow">Кто нажал «Написать»</span>${me.stats.contacts_new ? `<span class="badge new">+${fmtCount(me.stats.contacts_new)}</span>` : ''}</button>
+      <button class="chev" data-href="my">Мои запросы</button>
+      ${ex || me.stats.contacts ? `<button class="chev" data-href="contacts"><span class="grow">Кто нажал «Написать»</span>${me.stats.contacts_new ? `<span class="badge new">+${fmtCount(me.stats.contacts_new)}</span>` : ''}</button>` : ''}
       <button class="chev" data-href="favorites">Избранное</button>
       <button class="chev" data-href="user/${u.id}">Как меня видят другие</button>
       <button class="chev" data-href="payments">История оплат</button>
