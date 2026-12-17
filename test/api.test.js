@@ -14,7 +14,8 @@ const config = {
 };
 
 // stars: транзакции бота для getStarTransactions (массив в том порядке, в каком их отдаёт Telegram)
-function setup({ cfg = config, stars = null, rejectSafe, chats = {}, me = null } = {}) {
+// answers: ответы на методы бота (значение или функция от тела запроса); files: файлы по file_path для download
+function setup({ cfg = config, stars = null, rejectSafe, chats = {}, me = null, answers = {}, files = {} } = {}) {
   const db = openDb(':memory:');
   const sent = [];
   const bot = {
@@ -28,7 +29,17 @@ function setup({ cfg = config, stars = null, rejectSafe, chats = {}, me = null }
       sent.push({ method, body });
       if (method === 'getChat') return chats[body.chat_id] || true;
       if (method === 'getMe' && me) return me;
-      return rejectSafe?.(method, body) ? null : true;
+      if (rejectSafe?.(method, body)) return null;
+      const a = answers[method];
+      return (typeof a === 'function' ? a(body) : a) ?? true;
+    },
+    async download(filePath) {
+      sent.push({ method: 'download', body: { file_path: filePath } });
+      return files[filePath] ?? null;
+    },
+    async upload(method, fields, files) {
+      sent.push({ method, body: fields, files: Object.keys(files) });
+      return true;
     },
   };
   const log = { warn() {}, error(e) { console.error(e); } };
@@ -37,6 +48,10 @@ function setup({ cfg = config, stars = null, rejectSafe, chats = {}, me = null }
   const server = http.createServer((req, res) => app.handleHttp(req, res));
   return new Promise((resolve) => server.listen(0, () => resolve({ db, sent, app, botHandler, server, port: server.address().port })));
 }
+
+// Текст сообщения бота: у приветствия с обложкой он в подписи к картинке
+const textOf = (m) => m?.body?.text ?? m?.body?.caption ?? '';
+const appUrl = (m, row = 0) => m.reply_markup.inline_keyboard[row]?.[0]?.web_app?.url;
 
 const initFor = (user, extra = {}) => signInitData({ auth_date: String(Math.floor(Date.now() / 1000)), user: JSON.stringify(user), query_id: 'x', ...extra }, TOKEN);
 
@@ -100,7 +115,13 @@ test('полный сценарий: запрос → отклик → конт�
     r = await customer('POST', '/api/requests', { category: 'exam', title: 'Разобрать билеты по матану', subject: 'Математический анализ', university: 'НИУ ВШЭ', budget: 1500 });
     assert.equal(r.status, 200);
     const reqId = r.data.id;
-    assert.ok(sent.some((s) => s.method === 'sendMessage' && s.body.chat_id === 20), 'исполнитель получил пуш');
+    const push = sent.find((s) => s.method === 'sendMessage' && s.body.chat_id === 20)?.body;
+    assert.ok(push, 'исполнитель получил пуш');
+    assert.match(push.text, /Новый запрос по твоему предмету<\/b>/);
+    assert.match(push.text, /Разобрать билеты по матану/);
+    assert.match(push.text, /1[\s\u00a0]500 ₽/, 'бюджет с разрядами');
+    assert.equal(appUrl(push), `https://app.example/#request/${reqId}`, 'кнопка ведёт сразу на запрос');
+    assert.equal(push.reply_markup.inline_keyboard[0][0].style, 'primary', 'главная кнопка цветная');
     assert.ok(!sent.some((s) => s.body?.chat_id === 30), 'исполнитель другого вуза пуш не получил');
     assert.equal((await customer('POST', '/api/requests', { category: 'bad', title: 'x', subject: 'y' })).status, 400);
 
@@ -122,7 +143,11 @@ test('полный сценарий: запрос → отклик → конт�
     sent.length = 0;
     r = await exec('POST', `/api/requests/${reqId}/responses`, { message: 'Сдавал у Иванова на 10', price: 1200 });
     assert.equal(r.status, 200);
-    assert.ok(sent.some((s) => s.body?.chat_id === 10), 'заказчик получил уведомление');
+    const gotResp = sent.find((s) => s.body?.chat_id === 10)?.body;
+    assert.ok(gotResp, 'заказчик получил уведомление');
+    assert.match(gotResp.text, /Новый отклик<\/b>\nна запрос «Разобрать билеты по матану»/);
+    assert.match(gotResp.text, /<blockquote>Сдавал у Иванова на 10<\/blockquote>/, 'слова исполнителя цитатой');
+    assert.equal(appUrl(gotResp), `https://app.example/#request/${reqId}`);
     assert.equal((await exec('POST', `/api/requests/${reqId}/responses`, { message: 'ещё' })).status, 400, 'повторный отклик');
     assert.equal((await customer('POST', `/api/requests/${reqId}/responses`, { message: 'я' })).status, 400, 'на свой нельзя');
 
@@ -141,17 +166,30 @@ test('полный сценарий: запрос → отклик → конт�
     assert.equal(r.data.sent_to_bot, true);
     const toCustomer = sent.find((m) => m.method === 'sendMessage' && m.body.chat_id === 10);
     assert.match(toCustomer.body.text, /tg:\/\/user\?id=20/);
-    assert.deepEqual(toCustomer.body.reply_markup.inline_keyboard[0], [{ text: '✉️ Написать', url: 'tg://user?id=20' }]);
+    assert.deepEqual(toCustomer.body.reply_markup.inline_keyboard[0], [{ text: '✉️ Написать', url: 'tg://user?id=20', style: 'primary' }]);
     const toExec = sent.find((m) => m.method === 'sendMessage' && m.body.chat_id === 20);
     assert.match(toExec.body.text, /href="tg:\/\/user\?id=10"/, 'сначала ссылка по id');
-    assert.deepEqual(toExec.body.reply_markup.inline_keyboard[0], [{ text: '✉️ Написать', url: 'tg://user?id=10' }]);
+    assert.deepEqual(toExec.body.reply_markup.inline_keyboard[0], [{ text: '✉️ Написать', url: 'tg://user?id=10', style: 'primary' }]);
+    assert.match(toExec.body.text, /хочет связаться с тобой<\/b>\nпо запросу «Разобрать билеты по матану»/);
+    assert.equal(appUrl(toExec.body, 1), 'https://app.example/#user/10', 'вторым рядом профиль того, кто написал');
     r = await exec('POST', '/api/contact', { user_id: 10 });
     assert.equal(r.data.link, 'https://t.me/masha');
 
     // Отзывы в обе стороны, рейтинги раздельные
+    sent.length = 0;
     assert.equal((await customer('POST', '/api/reviews', { target_id: 20, role: 'executor', rating: 5, text: 'Супер' })).status, 200);
+    let rv = sent.find((m) => m.method === 'sendMessage' && m.body.chat_id === 20).body;
+    assert.match(rv.text, /Новый отзыв о тебе как об исполнителе<\/b>\n\n★★★★★ · Маша\n<blockquote>Супер<\/blockquote>/);
+    assert.equal(appUrl(rv), 'https://app.example/#user/20/executor', 'кнопка открывает отзывы об исполнителе');
+    assert.equal(appUrl(rv, 1), 'https://app.example/#user/10/review/customer', 'на добрый отзыв предлагаем ответить своей оценкой');
+    sent.length = 0;
     assert.equal((await customer('POST', '/api/reviews', { target_id: 20, role: 'executor', rating: 4, text: 'Хорошо' })).status, 200, 'повтор обновляет');
+    assert.ok(!sent.some((m) => m.method === 'sendMessage'), 'о правке отзыва не пишем');
     assert.equal((await exec('POST', '/api/reviews', { target_id: 10, role: 'customer', rating: 5 })).status, 200);
+    rv = sent.find((m) => m.method === 'sendMessage' && m.body.chat_id === 10).body;
+    assert.match(rv.text, /Новый отзыв о тебе как о заказчике/);
+    assert.equal(appUrl(rv), 'https://app.example/#user/10/customer');
+    assert.equal(rv.reply_markup.inline_keyboard.length, 1, 'Маша уже оценила Петю: ответную оценку не предлагаем');
     assert.equal((await exec('POST', '/api/reviews', { target_id: 10, role: 'executor', rating: 5 })).status, 400, 'у заказчика нет анкеты');
     r = await customer('GET', '/api/users/20');
     assert.deepEqual(r.data.ratings.executor, { count: 1, avg: 4 });
@@ -166,7 +204,9 @@ test('полный сценарий: запрос → отклик → конт�
     // Закрытие с выбором исполнителя
     sent.length = 0;
     assert.equal((await customer('POST', `/api/requests/${reqId}/close`, { executor_id: 20 })).status, 200);
-    assert.ok(sent.some((s) => s.body?.chat_id === 20));
+    const chosen = sent.find((s) => s.body?.chat_id === 20)?.body;
+    assert.match(chosen.text, /Тебя выбрали исполнителем/);
+    assert.equal(appUrl(chosen), 'https://app.example/#user/10', 'заказчик уже оценён: кнопка на его профиль');
     r = await exec('GET', '/api/requests?scope=feed');
     assert.equal(r.data.items.length, 0, 'закрытый не в ленте');
 
@@ -186,7 +226,11 @@ test('полный сценарий: запрос → отклик → конт�
     assert.equal(sent.find((s) => s.body.pre_checkout_query_id === 'pq2').body.ok, false, 'чужой payload отклонён');
     const paidMsg = { update_id: 3, message: { message_id: 1, chat: { id: 20, type: 'private' }, from: { id: 20, first_name: 'Петя' }, successful_payment: { currency: 'XTR', total_amount: 50, invoice_payload: inv.body.payload, telegram_payment_charge_id: 'ch_1' } } };
     await botHandler.handleUpdate(paidMsg);
+    const paidNote = sent.filter((s) => s.method === 'sendMessage' && s.body.chat_id === 20);
+    assert.match(paidNote[0].body.text, /Оплачено: анкета в топе<\/b>\n\nСтавка: 50 ⭐\nВ топе до .+ по Москве/);
+    assert.equal(appUrl(paidNote[0].body), 'https://app.example/#profile');
     await botHandler.handleUpdate({ ...paidMsg, update_id: 4 }); // дубль не применяется дважды
+    assert.equal(sent.filter((s) => s.method === 'sendMessage' && s.body.chat_id === 20).length, 1, 'на дубль второго сообщения нет');
     r = await exec('GET', '/api/me');
     assert.equal(r.data.executor.is_bumped, true);
     const bumpedFor = r.data.executor.bumped_until - Math.floor(Date.now() / 1000);
@@ -203,6 +247,7 @@ test('полный сценарий: запрос → отклик → конт�
     await botHandler.handleUpdate({ update_id: 5, message: { message_id: 2, chat: { id: 999, type: 'private' }, from: { id: 999, first_name: 'Admin' }, text: '/refund ch_1' } });
     assert.ok(sent.some((s) => s.method === 'refundStarPayment' && s.body.telegram_payment_charge_id === 'ch_1'));
     assert.equal(db.prepare('SELECT status FROM payments').get().status, 'refunded');
+    assert.match(sent.find((s) => s.body?.chat_id === 20).body.text, /Вернули 50 ⭐/, 'человеку написали о возврате');
 
     // Жалоба уходит админу, бан работает
     sent.length = 0;
@@ -214,12 +259,23 @@ test('полный сценарий: запрос → отклик → конт�
     // Напоминание об отзыве через 48 ч после контакта
     db.prepare('UPDATE contacts SET created_at = created_at - 49*3600').run();
     sent.length = 0;
-    const asked = app.tick();
-    assert.equal(asked, 0, 'Маша уже оставила отзыв Пете, Петя оставил Маше — спрашивать некого');
+    assert.equal(app.tick(), 0, 'Маша уже оценила Петю как исполнителя, Петя Машу как заказчика: спрашивать некого');
     db.prepare("INSERT INTO users (id, first_name, created_at, last_seen_at) VALUES (50, 'Н', 0, 0)").run();
     db.prepare('INSERT INTO contacts (from_user, to_user, created_at) VALUES (50, 20, 0)').run();
-    assert.equal(app.tick(), 1);
+    assert.equal(app.tick(), 2, 'напоминание получают оба');
+    const ask = (id) => sent.find((s) => s.method === 'sendMessage' && s.body.chat_id === id).body;
+    assert.match(ask(50).text, /Как всё прошло\?<\/b>\n\nВы связались через Comn Course\. Исполнитель: <a href="tg:\/\/user\?id=20">Петя<\/a>\./);
+    assert.equal(appUrl(ask(50)), 'https://app.example/#user/20/review/executor', 'кнопка сразу открывает отзыв об исполнителе');
+    assert.match(ask(20).text, /Заказчик: /);
+    assert.equal(appUrl(ask(20)), 'https://app.example/#user/50/review/customer', 'исполнителю кнопка на отзыв о заказчике');
     assert.equal(app.tick(), 0, 'второй раз не спрашиваем');
+    // Кто свою оценку уже поставил, того не беспокоим
+    db.prepare("INSERT INTO users (id, first_name, created_at, last_seen_at) VALUES (60, 'К', 0, 0)").run();
+    db.prepare('INSERT INTO contacts (from_user, to_user, created_at) VALUES (60, 20, 0)').run();
+    db.prepare("INSERT INTO reviews (author_id, target_id, role, rating, text, created_at, updated_at) VALUES (60, 20, 'executor', 5, '', 0, 0)").run();
+    sent.length = 0;
+    assert.equal(app.tick(), 1);
+    assert.equal(sent[0].body.chat_id, 20, 'спрашиваем только Петю');
   } finally {
     server.close();
   }
@@ -340,6 +396,10 @@ test('статика отдаётся, выход за пределы public з�
     assert.match(html, /href="style\.css\?v=[0-9a-f]{10}"/);
     res = await fetch(`http://127.0.0.1:${port}/..%2fsrc%2fconfig.js`);
     assert.equal(res.status, 404);
+    // Обложку приветствия Telegram забирает по ссылке с хешем
+    res = await fetch(`http://127.0.0.1:${port}/bot/welcome.png?v=0123456789`);
+    assert.equal(res.status, 200);
+    assert.equal(res.headers.get('content-type'), 'image/png');
   } finally {
     server.close();
   }
@@ -428,6 +488,48 @@ test('сезоны: границы по сессиям', async () => {
   assert.equal(seasonAt(msk('2027-08-01T00:00:00')).id, '2027-winter');
   assert.equal(prevSeason(seasonAt(msk('2026-12-16T12:00:00'))).id, '2026-summer');
   assert.equal(seasonAt(msk('2026-12-16T12:00:00')).end, msk('2027-02-01T00:00:00'));
+});
+
+test('лиги: обращения и отзывы к человеку как к заказчику не влияют на его рейтинг исполнителя', async () => {
+  const { db, server, port } = await setup();
+  try {
+    // Петя и исполнитель, и заказчик: у него анкета и свой запрос
+    const petya = client(port, { id: 20, first_name: 'Петя', username: 'petya' });
+    await petya('PUT', '/api/executor', { university: 'НИУ ВШЭ', subjects: ['Физика'] });
+    const req = await petya('POST', '/api/requests', { category: 'work', title: 'Лаба по физике', subject: 'Физика' });
+    const reqId = req.data.id ?? req.data.request?.id;
+    assert.ok(reqId);
+
+    // Вася как исполнитель пишет Пете по его запросу и ставит ему 5★ как заказчику
+    const vasya = client(port, { id: 30, first_name: 'Вася', username: 'vasya' });
+    await vasya('PUT', '/api/executor', { university: 'НИУ ВШЭ', subjects: ['Физика'] });
+    await vasya('POST', '/api/contact', { user_id: 20, request_id: reqId });
+    await vasya('POST', '/api/reviews', { target_id: 20, role: 'customer', rating: 5 });
+    // ...и плохой отзыв о заказчике тоже не отнимает очков исполнителя
+    const kolya = client(port, { id: 31, first_name: 'Коля' });
+    await kolya('POST', '/api/contact', { user_id: 20, request_id: reqId });
+    await kolya('POST', '/api/reviews', { target_id: 20, role: 'customer', rating: 1 });
+
+    let r = await petya('GET', '/api/me');
+    assert.equal(r.data.league.points, 0, 'очки лиги только за то, что связано с исполнителем');
+    assert.equal(r.data.stats.contacts, 0, 'плитка «написали» только про обращения к исполнителю');
+    assert.equal(r.data.ratings.executor.count, 0);
+    assert.equal(r.data.ratings.customer.count, 2);
+    r = await vasya('GET', '/api/executors');
+    const card = r.data.items.find((x) => x.id === 20 || x.user?.id === 20 || x.user_id === 20);
+    if (card) assert.equal(card.rating.count, 0);
+
+    // Тот же Вася пишет Пете как исполнителю (из анкеты) и оценивает его работу: это уже в зачёт
+    db.prepare('UPDATE contacts SET created_at = created_at - 7200').run();
+    await vasya('POST', '/api/contact', { user_id: 20 });
+    await vasya('POST', '/api/reviews', { target_id: 20, role: 'executor', rating: 5 });
+    r = await petya('GET', '/api/me');
+    assert.equal(r.data.league.points, 8);
+    assert.equal(r.data.stats.contacts, 1);
+    assert.equal(r.data.ratings.executor.count, 1);
+  } finally {
+    server.close();
+  }
 });
 
 test('лиги: очки за уникальные контакты и отзывы на 5★, откат на одну лигу, Ректор = топ-10 вуза', async () => {
@@ -561,9 +663,9 @@ test('контакт: id, если приватность позволяет, и
     sent.length = 0;
     let r = await a('POST', '/api/contact', { user_id: 31 });
     assert.deepEqual(r.data, { unreachable: true });
-    assert.match(lastTo(30).body.text, /напишет тебе первым/);
+    assert.match(lastTo(30).body.text, /Чат отсюда не открыть.*жди сообщение в личке/s);
     assert.doesNotMatch(lastTo(30).body.text, /tg:\/\//);
-    assert.match(lastTo(31).body.text, /Напиши ему первым/);
+    assert.match(lastTo(31).body.text, /Начни разговор: нажми «Написать»/);
     assert.equal(btn(lastTo(31)), 'https://t.me/anya', 'у Ани профиль скрыт, но есть юзернейм');
     assert.equal((await a('GET', '/api/users/31')).data.user.can_open_chat, false);
     assert.equal((await b('GET', '/api/users/30')).data.user.can_open_chat, true);
@@ -583,6 +685,99 @@ test('контакт: id, если приватность позволяет, и
     r = await d('POST', '/api/contact', { user_id: 30 });
     assert.equal(r.data.link, 'https://t.me/anya');
     assert.equal(btn(lastTo(30)), 'tg://user?id=33');
+  } finally {
+    server.close();
+  }
+});
+
+test('профиль из Telegram: имя, ник и фото обновляются сами, фото отдаём со своего адреса', async () => {
+  const jpeg = (n) => Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0, 16, 0x4a, 0x46, 0x49, 0x46, 0, n, 1, 1, 0, 0]);
+  const photo = (v) => ({ small_file_id: `cs${v}`, small_file_unique_id: `S${v}`, big_file_id: `cb${v}`, big_file_unique_id: `B${v}` });
+  let v = 1;
+  const chats = { 40: { id: 40, first_name: 'Лена', last_name: 'Старая', username: 'lena_old', photo: photo(1) } };
+  const files = {};
+  for (const n of [1, 2, 3]) Object.assign(files, { [`photos/p160_${n}.jpg`]: jpeg(n * 10), [`photos/p320_${n}.jpg`]: jpeg(n * 10 + 1) });
+  const answers = {
+    // Размеры в ответе Telegram идут не по порядку: берём 160 для списков и 320 для профиля, 640 не нужен
+    getUserProfilePhotos: () => ({ total_count: 1, photos: [[{ file_id: `p640_${v}`, width: 640, height: 640 }, { file_id: `p160_${v}`, width: 160, height: 160 }, { file_id: `p320_${v}`, width: 320, height: 320 }]] }),
+    getFile: (b) => ({ file_id: b.file_id, file_path: `photos/${b.file_id}.jpg` }),
+  };
+  const { db, sent, app, botHandler, server, port } = await setup({ chats, files, answers });
+  const get = async (path) => {
+    const res = await fetch(`http://127.0.0.1:${port}${path}`);
+    return { status: res.status, type: res.headers.get('content-type'), cache: res.headers.get('cache-control'), body: Buffer.from(await res.arrayBuffer()) };
+  };
+  const stale = (id) => db.prepare('UPDATE users SET privacy_checked_at = 0 WHERE id = ?').run(id);
+  const asks = (id) => sent.filter((m) => m.method === 'getChat' && m.body.chat_id === id).length;
+  try {
+    const lena = client(port, { id: 40, first_name: 'Лена', last_name: 'Старая', username: 'lena_old', photo_url: 'https://t.me/i/userpic/320/one.jpg' });
+    const viewer = client(port, { id: 41, first_name: 'Зритель' });
+    await lena('GET', '/api/me');
+    await viewer('GET', '/api/me');
+    await app.profilesIdle();
+
+    // Фото сверили с Telegram и скачали: в приложение идёт свой адрес с версией фото и подписью
+    let u = (await viewer('GET', '/api/users/40')).data.user;
+    assert.match(u.photo_url, /^\/api\/avatar\/40\?v=B1&s=[\w-]{16}$/);
+    let r = await get(u.photo_url);
+    assert.equal(r.status, 200);
+    assert.equal(r.type, 'image/jpeg');
+    assert.equal(r.cache, 'public, max-age=31536000, immutable');
+    assert.deepEqual(r.body, jpeg(10), 'в списках 160 px');
+    assert.deepEqual((await get(u.photo_url + '&big=1')).body, jpeg(11), 'в шапке профиля 320 px');
+    assert.ok(!sent.some((m) => m.method === 'download' && /p640/.test(m.body.file_path)), '640 px не качаем');
+    assert.equal((await get(u.photo_url.replace(/s=[\w-]+/, 's=AAAAAAAAAAAAAAAA'))).status, 403, 'без подписи не отдаём');
+    assert.equal((await get(u.photo_url.replace('/40?', '/41?'))).status, 403, 'подпись от чужого фото не подходит');
+    // Пока сверка свежая, Telegram зря не спрашиваем
+    const before = asks(40);
+    await viewer('GET', '/api/users/40');
+    await lena('GET', '/api/me');
+    await app.profilesIdle();
+    assert.equal(asks(40), before);
+
+    // Лена сменила в Telegram имя, ник и фото, а приложение не открывала: зритель открыл анкету и видит новое
+    chats[40] = { id: 40, first_name: 'Лена', last_name: 'Новая', username: 'lena_new', photo: photo(2) };
+    v = 2;
+    stale(40);
+    u = (await viewer('GET', '/api/users/40')).data.user;
+    assert.equal(u.name, 'Лена Новая');
+    assert.equal(u.username, 'lena_new');
+    assert.match(u.photo_url, /v=B2/);
+    assert.deepEqual((await get(u.photo_url)).body, jpeg(20));
+    // По старому адресу уже новое фото, но без вечного кэша
+    r = await get(u.photo_url.replace('v=B2', 'v=B1'));
+    assert.deepEqual(r.body, jpeg(20));
+    assert.equal(r.cache, 'no-cache');
+
+    // Лена открыла приложение с новым фото, которое мы ещё не скачали: сразу показываем его по ссылке из Telegram,
+    // а сверка идёт тут же, не дожидаясь срока
+    chats[40] = { ...chats[40], photo: photo(3) };
+    v = 3;
+    const lena2 = client(port, { id: 40, first_name: 'Лена', last_name: 'Новая', username: 'lena_new', photo_url: 'https://t.me/i/userpic/320/two.jpg' });
+    assert.equal((await lena2('GET', '/api/me')).data.user.photo_url, 'https://t.me/i/userpic/320/two.jpg');
+    await app.profilesIdle();
+    assert.match((await lena2('GET', '/api/me')).data.user.photo_url, /^\/api\/avatar\/40\?v=B3/);
+
+    // Фото убрали или скрыли настройками приватности: показываем букву, а фото больше не отдаём
+    const old = (await viewer('GET', '/api/users/40')).data.user.photo_url;
+    delete chats[40].photo;
+    stale(40);
+    assert.equal((await viewer('GET', '/api/users/40')).data.user.photo_url, null);
+    assert.equal((await get(old)).status, 404);
+
+    // Бот человека не видит (не запускал бота): фото по ссылке из Telegram, как раньше.
+    // Открыл приложение без фото: старую ссылку не держим. Сообщение боту ссылку на фото не стирает
+    const anon = (photo_url) => client(port, { id: 42, first_name: 'Аноним', ...(photo_url ? { photo_url } : {}) });
+    assert.equal((await anon('https://t.me/i/userpic/320/x.jpg')('GET', '/api/me')).data.user.photo_url, 'https://t.me/i/userpic/320/x.jpg');
+    await botHandler.handleUpdate({ update_id: 1, message: { message_id: 1, chat: { id: 42, type: 'private' }, from: { id: 42, first_name: 'Аноним' }, text: 'привет' } });
+    assert.equal(app.getUser(42).photo_url, 'https://t.me/i/userpic/320/x.jpg');
+    assert.equal((await anon()('GET', '/api/me')).data.user.photo_url, null);
+
+    // Фоновая сверка доходит и до тех, кто давно не открывал приложение
+    chats[41] = { id: 41, first_name: 'Зритель', last_name: 'Переименованный' };
+    stale(41);
+    assert.ok((await app.refreshProfiles()) >= 1);
+    assert.equal(app.getUser(41).last_name, 'Переименованный');
   } finally {
     server.close();
   }
@@ -652,7 +847,13 @@ test('партнёрская программа: ссылка, приглашё�
     assert.equal(db.prepare('SELECT start_param FROM users WHERE id = 200').get().start_param, '_tgr_AAA');
     assert.equal(db.prepare('SELECT referrer_id FROM users WHERE id = 200').get().referrer_id, 100);
     assert.ok(sent.some((s) => s.body?.chat_id === 100 && /пришёл новый человек/.test(s.body.text)), 'партнёру сообщили о новом приглашённом');
-    assert.ok(sent.some((s) => s.body?.chat_id === 200 && /Comn Course/.test(s.body.text)), 'новичок получил приветствие');
+    const hello = sent.find((s) => s.body?.chat_id === 200);
+    assert.equal(hello.method, 'sendPhoto', 'приветствие с обложкой');
+    assert.match(hello.body.photo, /^https:\/\/app\.example\/bot\/welcome\.png\?v=[0-9a-f]{10}$/);
+    assert.match(hello.body.caption, /^<b>Привет, U200!<\/b>\n\n<b>Нужна помощь с учёбой\?<\/b>/, 'название уже на обложке, подпись начинается с дела');
+    assert.ok(hello.body.caption.length < 1024, 'подпись к картинке не длиннее лимита Telegram');
+    assert.equal(appUrl(hello.body), 'https://app.example/', 'главная кнопка открывает приложение');
+    assert.equal(hello.body.reply_markup.inline_keyboard[1][0].text, 'Звёзды за друзей: 20%');
     // Уже знакомый боту пользователь по ссылке приглашённым не становится
     await botHandler.handleUpdate(msgFrom(101, '/start _tgr_AAA'));
     assert.equal(db.prepare('SELECT start_param FROM users WHERE id = 101').get().start_param, null);
@@ -741,7 +942,7 @@ test('партнёрская программа: ссылка, приглашё�
     assert.equal(m.body.reply_markup.inline_keyboard[0][0].url, 'https://t.me/ComnCourseBot?profile');
     sent.length = 0;
     await botHandler.handleUpdate(msgFrom(100, '/start earn'));
-    assert.match(sent.find((s) => s.method === 'sendMessage').body.text, /Зарабатывай звёзды/);
+    assert.match(sent.find((s) => s.method === 'sendMessage').body.text, /Звёзды за друзей<\/b>/);
     sent.length = 0;
     await botHandler.handleUpdate(msgFrom(100, '/terms'));
     assert.match(sent[0].body.text, /6\. Партнёрская программа/);
@@ -790,7 +991,7 @@ test('партнёрская ссылка сохраняется сама: из 
     sent.length = 0;
     await botHandler.handleUpdate(msgFrom(100, 'Вот моя ссылка: https://t.me/ComnCourseBot?start=_tgr_OLD1'));
     let m = lastText(100);
-    assert.match(m.text, /Сохранил твою партнёрскую ссылку/);
+    assert.match(m.text, /Ссылка сохранена<\/b>/);
     assert.ok(m.text.includes('https://t.me/ComnCourseApp?start=_tgr_OLD1'), 'ссылка на основной юзернейм');
     assert.ok(m.reply_markup.inline_keyboard[0][0].url.startsWith('https://t.me/share/url?url='));
     assert.equal(m.reply_markup.inline_keyboard[1][0].web_app.url, 'https://app.example/#earn');
@@ -801,7 +1002,7 @@ test('партнёрская ссылка сохраняется сама: из 
 
     // Ссылка под словом (text_link) и в подписи к картинке
     await botHandler.handleUpdate({ update_id: 3, message: { message_id: 3, chat: { id: 101, type: 'private' }, from: { id: 101, first_name: 'Б' }, text: 'моя ссылка', entities: [{ type: 'text_link', offset: 0, length: 10, url: 'https://t.me/ComnCourseApp?start=_tgr_B2' }] } });
-    assert.match(lastText(101).text, /Сохранил/);
+    assert.match(lastText(101).text, /Ссылка сохранена/);
     await botHandler.handleUpdate({ update_id: 4, message: { message_id: 4, chat: { id: 105, type: 'private' }, from: { id: 105, first_name: 'Е' }, photo: [{ file_id: 'x' }], caption: 'Заходи t.me/ComnCourseApp?ref=E5' } });
     assert.equal(db.prepare('SELECT affiliate_link FROM users WHERE id = 105').get().affiliate_link, 'https://t.me/ComnCourseApp?start=_tgr_E5');
 
@@ -814,10 +1015,27 @@ test('партнёрская ссылка сохраняется сама: из 
     await botHandler.handleUpdate(msgFrom(102, 'https://t.me/ComnCourseApp?start=_tgr_OLD1', 7));
     assert.match(lastText(102).text, /уже сохранил другой человек/);
     assert.equal(db.prepare('SELECT affiliate_link FROM users WHERE id = 102').get().affiliate_link, null);
-    // Обычный текст без ссылки: приветствие, как раньше
-    await botHandler.handleUpdate(msgFrom(102, 'привет', 8));
-    assert.match(lastText(102).text, /Comn Course/);
-    assert.match(lastText(102).text, /\/earn/);
+    // Обычный текст без ссылки читает команда: он уходит админу с подсказкой, как ответить
+    sent.length = 0;
+    await botHandler.handleUpdate(msgFrom(102, 'Привет! Не могу найти свой <запрос>', 8));
+    const toTeam = sent.find((s) => s.method === 'sendMessage' && s.body.chat_id === 999).body;
+    assert.match(toTeam.text, /Сообщение команде<\/b> · из чата с ботом/);
+    assert.match(toTeam.text, /<blockquote>Привет! Не могу найти свой &lt;запрос&gt;<\/blockquote>/);
+    assert.match(toTeam.text, /<code>\/reply 102 <\/code>/);
+    assert.match(lastText(102).text, /Сообщение у команды/);
+    // Картинка пересылается как есть
+    await botHandler.handleUpdate({ update_id: 81, message: { message_id: 81, chat: { id: 102, type: 'private' }, from: { id: 102, first_name: 'В' }, photo: [{ file_id: 'x' }], caption: 'вот скрин' } });
+    assert.deepEqual(sent.find((s) => s.method === 'forwardMessage').body, { chat_id: 999, from_chat_id: 102, message_id: 81 });
+    // Команда отвечает через /reply, посторонним команда недоступна
+    sent.length = 0;
+    await botHandler.handleUpdate(msgFrom(999, '/reply 102 Запрос лежит в разделе «Мои»', 82));
+    assert.match(lastText(102).text, /Ответ команды Comn Course<\/b>\n\nЗапрос лежит в разделе «Мои»/);
+    sent.length = 0;
+    await botHandler.handleUpdate(msgFrom(102, '/reply 100 привет', 83));
+    assert.equal(sent.length, 0);
+    // Стикер вместо слов: показываем, с чего начать
+    await botHandler.handleUpdate({ update_id: 84, message: { message_id: 84, chat: { id: 102, type: 'private' }, from: { id: 102, first_name: 'В' }, sticker: { file_id: 's' } } });
+    assert.match(textOf(sent.find((s) => s.body?.chat_id === 102)), /Нужна помощь с учёбой/);
 
     // Партнёр 103 ссылку не сохранял. По ней пришёл 200 и поднял анкету: Telegram показал партнёра,
     // и бот сам сохранил 103 его ссылку. 104 ещё не открывал бота: ссылка появится, когда откроет
@@ -902,7 +1120,13 @@ test('партнёрская программа выключена: раздел
     assert.match(sent[0].body.text, /пока не запущена/);
     sent.length = 0;
     await botHandler.handleUpdate(msgFrom(1, '/start'));
-    assert.doesNotMatch(sent[0].body.text, /earn/);
+    assert.match(textOf(sent[0]), /Нужна помощь с учёбой/);
+    assert.doesNotMatch(JSON.stringify(sent[0].body), /earn|Звёзды за друзей/);
+    sent.length = 0;
+    await botHandler.handleUpdate(msgFrom(1, '/terms'));
+    assert.match(sent[0].body.text, /^<b>Правила Comn Course<\/b>\n\n1\. /);
+    assert.doesNotMatch(sent[0].body.text, /Партнёрская программа/);
+    assert.equal((await u('GET', '/api/rules')).data.items.length, 5);
   } finally {
     server.close();
   }
@@ -966,5 +1190,74 @@ test('исполнитель может скрыть анкету из ката�
     assert.equal((await customer('GET', '/api/favorites')).data.executors.length, 1);
   } finally {
     server.close();
+  }
+});
+
+test('сообщение команде из приложения, правила, счётчик запросов', async () => {
+  const { sent, server, port } = await setup({ cfg: affConfig });
+  const down = await setup({ rejectSafe: (m, b) => m === 'sendMessage' && b.chat_id === 999 });
+  try {
+    const u = client(port, { id: 10, first_name: 'Маша', username: 'masha' });
+    assert.equal((await u('POST', '/api/support', { text: ' ' })).status, 400, 'пустое не отправляем');
+    sent.length = 0;
+    assert.equal((await u('POST', '/api/support', { text: 'Не включилось продвижение', topic: 'payment' })).status, 200);
+    const m = sent.find((s) => s.method === 'sendMessage' && s.body.chat_id === 999).body;
+    assert.match(m.text, /Вопрос по оплате<\/b> · из приложения/);
+    assert.match(m.text, /@masha \(<code>10<\/code>\)/);
+    assert.match(m.text, /<blockquote>Не включилось продвижение<\/blockquote>/);
+    assert.match(m.text, /<code>\/reply 10 <\/code>/, 'админу подсказка, как ответить');
+    for (let i = 0; i < 5; i++) assert.equal((await u('POST', '/api/support', { text: 'ещё ' + i })).status, 200);
+    assert.equal((await u('POST', '/api/support', { text: 'седьмое за час' })).status, 429);
+
+    // Админы недоступны: честно говорим, что не передали
+    const lost = client(down.port, { id: 10, first_name: 'Маша' });
+    assert.equal((await lost('POST', '/api/support', { text: 'ау' })).status, 503);
+
+    // Правила в приложении те же, что по /terms: с партнёрской программой шесть пунктов
+    const rules = (await u('GET', '/api/rules')).data;
+    assert.equal(rules.items.length, 6);
+    assert.match(rules.items[5], /Партнёрская программа/);
+
+    // Сколько запросов человек оставил: видно в его профиле
+    await u('POST', '/api/requests', { category: 'work', title: 'Курсовая', subject: 'Физика' });
+    assert.equal((await u('GET', '/api/me')).data.stats.requests, 1);
+    const other = client(port, { id: 11, first_name: 'Вася' });
+    assert.equal((await other('GET', '/api/users/10')).data.stats.requests, 1);
+  } finally {
+    server.close();
+    down.server.close();
+  }
+});
+
+test('приветствие: обложка по ссылке, потом по file_id; без картинки уходит текстом; /avatar ставит аватарку', async () => {
+  const withId = await setup({ answers: { sendPhoto: { message_id: 1, photo: [{ file_id: 'small' }, { file_id: 'BIG' }] } } });
+  const noPhoto = await setup({ rejectSafe: (m) => m === 'sendPhoto' });
+  try {
+    // Первый раз Telegram забирает картинку по ссылке, дальше шлём её по file_id
+    await withId.botHandler.handleUpdate(msgFrom(1, '/start'));
+    await withId.botHandler.handleUpdate(msgFrom(2, '/start'));
+    const photos = withId.sent.filter((s) => s.method === 'sendPhoto').map((s) => s.body.photo);
+    assert.match(photos[0], /^https:\/\/app\.example\/bot\/welcome\.png\?v=/);
+    assert.equal(photos[1], 'BIG');
+    assert.ok(!withId.sent.some((s) => s.method === 'sendMessage'), 'второго сообщения с тем же текстом нет');
+
+    // Картинка не отправилась: приветствие всё равно приходит, текстом и с названием
+    await noPhoto.botHandler.handleUpdate(msgFrom(1, '/start'));
+    const plain = noPhoto.sent.find((s) => s.method === 'sendMessage').body;
+    assert.match(plain.text, /^<b>Привет, U1!<\/b> Это Comn Course: студенты помогают студентам\./);
+    assert.equal(appUrl(plain), 'https://app.example/');
+
+    // Аватарку бота ставит админ, из файла в репозитории
+    withId.sent.length = 0;
+    await withId.botHandler.handleUpdate(msgFrom(1, '/avatar'));
+    assert.ok(!withId.sent.some((s) => s.method === 'setMyProfilePhoto'), 'не админу команда недоступна');
+    await withId.botHandler.handleUpdate(msgFrom(999, '/avatar'));
+    const up = withId.sent.find((s) => s.method === 'setMyProfilePhoto');
+    assert.deepEqual(up.body, { photo: { type: 'static', photo: 'attach://avatar' } });
+    assert.deepEqual(up.files, ['avatar']);
+    assert.match(withId.sent.at(-1).body.text, /Аватарка бота обновлена/);
+  } finally {
+    withId.server.close();
+    noPhoto.server.close();
   }
 });

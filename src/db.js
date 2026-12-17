@@ -76,6 +76,7 @@ export function openDb(file) {
       to_user INTEGER NOT NULL REFERENCES users(id),
       request_id INTEGER REFERENCES requests(id),
       review_asked INTEGER NOT NULL DEFAULT 0,
+      role TEXT NOT NULL DEFAULT 'executor', -- кому писали: исполнителю (executor) или заказчику (customer)
       created_at INTEGER NOT NULL
     );
     CREATE INDEX IF NOT EXISTS contacts_pair ON contacts(from_user, to_user);
@@ -147,6 +148,18 @@ export function openDb(file) {
       text TEXT NOT NULL DEFAULT '',
       created_at INTEGER NOT NULL
     );
+
+    -- Фото профиля, которое видит бот (getChat). Храним у себя и отдаём со своего адреса /api/avatar/:id.
+    -- uid: версия фото (file_unique_id из Telegram), меняется вместе с фото; пустая строка: фото нет или оно скрыто.
+    -- src: ссылка на фото из initData на момент сверки. Если человек сменил фото, ссылка в initData станет другой.
+    CREATE TABLE IF NOT EXISTS avatars (
+      user_id INTEGER PRIMARY KEY,
+      uid TEXT NOT NULL DEFAULT '',
+      src TEXT,
+      small BLOB,
+      big BLOB,
+      updated_at INTEGER NOT NULL
+    );
   `);
   // Миграции для баз, созданных до этих колонок
   const cols = (t) => db.prepare(`PRAGMA table_info(${t})`).all().map((c) => c.name);
@@ -156,6 +169,14 @@ export function openDb(file) {
   if (!cols('requests').includes('bump_stars')) db.exec('ALTER TABLE requests ADD COLUMN bump_stars INTEGER NOT NULL DEFAULT 0');
   if (!cols('executor_profiles').includes('is_hidden')) db.exec('ALTER TABLE executor_profiles ADD COLUMN is_hidden INTEGER NOT NULL DEFAULT 0');
   if (!cols('executor_profiles').includes('bump_stars')) db.exec('ALTER TABLE executor_profiles ADD COLUMN bump_stars INTEGER NOT NULL DEFAULT 0');
+  // Роль того, кому написали. В лигу и плитку «написали» идут только обращения к исполнителю.
+  // Старые записи: заказчик, если писали по его же запросу или до того, как он завёл анкету исполнителя.
+  if (!cols('contacts').includes('role')) {
+    db.exec(`ALTER TABLE contacts ADD COLUMN role TEXT NOT NULL DEFAULT 'executor';
+      UPDATE contacts SET role = 'customer'
+        WHERE request_id IN (SELECT id FROM requests WHERE customer_id = contacts.to_user)
+           OR NOT EXISTS (SELECT 1 FROM executor_profiles p WHERE p.user_id = contacts.to_user AND p.created_at <= contacts.created_at);`);
+  }
   if (!cols('payments').includes('request_id')) db.exec('ALTER TABLE payments ADD COLUMN request_id INTEGER');
   // Партнёрская программа
   const userCols = cols('users');
@@ -167,6 +188,7 @@ export function openDb(file) {
   if (!userCols.includes('affiliate_link')) db.exec('ALTER TABLE users ADD COLUMN affiliate_link TEXT');
   // Закрыта ли ссылка на аккаунт в приватности Telegram (getChat → has_private_forwards): 1/0, NULL — не проверяли
   if (!userCols.includes('private_forwards')) db.exec('ALTER TABLE users ADD COLUMN private_forwards INTEGER');
+  // Когда последний раз сверяли профиль с Telegram (getChat): имя, юзернейм, приватность, фото
   if (!userCols.includes('privacy_checked_at')) db.exec('ALTER TABLE users ADD COLUMN privacy_checked_at INTEGER');
   const payCols = cols('payments');
   // Когда платёж сверен с транзакциями бота в Telegram (getStarTransactions)

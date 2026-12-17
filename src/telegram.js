@@ -41,16 +41,8 @@ export function signInitData(fields, botToken) {
 }
 
 export function createBotApi({ token, base = 'https://api.telegram.org', log = console }) {
-  async function call(method, body = {}) {
-    if (!token) {
-      log.warn?.(`[bot] BOT_TOKEN не задан, пропускаю ${method}`);
-      return null;
-    }
-    const res = await fetch(`${base}/bot${token}/${method}`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify(body),
-    });
+  const request = async (method, init) => {
+    const res = await fetch(`${base}/bot${token}/${method}`, { method: 'POST', ...init });
     const data = await res.json().catch(() => ({ ok: false, description: `HTTP ${res.status}` }));
     if (!data.ok) {
       const err = new Error(`${method}: ${data.description}`);
@@ -58,6 +50,33 @@ export function createBotApi({ token, base = 'https://api.telegram.org', log = c
       throw err;
     }
     return data.result;
+  };
+  const json = (method, body) => request(method, { headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+
+  // Главная кнопка в сообщениях цветная (поле style, Bot API 9.4). Уведомление важнее оформления:
+  // если Telegram не примет сообщение с цветной кнопкой, шлём его с обычными и цвет больше не добавляем.
+  let styles = true;
+  const hasStyle = (body) => !!body?.reply_markup && JSON.stringify(body.reply_markup).includes('"style"');
+  const plain = (body) => JSON.parse(JSON.stringify(body, (k, v) => (k === 'style' ? undefined : v)));
+
+  async function call(method, body = {}) {
+    if (!token) {
+      log.warn?.(`[bot] BOT_TOKEN не задан, пропускаю ${method}`);
+      return null;
+    }
+    const styled = hasStyle(body);
+    if (!styled || !styles) return json(method, styled ? plain(body) : body);
+    try {
+      return await json(method, body);
+    } catch (e) {
+      if (e.code !== 400) throw e;
+      const result = await json(method, plain(body)).catch(() => {
+        throw e; // дело не в кнопке: отдаём первую ошибку
+      });
+      styles = false;
+      log.warn?.(`[bot] цветные кнопки не приняты (${e.message}), дальше шлём обычные`);
+      return result;
+    }
   }
   // Ошибки уведомлений не должны ронять запросы пользователя
   async function safe(method, body) {
@@ -68,7 +87,30 @@ export function createBotApi({ token, base = 'https://api.telegram.org', log = c
       return null;
     }
   }
-  return { call, safe };
+  // Метод с файлом (аватарка бота): поля и файлы уходят одной формой, на файл ссылаются как attach://имя
+  async function upload(method, fields, files) {
+    if (!token) return null;
+    const form = new FormData();
+    for (const [k, v] of Object.entries(fields)) form.set(k, typeof v === 'string' ? v : JSON.stringify(v));
+    for (const [k, f] of Object.entries(files)) form.set(k, new Blob([f.data], { type: f.type }), f.name);
+    return request(method, { body: form });
+  }
+  // Файл с серверов Telegram по file_path из getFile (фото профиля). null, если не скачался или слишком большой.
+  // В сообщение об ошибке адрес не попадает: в нём токен бота.
+  async function download(filePath, maxBytes = 2 * 1024 * 1024) {
+    if (!token || !filePath) return null;
+    try {
+      const res = await fetch(`${base}/file/bot${token}/${filePath}`, { signal: AbortSignal.timeout(15000) });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      if (Number(res.headers.get('content-length')) > maxBytes) throw new Error('файл слишком большой');
+      const data = Buffer.from(await res.arrayBuffer());
+      return data.length && data.length <= maxBytes ? data : null;
+    } catch (e) {
+      log.warn?.(`[bot] download: ${e.message}`);
+      return null;
+    }
+  }
+  return { call, safe, upload, download };
 }
 
 export const escapeHtml = (s = '') =>
@@ -87,4 +129,10 @@ export const mention = (u) => {
   const url = chatUrl(u);
   const name = escapeHtml(displayName(u));
   return url ? `<a href="${url}">${name}</a>` : `<b>${name}</b>`;
+};
+// То же имя для заголовка, который уже набран жирным: со ссылкой на чат, если она есть, но без своего <b>
+export const linkName = (u) => {
+  const url = chatUrl(u);
+  const name = escapeHtml(displayName(u));
+  return url ? `<a href="${url}">${name}</a>` : name;
 };
