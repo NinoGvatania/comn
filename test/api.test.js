@@ -14,7 +14,8 @@ const config = {
 };
 
 // stars: транзакции бота для getStarTransactions (массив в том порядке, в каком их отдаёт Telegram)
-function setup({ cfg = config, stars = null, rejectSafe, chats = {}, me = null, answers = {} } = {}) {
+// answers: ответы на методы бота (значение или функция от тела запроса); files: файлы по file_path для download
+function setup({ cfg = config, stars = null, rejectSafe, chats = {}, me = null, answers = {}, files = {} } = {}) {
   const db = openDb(':memory:');
   const sent = [];
   const bot = {
@@ -29,7 +30,12 @@ function setup({ cfg = config, stars = null, rejectSafe, chats = {}, me = null, 
       if (method === 'getChat') return chats[body.chat_id] || true;
       if (method === 'getMe' && me) return me;
       if (rejectSafe?.(method, body)) return null;
-      return answers[method] ?? true;
+      const a = answers[method];
+      return (typeof a === 'function' ? a(body) : a) ?? true;
+    },
+    async download(filePath) {
+      sent.push({ method: 'download', body: { file_path: filePath } });
+      return files[filePath] ?? null;
     },
     async upload(method, fields, files) {
       sent.push({ method, body: fields, files: Object.keys(files) });
@@ -637,6 +643,99 @@ test('контакт: id, если приватность позволяет, и
     r = await d('POST', '/api/contact', { user_id: 30 });
     assert.equal(r.data.link, 'https://t.me/anya');
     assert.equal(btn(lastTo(30)), 'tg://user?id=33');
+  } finally {
+    server.close();
+  }
+});
+
+test('профиль из Telegram: имя, ник и фото обновляются сами, фото отдаём со своего адреса', async () => {
+  const jpeg = (n) => Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0, 16, 0x4a, 0x46, 0x49, 0x46, 0, n, 1, 1, 0, 0]);
+  const photo = (v) => ({ small_file_id: `cs${v}`, small_file_unique_id: `S${v}`, big_file_id: `cb${v}`, big_file_unique_id: `B${v}` });
+  let v = 1;
+  const chats = { 40: { id: 40, first_name: 'Лена', last_name: 'Старая', username: 'lena_old', photo: photo(1) } };
+  const files = {};
+  for (const n of [1, 2, 3]) Object.assign(files, { [`photos/p160_${n}.jpg`]: jpeg(n * 10), [`photos/p320_${n}.jpg`]: jpeg(n * 10 + 1) });
+  const answers = {
+    // Размеры в ответе Telegram идут не по порядку: берём 160 для списков и 320 для профиля, 640 не нужен
+    getUserProfilePhotos: () => ({ total_count: 1, photos: [[{ file_id: `p640_${v}`, width: 640, height: 640 }, { file_id: `p160_${v}`, width: 160, height: 160 }, { file_id: `p320_${v}`, width: 320, height: 320 }]] }),
+    getFile: (b) => ({ file_id: b.file_id, file_path: `photos/${b.file_id}.jpg` }),
+  };
+  const { db, sent, app, botHandler, server, port } = await setup({ chats, files, answers });
+  const get = async (path) => {
+    const res = await fetch(`http://127.0.0.1:${port}${path}`);
+    return { status: res.status, type: res.headers.get('content-type'), cache: res.headers.get('cache-control'), body: Buffer.from(await res.arrayBuffer()) };
+  };
+  const stale = (id) => db.prepare('UPDATE users SET privacy_checked_at = 0 WHERE id = ?').run(id);
+  const asks = (id) => sent.filter((m) => m.method === 'getChat' && m.body.chat_id === id).length;
+  try {
+    const lena = client(port, { id: 40, first_name: 'Лена', last_name: 'Старая', username: 'lena_old', photo_url: 'https://t.me/i/userpic/320/one.jpg' });
+    const viewer = client(port, { id: 41, first_name: 'Зритель' });
+    await lena('GET', '/api/me');
+    await viewer('GET', '/api/me');
+    await app.profilesIdle();
+
+    // Фото сверили с Telegram и скачали: в приложение идёт свой адрес с версией фото и подписью
+    let u = (await viewer('GET', '/api/users/40')).data.user;
+    assert.match(u.photo_url, /^\/api\/avatar\/40\?v=B1&s=[\w-]{16}$/);
+    let r = await get(u.photo_url);
+    assert.equal(r.status, 200);
+    assert.equal(r.type, 'image/jpeg');
+    assert.equal(r.cache, 'public, max-age=31536000, immutable');
+    assert.deepEqual(r.body, jpeg(10), 'в списках 160 px');
+    assert.deepEqual((await get(u.photo_url + '&big=1')).body, jpeg(11), 'в шапке профиля 320 px');
+    assert.ok(!sent.some((m) => m.method === 'download' && /p640/.test(m.body.file_path)), '640 px не качаем');
+    assert.equal((await get(u.photo_url.replace(/s=[\w-]+/, 's=AAAAAAAAAAAAAAAA'))).status, 403, 'без подписи не отдаём');
+    assert.equal((await get(u.photo_url.replace('/40?', '/41?'))).status, 403, 'подпись от чужого фото не подходит');
+    // Пока сверка свежая, Telegram зря не спрашиваем
+    const before = asks(40);
+    await viewer('GET', '/api/users/40');
+    await lena('GET', '/api/me');
+    await app.profilesIdle();
+    assert.equal(asks(40), before);
+
+    // Лена сменила в Telegram имя, ник и фото, а приложение не открывала: зритель открыл анкету и видит новое
+    chats[40] = { id: 40, first_name: 'Лена', last_name: 'Новая', username: 'lena_new', photo: photo(2) };
+    v = 2;
+    stale(40);
+    u = (await viewer('GET', '/api/users/40')).data.user;
+    assert.equal(u.name, 'Лена Новая');
+    assert.equal(u.username, 'lena_new');
+    assert.match(u.photo_url, /v=B2/);
+    assert.deepEqual((await get(u.photo_url)).body, jpeg(20));
+    // По старому адресу уже новое фото, но без вечного кэша
+    r = await get(u.photo_url.replace('v=B2', 'v=B1'));
+    assert.deepEqual(r.body, jpeg(20));
+    assert.equal(r.cache, 'no-cache');
+
+    // Лена открыла приложение с новым фото, которое мы ещё не скачали: сразу показываем его по ссылке из Telegram,
+    // а сверка идёт тут же, не дожидаясь срока
+    chats[40] = { ...chats[40], photo: photo(3) };
+    v = 3;
+    const lena2 = client(port, { id: 40, first_name: 'Лена', last_name: 'Новая', username: 'lena_new', photo_url: 'https://t.me/i/userpic/320/two.jpg' });
+    assert.equal((await lena2('GET', '/api/me')).data.user.photo_url, 'https://t.me/i/userpic/320/two.jpg');
+    await app.profilesIdle();
+    assert.match((await lena2('GET', '/api/me')).data.user.photo_url, /^\/api\/avatar\/40\?v=B3/);
+
+    // Фото убрали или скрыли настройками приватности: показываем букву, а фото больше не отдаём
+    const old = (await viewer('GET', '/api/users/40')).data.user.photo_url;
+    delete chats[40].photo;
+    stale(40);
+    assert.equal((await viewer('GET', '/api/users/40')).data.user.photo_url, null);
+    assert.equal((await get(old)).status, 404);
+
+    // Бот человека не видит (не запускал бота): фото по ссылке из Telegram, как раньше.
+    // Открыл приложение без фото: старую ссылку не держим. Сообщение боту ссылку на фото не стирает
+    const anon = (photo_url) => client(port, { id: 42, first_name: 'Аноним', ...(photo_url ? { photo_url } : {}) });
+    assert.equal((await anon('https://t.me/i/userpic/320/x.jpg')('GET', '/api/me')).data.user.photo_url, 'https://t.me/i/userpic/320/x.jpg');
+    await botHandler.handleUpdate({ update_id: 1, message: { message_id: 1, chat: { id: 42, type: 'private' }, from: { id: 42, first_name: 'Аноним' }, text: 'привет' } });
+    assert.equal(app.getUser(42).photo_url, 'https://t.me/i/userpic/320/x.jpg');
+    assert.equal((await anon()('GET', '/api/me')).data.user.photo_url, null);
+
+    // Фоновая сверка доходит и до тех, кто давно не открывал приложение
+    chats[41] = { id: 41, first_name: 'Зритель', last_name: 'Переименованный' };
+    stale(41);
+    assert.ok((await app.refreshProfiles()) >= 1);
+    assert.equal(app.getUser(41).last_name, 'Переименованный');
   } finally {
     server.close();
   }

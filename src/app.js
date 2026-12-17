@@ -13,6 +13,7 @@ const MIME = { '.woff2': 'font/woff2', '.html': 'text/html; charset=utf-8', '.js
 
 const now = () => Math.floor(Date.now() / 1000);
 const DAY = 86400;
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms).unref());
 
 // ---------- тексты сообщений бота ----------
 // Каждое сообщение устроено одинаково: значок и заголовок жирным, пара строк по делу,
@@ -86,29 +87,154 @@ export function createApp({ db, bot, config, log = console }) {
   };
 
   // ---------- пользователи ----------
-  const upsertUser = (u) => {
+  // fromInitData: данные пришли из мини-приложения. Ссылка на фото там есть, только если фото разрешает показать
+  // приватность Telegram, поэтому её отсутствие значит «фото нет» и старую не держим.
+  // В сообщениях боту ссылки на фото не бывает вовсе: там прежнюю оставляем.
+  const upsertUser = (u, { fromInitData = false } = {}) => {
     const t = now();
+    const photo = /^https:\/\//.test(u.photo_url || '') ? u.photo_url : null;
     q(`INSERT INTO users (id, username, first_name, last_name, photo_url, created_at, last_seen_at)
        VALUES (?, ?, ?, ?, ?, ?, ?)
-       ON CONFLICT(id) DO UPDATE SET username=excluded.username, first_name=excluded.first_name,
-         last_name=excluded.last_name, photo_url=COALESCE(excluded.photo_url, users.photo_url), last_seen_at=excluded.last_seen_at`).run(
-      u.id, u.username || null, u.first_name || '', u.last_name || '', u.photo_url || null, t, t,
+       ON CONFLICT(id) DO UPDATE SET username=excluded.username, first_name=excluded.first_name, last_name=excluded.last_name,
+         photo_url=${fromInitData ? 'excluded.photo_url' : 'COALESCE(excluded.photo_url, users.photo_url)'}, last_seen_at=excluded.last_seen_at`).run(
+      u.id, u.username || null, u.first_name || '', u.last_name || '', photo, t, t,
     );
     return q('SELECT * FROM users WHERE id = ?').get(u.id);
   };
   const getUser = (id) => q('SELECT * FROM users WHERE id = ?').get(id);
 
-  // Проверяем через getChat, закрыта ли у человека ссылка на аккаунт, и заодно обновляем юзернейм
+  // ---------- профиль из Telegram: имя, юзернейм, приватность, фото ----------
+  // Telegram не сообщает боту, что человек сменил имя или фото, поэтому сверяемся сами через getChat:
+  // когда человек открывает приложение (не чаще раза в PROFILE_TTL, а сменил фото — сразу), когда кто-то
+  // открывает его анкету, и в фоне по тем, кого дольше всех не сверяли (refreshProfiles).
+  // Фото храним у себя и отдаём со своего адреса: серверы Telegram с телефона открываются не всегда быстро,
+  // а пока фото не загрузилось, на месте аватарки было пусто. Адрес с версией фото кэшируется навсегда.
+  const PROFILE_TTL = 10 * 60;
+  const SWEEP_TTL = 6 * 3600;
+  const isStale = (u, ttl = PROFILE_TTL) => !u.privacy_checked_at || u.privacy_checked_at < now() - ttl;
   const setPrivate = (id, pf) => q('UPDATE users SET private_forwards = ?, privacy_checked_at = ? WHERE id = ?').run(pf, now(), id);
-  const refreshPrivacy = async (u) => {
-    const chat = await bot.safe('getChat', { chat_id: u.id });
-    if (!chat || typeof chat !== 'object') return u;
-    const pf = chat.has_private_forwards ? 1 : 0;
-    const username = chat.username || null;
-    q('UPDATE users SET private_forwards = ?, privacy_checked_at = ?, username = ? WHERE id = ?').run(pf, now(), username, u.id);
-    return { ...u, private_forwards: pf, username };
+
+  // Картинка ли это и какая: по первым байтам, а не по словам сервера
+  const imageType = (b) => {
+    if (!b || b.length < 12) return null;
+    if (b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff) return 'image/jpeg';
+    if (b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4e && b[3] === 0x47) return 'image/png';
+    const tag = (i) => String.fromCharCode(b[i], b[i + 1], b[i + 2], b[i + 3]);
+    return tag(0) === 'RIFF' && tag(8) === 'WEBP' ? 'image/webp' : null;
   };
-  const PRIVACY_TTL = 12 * 3600;
+  const fetchPhoto = async (fileId) => {
+    const file = fileId ? await bot.safe('getFile', { file_id: fileId }) : null;
+    const data = file?.file_path ? await bot.download?.(file.file_path) : null;
+    return imageType(data) ? data : null;
+  };
+  const saveAvatar = (userId, uid, src, small = null, big = null) =>
+    q(`INSERT INTO avatars (user_id, uid, src, small, big, updated_at) VALUES (?, ?, ?, ?, ?, ?)
+       ON CONFLICT(user_id) DO UPDATE SET uid = excluded.uid, src = excluded.src, small = excluded.small, big = excluded.big, updated_at = excluded.updated_at`)
+      .run(userId, uid, src, small, big, now());
+
+  // Фото, которое видит бот. Качаем, только если оно сменилось: 160 px для списков и 320 px для профиля
+  async function syncPhoto(u, photo) {
+    const cur = q('SELECT uid, src FROM avatars WHERE user_id = ?').get(u.id);
+    const src = u.photo_url || null;
+    if (!photo) {
+      if (!cur || cur.uid || cur.src !== src) saveAvatar(u.id, '', src);
+      return;
+    }
+    const uid = String(photo.big_file_unique_id || photo.small_file_unique_id || '');
+    if (!uid) return;
+    if (cur?.uid === uid) {
+      if (cur.src !== src) q('UPDATE avatars SET src = ? WHERE user_id = ?').run(src, u.id);
+      return;
+    }
+    // Размеры 160 и 320 есть в getUserProfilePhotos; если он ничего не отдал, берём 160 и 640 из getChat
+    const list = await bot.safe('getUserProfilePhotos', { user_id: u.id, limit: 1 });
+    const sizes = Array.isArray(list?.photos?.[0]) ? [...list.photos[0]].sort((a, b) => a.width - b.width) : [];
+    const pick = (w) => (sizes.find((x) => x.width >= w) || sizes.at(-1))?.file_id;
+    const smallId = pick(150) || photo.small_file_id;
+    const bigId = pick(300) || photo.big_file_id;
+    const [small, big] = await Promise.all([fetchPhoto(smallId), bigId && bigId !== smallId ? fetchPhoto(bigId) : null]);
+    if (!small && !big) return; // не скачалось: попробуем при следующей сверке, а пока остаётся прежнее
+    saveAvatar(u.id, uid, src, small || big, big || small);
+  }
+
+  async function syncProfile(id) {
+    const chat = await bot.safe('getChat', { chat_id: id });
+    if (!chat || typeof chat !== 'object') {
+      // Бот человека не видит (не запускал бота или заблокировал его): попробуем позже, а пока остаётся что есть
+      q('UPDATE users SET privacy_checked_at = ? WHERE id = ?').run(now(), id);
+      return getUser(id);
+    }
+    q('UPDATE users SET private_forwards = ?, privacy_checked_at = ?, username = ? WHERE id = ?').run(chat.has_private_forwards ? 1 : 0, now(), chat.username || null, id);
+    if (typeof chat.first_name === 'string' && chat.first_name) q('UPDATE users SET first_name = ?, last_name = ? WHERE id = ?').run(chat.first_name, chat.last_name || '', id);
+    const u = getUser(id);
+    await syncPhoto(u, chat.photo || null);
+    return u;
+  }
+  // Одна сверка на человека за раз: параллельные просьбы ждут ту же
+  const profileSyncs = new Map();
+  const refreshProfile = (id) => {
+    if (!profileSyncs.has(id)) {
+      const p = syncProfile(id)
+        .catch((e) => (log.error?.(e), getUser(id)))
+        .finally(() => profileSyncs.delete(id));
+      profileSyncs.set(id, p);
+    }
+    return profileSyncs.get(id);
+  };
+  // Сверить в фоне, если давно не сверяли или если точно знаем, что профиль сменился
+  const touchProfile = (u, changed = false) => {
+    if (config.botToken && u && (changed || isStale(u))) refreshProfile(u.id);
+  };
+  // Фоновая сверка раз в 10 минут (server.js): сначала те, чьё фото ещё не забирали, потом кого дольше всех не сверяли.
+  // По одному человеку за раз, и новый проход не начинается, пока не кончился прежний
+  let sweeping = false;
+  async function refreshProfiles(limit = 100) {
+    if (!config.botToken || sweeping) return 0;
+    sweeping = true;
+    try {
+      const ids = q(`SELECT u.id FROM users u LEFT JOIN avatars a ON a.user_id = u.id
+          WHERE u.is_banned = 0 AND COALESCE(u.privacy_checked_at, 0) < ?
+          ORDER BY a.user_id IS NULL DESC, COALESCE(u.privacy_checked_at, 0) LIMIT ?`).all(now() - SWEEP_TTL, limit).map((r) => r.id);
+      for (const id of ids) await refreshProfile(id);
+      return ids.length;
+    } finally {
+      sweeping = false;
+    }
+  }
+  // Для тестов: дождаться сверок, запущенных в фоне
+  const profilesIdle = () => Promise.all([...profileSyncs.values()]);
+
+  // Адрес фото для приложения: свой, с версией, если фото сверили с Telegram и в initData оно с тех пор не менялось.
+  // Иначе ссылка из initData, как раньше. Фото отдаём без входа (картинке заголовок не передать),
+  // но только по ссылке из приложения: в ней подпись.
+  const avatarKey = crypto.createHash('sha256').update('ava:' + (config.botToken || 'dev')).digest();
+  const avatarSig = (id) => crypto.createHmac('sha256', avatarKey).update(String(id)).digest('base64url').slice(0, 16);
+  const avatarStmt = db.prepare('SELECT uid, src FROM avatars WHERE user_id = ?');
+  const photoOf = (u) => {
+    const a = avatarStmt.get(u.id);
+    if (!a || a.src !== (u.photo_url || null)) return u.photo_url || null;
+    return a.uid ? `/api/avatar/${u.id}?v=${encodeURIComponent(a.uid)}&s=${avatarSig(u.id)}` : null;
+  };
+  const serveAvatar = (req, res, id, params) => {
+    const sig = Buffer.from(params.get('s') || '');
+    const want = Buffer.from(avatarSig(id));
+    const signed = sig.length === want.length && crypto.timingSafeEqual(sig, want);
+    const row = signed ? q('SELECT uid, small, big FROM avatars WHERE user_id = ?').get(id) : null;
+    const data = row?.uid ? (params.has('big') ? row.big || row.small : row.small || row.big) : null;
+    if (!data) {
+      res.writeHead(signed ? 404 : 403, { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' });
+      return res.end();
+    }
+    // Адрес с нынешней версией фото не устареет никогда. По старому отдаём новое фото, но без долгого кэша
+    res.writeHead(200, {
+      'content-type': imageType(data) || 'application/octet-stream',
+      'content-length': data.length,
+      'cache-control': params.get('v') === row.uid ? 'public, max-age=31536000, immutable' : 'no-cache',
+      'x-content-type-options': 'nosniff',
+      'content-security-policy': "default-src 'none'",
+    });
+    res.end(req.method === 'HEAD' ? undefined : data);
+  };
 
   const ratingOf = (userId, role) => {
     const r = q('SELECT COUNT(*) AS count, AVG(rating) AS avg FROM reviews WHERE target_id = ? AND role = ?').get(userId, role);
@@ -179,7 +305,7 @@ export function createApp({ db, bot, config, log = console }) {
     id: u.id,
     name: displayName(u),
     username: u.username,
-    photo_url: u.photo_url,
+    photo_url: photoOf(u),
     has_username: !!u.username,
     can_open_chat: !!chatUrl(u),
   };
@@ -261,11 +387,12 @@ export function createApp({ db, bot, config, log = console }) {
       tgUser = { id: devId, first_name: `Тест ${devId}`, username: `test${devId}` };
     }
     if (!tgUser) throw new HttpError(401, 'Открой приложение из Telegram');
-    const isNew = !getUser(tgUser.id);
-    const user = upsertUser(tgUser);
+    const before = getUser(tgUser.id);
+    const user = upsertUser(tgUser, { fromInitData: !!valid });
     if (user.is_banned) throw new HttpError(403, 'Аккаунт заблокирован');
-    if (!user.privacy_checked_at || user.privacy_checked_at < now() - PRIVACY_TTL) refreshPrivacy(user).catch(() => {});
-    if (isNew && valid?.startParam) trackStart(user.id, valid.startParam);
+    // Имя и юзернейм только что пришли из Telegram. Другая ссылка на фото значит, что фото сменили: сверяемся сразу
+    touchProfile(user, !!before && (before.photo_url || null) !== (user.photo_url || null));
+    if (!before && valid?.startParam) trackStart(user.id, valid.startParam);
     return user;
   };
 
@@ -470,9 +597,12 @@ export function createApp({ db, bot, config, log = console }) {
   });
 
   // Публичный профиль
-  route('GET', '/api/users/:id', ({ user, params }) => {
-    const target = getUser(params.id);
+  route('GET', '/api/users/:id', async ({ user, params }) => {
+    let target = getUser(params.id);
     if (!target) throw new HttpError(404, 'Пользователь не найден');
+    // Анкету открыли, а с Telegram давно не сверялись: сверяем сейчас, чтобы имя и фото были свежими.
+    // Ждём не дольше полутора секунд, иначе свежее покажем при следующем открытии.
+    if (config.botToken && isStale(target)) target = (await Promise.race([refreshProfile(target.id), sleep(1500)])) || getUser(target.id);
     const ex = getExecutor(target.id);
     const viewerIsExecutor = !!getExecutor(user.id);
     const reviewsOf = (role) =>
@@ -752,7 +882,7 @@ export function createApp({ db, bot, config, log = console }) {
     if (before) (resetBoards(), notifyLeagueUp(target.id, before, leagueOf(target.id)));
 
     // Свежие настройки приватности обоих: от них зависит, какую ссылку можно дать
-    [target, user] = await Promise.all([refreshPrivacy(target), refreshPrivacy(user)]);
+    [target, user] = await Promise.all([refreshProfile(target.id), refreshProfile(user.id)]);
     const name = (u) => `<b>${escapeHtml(displayName(u))}</b>`;
     const profile = (u) => [appButton('Профиль', `user/${u.id}`, false)];
 
@@ -1163,6 +1293,8 @@ export function createApp({ db, bot, config, log = console }) {
         send(res, 200, { ok: true });
         return onWebhook?.(update);
       }
+      const ava = /^\/api\/avatar\/(\d{1,15})$/.exec(url.pathname);
+      if (ava && (req.method === 'GET' || req.method === 'HEAD')) return serveAvatar(req, res, Number(ava[1]), url.searchParams);
       if (!url.pathname.startsWith('/api/')) return serveStatic(res, url.pathname);
       const r = routes.find((x) => x.method === req.method && x.re.test(url.pathname));
       if (!r) throw new HttpError(404, 'Не найдено');
@@ -1214,5 +1346,5 @@ export function createApp({ db, bot, config, log = console }) {
     return asked;
   }
 
-  return { handleHttp, applyPayment, checkPromotion, tick, webhookSecret, upsertUser, getUser, notify, appButton, webAppButton, trackStart, syncStarTransactions, saveAffiliateLink, affiliateLinkOf, toSupport, supportAllowed, supportHead, supportFoot, metaGet, metaSet };
+  return { handleHttp, applyPayment, checkPromotion, tick, refreshProfiles, profilesIdle, webhookSecret, upsertUser, getUser, notify, appButton, webAppButton, trackStart, syncStarTransactions, saveAffiliateLink, affiliateLinkOf, toSupport, supportAllowed, supportHead, supportFoot, metaGet, metaSet };
 }

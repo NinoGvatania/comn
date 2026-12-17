@@ -95,7 +95,22 @@ export function createBotApi({ token, base = 'https://api.telegram.org', log = c
     for (const [k, f] of Object.entries(files)) form.set(k, new Blob([f.data], { type: f.type }), f.name);
     return request(method, { body: form });
   }
-  return { call, safe, upload };
+  // Файл с серверов Telegram по file_path из getFile (фото профиля). null, если не скачался или слишком большой.
+  // В сообщение об ошибке адрес не попадает: в нём токен бота.
+  async function download(filePath, maxBytes = 2 * 1024 * 1024) {
+    if (!token || !filePath) return null;
+    try {
+      const res = await fetch(`${base}/file/bot${token}/${filePath}`, { signal: AbortSignal.timeout(15000) });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      if (Number(res.headers.get('content-length')) > maxBytes) throw new Error('файл слишком большой');
+      const data = Buffer.from(await res.arrayBuffer());
+      return data.length && data.length <= maxBytes ? data : null;
+    } catch (e) {
+      log.warn?.(`[bot] download: ${e.message}`);
+      return null;
+    }
+  }
+  return { call, safe, upload, download };
 }
 
 export const escapeHtml = (s = '') =>

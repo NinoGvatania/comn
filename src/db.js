@@ -147,6 +147,18 @@ export function openDb(file) {
       text TEXT NOT NULL DEFAULT '',
       created_at INTEGER NOT NULL
     );
+
+    -- Фото профиля, которое видит бот (getChat). Храним у себя и отдаём со своего адреса /api/avatar/:id.
+    -- uid: версия фото (file_unique_id из Telegram), меняется вместе с фото; пустая строка: фото нет или оно скрыто.
+    -- src: ссылка на фото из initData на момент сверки. Если человек сменил фото, ссылка в initData станет другой.
+    CREATE TABLE IF NOT EXISTS avatars (
+      user_id INTEGER PRIMARY KEY,
+      uid TEXT NOT NULL DEFAULT '',
+      src TEXT,
+      small BLOB,
+      big BLOB,
+      updated_at INTEGER NOT NULL
+    );
   `);
   // Миграции для баз, созданных до этих колонок
   const cols = (t) => db.prepare(`PRAGMA table_info(${t})`).all().map((c) => c.name);
@@ -167,6 +179,7 @@ export function openDb(file) {
   if (!userCols.includes('affiliate_link')) db.exec('ALTER TABLE users ADD COLUMN affiliate_link TEXT');
   // Закрыта ли ссылка на аккаунт в приватности Telegram (getChat → has_private_forwards): 1/0, NULL — не проверяли
   if (!userCols.includes('private_forwards')) db.exec('ALTER TABLE users ADD COLUMN private_forwards INTEGER');
+  // Когда последний раз сверяли профиль с Telegram (getChat): имя, юзернейм, приватность, фото
   if (!userCols.includes('privacy_checked_at')) db.exec('ALTER TABLE users ADD COLUMN privacy_checked_at INTEGER');
   const payCols = cols('payments');
   // Когда платёж сверен с транзакциями бота в Telegram (getStarTransactions)
