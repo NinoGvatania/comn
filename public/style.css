@@ -642,4 +642,4 @@ html.typing .tabbar, html.typing .fab { display: none; }
 .resp-msg { margin-top: 10px; font-size: 14.5px; line-height: 1.4; white-space: pre-line; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
 .seg button { white-space: nowrap; position: relative; min-width: 0; }
 /* новые отклики: точка в углу переключателя, не сдвигает название; само число видно на вкладке «Мои» */
-.seg-dot { position: absolute; top: 7px; right: 8px; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); }
+.seg-dot { position: absolute; top: 5px; right: 5px; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); }
