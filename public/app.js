@@ -17,8 +17,17 @@ const fmtNum = (n) => (Math.round((Number(n) || 0) * 100) / 100).toLocaleString(
 // Примерная ширина строки в шрифте заголовков, в em. По ней длинные числа и имена ужимаются, а не вылезают за край
 const displayEm = (s) =>
   [...String(s)].reduce((w, ch) => w + (/\d/.test(ch) ? 0.84 : /[\s\u00a0\u202f]/.test(ch) ? 0.2 : /[,.:;!'|]/.test(ch) ? 0.3 : ch === '\ufe0f' ? 0 : /[ЖЩШЮМЫФжщшюмыфMWmw]/.test(ch) ? 1.06 : /\p{Extended_Pictographic}/u.test(ch) ? 1.3 : 0.76), 0);
-// Число в плитке: короткое остаётся крупным, длинное ужимается до ширины плитки
-const fitNum = (text) => `<div class="num fit" style="--w:${displayEm(text).toFixed(2)}">${text}</div>`;
+// Счётчик в плитке: до тысячи как есть, дальше коротко, как в Telegram: 1,2K, 12K. Цифры всегда одного размера
+const fmtCount = (v) => {
+  const n = Math.max(0, Math.floor(Number(v) || 0));
+  if (n < 1000) return fmtNum(n);
+  if (n < 10_000) return `${fmtNum(Math.floor(n / 100) / 10)}K`;
+  if (n < 1_000_000) return `${fmtNum(Math.floor(n / 1000))}K`;
+  return `${fmtNum(Math.floor(n / 100_000) / 10)}M`;
+};
+// Ряд плиток с точными числами: поровну в одну строку, а если число не влезает в свою долю, плитки встают
+// друг под другом во всю ширину. Шрифт цифр не меняется. --tile: самая широкая плитка (число 24px + поля)
+const tileVar = (nums) => `--tile:${Math.ceil(Math.max(...nums.map(displayEm)) * 24 + 32)}px`;
 // Имя в шапке профиля: самое длинное слово должно влезть в строку целиком, без переноса посреди слова
 const nameW = (name) => Math.max(1, ...String(name).split(/\s+/).flatMap((w) => w.split(/(?<=-)/)).map(displayEm)).toFixed(2);
 const fmtDateTime = (ts) => new Date(ts * 1000).toLocaleString('ru-RU', { day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' });
@@ -1224,10 +1233,10 @@ const reviewsWord = (n) => `${n} ${plural(n, 'отзыв', 'отзыва', 'от
 const ratingTile = (r, label, { href, rev } = {}) =>
   `<div class="stat${href || rev ? ' tap' : ''}"${href ? ` data-href="${href}"` : ''}${rev ? ` data-rev="${rev}" role="button"` : ''}><div class="num${r.avg != null ? '' : ' none'}">${r.avg != null ? `${fmtRating(r.avg)}<small>★</small>` : '—'}</div><div class="lbl">${label}<span>${r.count ? reviewsWord(r.count) : 'нет отзывов'}</span></div></div>`;
 const contactsTile = (n) =>
-  `<div class="stat">${fitNum(fmtNum(n))}<div class="lbl">${plural(n, 'написал', 'написали', 'написали')}<span>в Telegram</span></div></div>`;
+  `<div class="stat"><div class="num">${fmtCount(n)}</div><div class="lbl">${plural(n, 'написал', 'написали', 'написали')}<span>в Telegram</span></div></div>`;
 // У того, кто только заказывает, рядом с рейтингом стоит число его запросов: одна плитка в ряду смотрелась обрывком
 const requestsTile = (n, href) =>
-  `<div class="stat${href ? ' tap' : ''}"${href ? ` data-href="${href}"` : ''}>${fitNum(fmtNum(n))}<div class="lbl">${plural(n, 'запрос', 'запроса', 'запросов')}<span>за всё время</span></div></div>`;
+  `<div class="stat${href ? ' tap' : ''}"${href ? ` data-href="${href}"` : ''}><div class="num">${fmtCount(n)}</div><div class="lbl">${plural(n, 'запрос', 'запроса', 'запросов')}<span>за всё время</span></div></div>`;
 
 // Звёзды, которыми ставят оценку: наклейки с контуром, как значки лиг
 const RATE_STAR = '<svg viewBox="0 0 32 32" aria-hidden="true"><path d="M16 3.6 19.6 11.6 28.4 12.6 21.9 18.5 23.6 27.1 16 22.8 8.4 27.1 10.1 18.5 3.6 12.6 12.4 11.6Z"/></svg>';
@@ -1645,9 +1654,9 @@ async function renderEarn(_, alive) {
       <div class="earn-lead">со ставок приглашённых друзей на продвижение, ${term}</div>
       <div class="earn-ex">Ставка друга ${d.example.bid} ⭐, тебе ${fmtNum(d.example.reward)} ⭐</div>
     </div>
-    <div class="stat-row" style="margin:12px 0">
-      <div class="stat">${fitNum(`${fmtNum(s.earned)} ⭐`)}<div class="lbl">начислил Telegram</div></div>
-      <div class="stat">${fitNum(fmtNum(s.invited))}<div class="lbl">${plural(s.invited, 'приглашённый', 'приглашённых', 'приглашённых')}${s.executors ? `, из них ${s.executors} ${plural(s.executors, 'исполнитель', 'исполнителя', 'исполнителей')}` : ''}</div></div>
+    <div class="stat-row fit" style="margin:12px 0;${tileVar([`${fmtNum(s.earned)} ⭐`, fmtNum(s.invited)])}">
+      <div class="stat"><div class="num">${fmtNum(s.earned)} ⭐</div><div class="lbl">начислил Telegram</div></div>
+      <div class="stat"><div class="num">${fmtNum(s.invited)}</div><div class="lbl">${plural(s.invited, 'приглашённый', 'приглашённых', 'приглашённых')}${s.executors ? `, из них ${s.executors} ${plural(s.executors, 'исполнитель', 'исполнителя', 'исполнителей')}` : ''}</div></div>
     </div>
     <h2>Как начать</h2>
     <div class="card steps">
