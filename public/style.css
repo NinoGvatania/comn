@@ -632,17 +632,14 @@ html.typing .tabbar, html.typing .fab { display: none; }
 /* после закреплённых чуть больше воздуха, чтобы они читались отдельной группой */
 .list-gap > .pinned + :not(.pinned) { margin-top: 18px; }
 
-/* «Мои»: метка новых откликов на вкладке */
+/* Новые отклики на мои запросы: маленькая оранжевая точка в углу, без числа.
+   Одна и та же на нижней вкладке «Мои» и на переключателе «Мне откликнулись» */
 .tabbar button { position: relative; }
-.tab-badge { position: absolute; top: 3px; left: calc(50% + 4px); min-width: 17px; height: 17px; padding: 0 5px; border-radius: 9px; background: var(--accent); color: #fff; font: 700 10.5px/17px var(--body); text-align: center; box-shadow: 0 0 0 2px var(--surface); }
+.new-dot { position: absolute; top: 5px; right: 5px; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); }
+.tabbar .new-dot { top: 6px; right: auto; left: calc(50% + 10px); width: 8px; height: 8px; box-shadow: 0 0 0 2px var(--surface); }
 
 /* отклик на мой запрос во входящих */
 .resp-item { padding: 14px 16px; }
 .resp-item .req-top { margin-bottom: 10px; }
 .resp-msg { margin-top: 10px; font-size: 14.5px; line-height: 1.4; white-space: pre-line; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
 .seg button { white-space: nowrap; position: relative; min-width: 0; }
-/* «Мои»: половинки переключателя всегда равные. Число новых откликов стоит рядом с названием, как счётчик папки
-   в Telegram, а если в половинку не помещается (класс compact, его ставит fitSegCount), вместо числа маленькая точка в углу */
-.seg.inbox button { flex: 1 1 0; display: inline-flex; align-items: center; justify-content: center; gap: 6px; }
-.seg-count { flex: none; min-width: 19px; height: 19px; padding: 0 6px; border-radius: 10px; background: var(--accent); color: #fff; font: 700 11.5px/19px var(--body); text-align: center; font-variant-numeric: tabular-nums; }
-.seg.inbox button.compact .seg-count { position: absolute; top: 5px; right: 5px; min-width: 0; width: 7px; height: 7px; padding: 0; border-radius: 50%; font-size: 0; }

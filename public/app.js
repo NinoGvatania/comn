@@ -456,14 +456,12 @@ $tabbar.addEventListener('click', (e) => {
   if (b.dataset.tab === 'my' && state.me?.stats?.requests_new) (state.inboxSeg = 'incoming'), set('inboxSeg', 'incoming');
   go(b.dataset.tab);
 });
-// Метка на вкладке «Мои»: сколько новых откликов на мои запросы
+// Точка на вкладке «Мои», пока есть новые отклики на мои запросы. Без числа, как и на переключателе внутри
 function paintTabs() {
-  const n = state.me?.stats?.requests_new || 0;
   const tab = $tabbar.querySelector('[data-tab="my"]');
-  let mark = tab.querySelector('.tab-badge');
-  if (!n) return mark?.remove();
-  if (!mark) (mark = document.createElement('span')), (mark.className = 'tab-badge'), tab.append(mark);
-  mark.textContent = n > 99 ? '99+' : String(n);
+  let mark = tab.querySelector('.new-dot');
+  if (!state.me?.stats?.requests_new) return mark?.remove();
+  if (!mark) (mark = document.createElement('span')), (mark.className = 'new-dot'), mark.setAttribute('role', 'img'), mark.setAttribute('aria-label', 'есть новые отклики'), tab.append(mark);
 }
 
 // ---------- шторки (bottom sheet) ----------
@@ -960,31 +958,14 @@ const incomingCard = (x) => `
     </div>
   </div>`;
 
-// Половинки переключателя в «Мои» всегда равные. Число новых стоит рядом с названием, только если помещается,
-// иначе вместо него маленькая точка в углу (класс compact)
-function fitSegCount() {
-  $app.querySelectorAll('.seg.inbox button').forEach((b) => {
-    const count = b.querySelector('.seg-count');
-    b.classList.remove('compact');
-    if (!count) return;
-    const cs = getComputedStyle(b);
-    const room = b.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
-    const need = b.querySelector('.seg-label').offsetWidth + parseFloat(cs.columnGap || 0) + count.offsetWidth;
-    b.classList.toggle('compact', need > room);
-  });
-}
-window.addEventListener('resize', fitSegCount);
-
 // «Мои»: входящие. Отклики на мои запросы и мои отклики на чужие, больше ничего.
 // Новый запрос создаётся только в ленте, а все свои запросы собраны в профиле, в «Истории запросов»
 async function renderMy(_, alive) {
   const seg = state.inboxSeg === 'responded' ? 'responded' : 'incoming';
   const fresh = state.me?.stats?.requests_new || 0;
   $app.innerHTML = `
-    <div class="seg inbox"><button data-seg="incoming"><span class="seg-label">Мне откликнулись</span>${fresh ? `<span class="seg-count" aria-label="новых: ${fresh}">${fresh > 99 ? '99+' : fresh}</span>` : ''}</button><button data-seg="responded"><span class="seg-label">Мои отклики</span></button></div>
+    <div class="seg"><button data-seg="incoming">Мне откликнулись${fresh ? '<span class="new-dot" role="img" aria-label="есть новые отклики"></span>' : ''}</button><button data-seg="responded">Мои отклики</button></div>
     <div data-list class="list-gap">${skeleton()}</div>`;
-  fitSegCount();
-  document.fonts?.ready.then(() => fitSegCount());
   $app.querySelectorAll('[data-seg]').forEach((b) => {
     b.classList.toggle('on', b.dataset.seg === seg);
     b.addEventListener('click', () => ((state.inboxSeg = b.dataset.seg), set('inboxSeg', b.dataset.seg), router()));
