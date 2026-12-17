@@ -14,6 +14,13 @@ const plural = (n, one, few, many) => {
 const fmtDate = (ts) => new Date(ts * 1000).toLocaleDateString('ru-RU', { day: 'numeric', month: 'long' });
 // 20 → «20», 12.5 → «12,5», 1500 → «1 500»
 const fmtNum = (n) => (Math.round((Number(n) || 0) * 100) / 100).toLocaleString('ru-RU', { maximumFractionDigits: 2 });
+// Примерная ширина строки в шрифте заголовков, в em. По ней длинные числа и имена ужимаются, а не вылезают за край
+const displayEm = (s) =>
+  [...String(s)].reduce((w, ch) => w + (/\d/.test(ch) ? 0.84 : /[\s\u00a0\u202f]/.test(ch) ? 0.2 : /[,.:;!'|]/.test(ch) ? 0.3 : ch === '\ufe0f' ? 0 : /[ЖЩШЮМЫФжщшюмыфMWmw]/.test(ch) ? 1.06 : /\p{Extended_Pictographic}/u.test(ch) ? 1.3 : 0.76), 0);
+// Число в плитке: короткое остаётся крупным, длинное ужимается до ширины плитки
+const fitNum = (text) => `<div class="num fit" style="--w:${displayEm(text).toFixed(2)}">${text}</div>`;
+// Имя в шапке профиля: самое длинное слово должно влезть в строку целиком, без переноса посреди слова
+const nameW = (name) => Math.max(1, ...String(name).split(/\s+/).flatMap((w) => w.split(/(?<=-)/)).map(displayEm)).toFixed(2);
 const fmtDateTime = (ts) => new Date(ts * 1000).toLocaleString('ru-RU', { day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' });
 const ago = (ts) => {
   const s = Date.now() / 1000 - ts;
@@ -993,7 +1000,7 @@ async function renderRequest([, id], alive) {
       <div class="title">${esc(r.title)}</div>
       <div class="chips">${[r.subject, r.work_type].filter(Boolean).map((x) => `<span class="chip accent">${esc(x)}</span>`).join('')}</div>
       ${r.description ? `<div class="req-desc">${esc(r.description)}</div>` : ''}
-      <div class="facts">${fact('Бюджет', r.budget ? `до ${fmtNum(r.budget)} ₽` : 'договорной')}${fact('Срок', r.deadline ? esc(fmtDeadline(r.deadline)) : 'без срока')}</div>
+      <div class="facts">${fact('Бюджет', r.budget ? `до&nbsp;${fmtNum(r.budget)}&nbsp;₽` : 'договорной')}${fact('Срок', r.deadline ? esc(fmtDeadline(r.deadline)) : 'без срока')}</div>
       <div class="foot">${[r.university, 'опубликован ' + ago(r.created_at), r.updated_at ? 'изменён ' + ago(r.updated_at) : ''].filter(Boolean).map(esc).join(' · ')}</div>
     </div>`;
 
@@ -1217,10 +1224,10 @@ const reviewsWord = (n) => `${n} ${plural(n, 'отзыв', 'отзыва', 'от
 const ratingTile = (r, label, { href, rev } = {}) =>
   `<div class="stat${href || rev ? ' tap' : ''}"${href ? ` data-href="${href}"` : ''}${rev ? ` data-rev="${rev}" role="button"` : ''}><div class="num${r.avg != null ? '' : ' none'}">${r.avg != null ? `${fmtRating(r.avg)}<small>★</small>` : '—'}</div><div class="lbl">${label}<span>${r.count ? reviewsWord(r.count) : 'нет отзывов'}</span></div></div>`;
 const contactsTile = (n) =>
-  `<div class="stat"><div class="num">${n}</div><div class="lbl">${plural(n, 'написал', 'написали', 'написали')}<span>в Telegram</span></div></div>`;
+  `<div class="stat">${fitNum(fmtNum(n))}<div class="lbl">${plural(n, 'написал', 'написали', 'написали')}<span>в Telegram</span></div></div>`;
 // У того, кто только заказывает, рядом с рейтингом стоит число его запросов: одна плитка в ряду смотрелась обрывком
 const requestsTile = (n, href) =>
-  `<div class="stat${href ? ' tap' : ''}"${href ? ` data-href="${href}"` : ''}><div class="num">${n}</div><div class="lbl">${plural(n, 'запрос', 'запроса', 'запросов')}<span>за всё время</span></div></div>`;
+  `<div class="stat${href ? ' tap' : ''}"${href ? ` data-href="${href}"` : ''}>${fitNum(fmtNum(n))}<div class="lbl">${plural(n, 'запрос', 'запроса', 'запросов')}<span>за всё время</span></div></div>`;
 
 // Звёзды, которыми ставят оценку: наклейки с контуром, как значки лиг
 const RATE_STAR = '<svg viewBox="0 0 32 32" aria-hidden="true"><path d="M16 3.6 19.6 11.6 28.4 12.6 21.9 18.5 23.6 27.1 16 22.8 8.4 27.1 10.1 18.5 3.6 12.6 12.4 11.6Z"/></svg>';
@@ -1314,7 +1321,7 @@ async function renderUser([, id, tab, side], alive) {
     const ex = d.executor;
     const where = ex?.university || u.university;
     $app.innerHTML = `
-    <div class="profile-head">${leagueAvatar(u, d.league)}<div class="name">${esc(u.name)}</div>
+    <div class="profile-head">${leagueAvatar(u, d.league)}<div class="name" style="--w:${nameW(u.name)}">${esc(u.name)}</div>
       <div class="sub meta">${[u.username ? '@' + esc(u.username) : '', where ? esc(where) : ''].filter(Boolean).join(' · ')}</div>
       ${ex?.is_bumped ? `<div class="chips"><span class="badge top">${ICON.flame}Топ</span></div>` : ''}
       ${ex ? `<div class="fav-corner">${favBtn('executor', u.id, d.is_favorite)}</div>` : ''}</div>
@@ -1466,7 +1473,7 @@ async function renderProfile(_, alive) {
       </div>`
     : '';
   $app.innerHTML = `
-    <div class="profile-head">${leagueAvatar(u, me.league)}<div class="name">${esc(u.name)}</div><div class="sub meta">${[u.username ? '@' + esc(u.username) : '', u.university ? esc(u.university) : ''].filter(Boolean).join(' · ')}</div></div>
+    <div class="profile-head">${leagueAvatar(u, me.league)}<div class="name" style="--w:${nameW(u.name)}">${esc(u.name)}</div><div class="sub meta">${[u.username ? '@' + esc(u.username) : '', u.university ? esc(u.university) : ''].filter(Boolean).join(' · ')}</div></div>
     ${!u.can_open_chat ? '<div class="warn" style="margin:10px 0">У тебя скрыт профиль в настройках приватности Telegram и нет юзернейма, поэтому открыть чат с тобой нельзя. Когда кто-то захочет связаться, бот пришлёт тебе кнопку «Написать».</div>' : ''}
     <div class="stat-row ${ex ? 'three' : ''}" style="margin:16px 0 10px">
       ${ex ? ratingTile(me.ratings.executor, 'исполнитель', { href: `user/${u.id}/executor` }) : ''}${ratingTile(me.ratings.customer, 'заказчик', { href: `user/${u.id}/customer` })}${ex ? contactsTile(me.stats.contacts) : requestsTile(me.stats.requests, 'my')}
@@ -1639,8 +1646,8 @@ async function renderEarn(_, alive) {
       <div class="earn-ex">Ставка друга ${d.example.bid} ⭐, тебе ${fmtNum(d.example.reward)} ⭐</div>
     </div>
     <div class="stat-row" style="margin:12px 0">
-      <div class="stat"><div class="num">${fmtNum(s.earned)} ⭐</div><div class="lbl">начислил Telegram</div></div>
-      <div class="stat"><div class="num">${s.invited}</div><div class="lbl">${plural(s.invited, 'приглашённый', 'приглашённых', 'приглашённых')}${s.executors ? `, из них ${s.executors} ${plural(s.executors, 'исполнитель', 'исполнителя', 'исполнителей')}` : ''}</div></div>
+      <div class="stat">${fitNum(`${fmtNum(s.earned)} ⭐`)}<div class="lbl">начислил Telegram</div></div>
+      <div class="stat">${fitNum(fmtNum(s.invited))}<div class="lbl">${plural(s.invited, 'приглашённый', 'приглашённых', 'приглашённых')}${s.executors ? `, из них ${s.executors} ${plural(s.executors, 'исполнитель', 'исполнителя', 'исполнителей')}` : ''}</div></div>
     </div>
     <h2>Как начать</h2>
     <div class="card steps">

@@ -203,19 +203,22 @@ textarea { resize: none; min-height: 110px; display: block; }
 /* цифры профиля */
 .stat-row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 .stat-row.three { grid-template-columns: 1fr 1fr 1fr; }
-.stat { border-radius: 18px; padding: 13px 14px; box-shadow: var(--shadow-card); min-width: 0; }
+.stat { border-radius: 18px; padding: 13px 14px; box-shadow: var(--shadow-card); min-width: 0; container-type: inline-size; }
 .stat.tap { cursor: pointer; transition: background .15s, transform .15s; }
 .stat.tap:active { background: var(--surface-2); transform: scale(.97); }
 .stat.tap .lbl span::after { content: ""; display: inline-block; width: 5px; height: 5px; margin-left: 5px; border: solid currentColor; border-width: 1.5px 1.5px 0 0; transform: translateY(-1px) rotate(45deg); opacity: .8; }
 .stat .num { font: 400 24px/1.1 var(--display); display: flex; align-items: baseline; gap: 4px; }
 .stat .num small { font: 600 13px/1 var(--body); color: var(--star); }
 .stat .num.none { color: var(--hint); opacity: .55; }
+/* длинное число (12 840, 12 345,5 ⭐) ужимается до ширины плитки; высота строки та же, подписи в ряду на одном уровне */
+.stat .num.fit { white-space: nowrap; font-size: min(24px, calc(100cqi / var(--w))); line-height: 26.4px; }
 .stat .lbl { font-size: 12.5px; color: var(--text-2); margin-top: 6px; line-height: 1.25; }
 .stat .lbl span { display: block; color: var(--hint); font-size: 12px; margin-top: 1px; }
 
-.profile-head { text-align: center; padding: 10px 0 4px; position: relative; }
+.profile-head { text-align: center; padding: 10px 0 4px; position: relative; container-type: inline-size; }
 .profile-head > .avatar { margin: 8px auto 14px; }
-.profile-head .name { font: 400 23px/1.15 var(--display); letter-spacing: -.005em; overflow-wrap: anywhere; padding: 0 44px; }
+/* длинная фамилия ужимается так, чтобы самое длинное слово встало в строку целиком (--w считает nameW) */
+.profile-head .name { font: 400 23px/1.15 var(--display); font-size: clamp(17px, calc((100cqi - 32px) / var(--w, 1)), 23px); letter-spacing: -.005em; overflow-wrap: anywhere; padding: 0 16px; }
 .profile-head .meta { margin-top: 5px; }
 .profile-head .chips { justify-content: center; margin-top: 10px; }
 .since { text-align: center; margin: 12px 0 0; }
@@ -282,8 +285,9 @@ html.dark .warn { background: rgba(255, 154, 26, .1); border-color: rgba(255, 15
 .req-info .title { font-size: 19px; margin: 10px 0 8px; }
 .req-info .chips { margin-bottom: 12px; }
 .req-desc { white-space: pre-wrap; overflow-wrap: anywhere; margin-bottom: 14px; }
-.facts { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
-.fact { min-width: 0; padding: 10px 12px 11px; border-radius: 14px; background: var(--surface-2); }
+/* бюджет и срок делят строку поровну; длинный срок уходит на свою строку во всю ширину */
+.facts { display: flex; flex-wrap: wrap; gap: 8px; }
+.fact { flex: 1 1 0; min-width: fit-content; max-width: 100%; padding: 10px 12px 11px; border-radius: 14px; background: var(--surface-2); }
 .fact span { display: block; font-size: 12px; color: var(--hint); }
 .fact b { display: block; margin-top: 3px; font-weight: 650; font-size: 15.5px; line-height: 1.25; overflow-wrap: anywhere; }
 .req-info .foot { margin-top: 12px; font-size: 12.5px; color: var(--hint); }
