@@ -490,6 +490,48 @@ test('сезоны: границы по сессиям', async () => {
   assert.equal(seasonAt(msk('2026-12-16T12:00:00')).end, msk('2027-02-01T00:00:00'));
 });
 
+test('лиги: обращения и отзывы к человеку как к заказчику не влияют на его рейтинг исполнителя', async () => {
+  const { db, server, port } = await setup();
+  try {
+    // Петя и исполнитель, и заказчик: у него анкета и свой запрос
+    const petya = client(port, { id: 20, first_name: 'Петя', username: 'petya' });
+    await petya('PUT', '/api/executor', { university: 'НИУ ВШЭ', subjects: ['Физика'] });
+    const req = await petya('POST', '/api/requests', { category: 'work', title: 'Лаба по физике', subject: 'Физика' });
+    const reqId = req.data.id ?? req.data.request?.id;
+    assert.ok(reqId);
+
+    // Вася как исполнитель пишет Пете по его запросу и ставит ему 5★ как заказчику
+    const vasya = client(port, { id: 30, first_name: 'Вася', username: 'vasya' });
+    await vasya('PUT', '/api/executor', { university: 'НИУ ВШЭ', subjects: ['Физика'] });
+    await vasya('POST', '/api/contact', { user_id: 20, request_id: reqId });
+    await vasya('POST', '/api/reviews', { target_id: 20, role: 'customer', rating: 5 });
+    // ...и плохой отзыв о заказчике тоже не отнимает очков исполнителя
+    const kolya = client(port, { id: 31, first_name: 'Коля' });
+    await kolya('POST', '/api/contact', { user_id: 20, request_id: reqId });
+    await kolya('POST', '/api/reviews', { target_id: 20, role: 'customer', rating: 1 });
+
+    let r = await petya('GET', '/api/me');
+    assert.equal(r.data.league.points, 0, 'очки лиги только за то, что связано с исполнителем');
+    assert.equal(r.data.stats.contacts, 0, 'плитка «написали» только про обращения к исполнителю');
+    assert.equal(r.data.ratings.executor.count, 0);
+    assert.equal(r.data.ratings.customer.count, 2);
+    r = await vasya('GET', '/api/executors');
+    const card = r.data.items.find((x) => x.id === 20 || x.user?.id === 20 || x.user_id === 20);
+    if (card) assert.equal(card.rating.count, 0);
+
+    // Тот же Вася пишет Пете как исполнителю (из анкеты) и оценивает его работу: это уже в зачёт
+    db.prepare('UPDATE contacts SET created_at = created_at - 7200').run();
+    await vasya('POST', '/api/contact', { user_id: 20 });
+    await vasya('POST', '/api/reviews', { target_id: 20, role: 'executor', rating: 5 });
+    r = await petya('GET', '/api/me');
+    assert.equal(r.data.league.points, 8);
+    assert.equal(r.data.stats.contacts, 1);
+    assert.equal(r.data.ratings.executor.count, 1);
+  } finally {
+    server.close();
+  }
+});
+
 test('лиги: очки за уникальные контакты и отзывы на 5★, откат на одну лигу, Ректор = топ-10 вуза', async () => {
   const { db, sent, server, port } = await setup();
   try {

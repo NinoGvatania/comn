@@ -76,6 +76,7 @@ export function openDb(file) {
       to_user INTEGER NOT NULL REFERENCES users(id),
       request_id INTEGER REFERENCES requests(id),
       review_asked INTEGER NOT NULL DEFAULT 0,
+      role TEXT NOT NULL DEFAULT 'executor', -- кому писали: исполнителю (executor) или заказчику (customer)
       created_at INTEGER NOT NULL
     );
     CREATE INDEX IF NOT EXISTS contacts_pair ON contacts(from_user, to_user);
@@ -168,6 +169,14 @@ export function openDb(file) {
   if (!cols('requests').includes('bump_stars')) db.exec('ALTER TABLE requests ADD COLUMN bump_stars INTEGER NOT NULL DEFAULT 0');
   if (!cols('executor_profiles').includes('is_hidden')) db.exec('ALTER TABLE executor_profiles ADD COLUMN is_hidden INTEGER NOT NULL DEFAULT 0');
   if (!cols('executor_profiles').includes('bump_stars')) db.exec('ALTER TABLE executor_profiles ADD COLUMN bump_stars INTEGER NOT NULL DEFAULT 0');
+  // Роль того, кому написали. В лигу и плитку «написали» идут только обращения к исполнителю.
+  // Старые записи: заказчик, если писали по его же запросу или до того, как он завёл анкету исполнителя.
+  if (!cols('contacts').includes('role')) {
+    db.exec(`ALTER TABLE contacts ADD COLUMN role TEXT NOT NULL DEFAULT 'executor';
+      UPDATE contacts SET role = 'customer'
+        WHERE request_id IN (SELECT id FROM requests WHERE customer_id = contacts.to_user)
+           OR NOT EXISTS (SELECT 1 FROM executor_profiles p WHERE p.user_id = contacts.to_user AND p.created_at <= contacts.created_at);`);
+  }
   if (!cols('payments').includes('request_id')) db.exec('ALTER TABLE payments ADD COLUMN request_id INTEGER');
   // Партнёрская программа
   const userCols = cols('users');

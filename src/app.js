@@ -240,7 +240,8 @@ export function createApp({ db, bot, config, log = console }) {
     const r = q('SELECT COUNT(*) AS count, AVG(rating) AS avg FROM reviews WHERE target_id = ? AND role = ?').get(userId, role);
     return { count: r.count, avg: r.count ? Math.round(r.avg * 10) / 10 : null };
   };
-  const contactsCount = (userId) => q('SELECT COUNT(DISTINCT from_user) AS c FROM contacts WHERE to_user = ?').get(userId).c;
+  // Сколько людей написали человеку как исполнителю (обращения к нему как к заказчику не в счёт)
+  const contactsCount = (userId) => q("SELECT COUNT(DISTINCT from_user) AS c FROM contacts WHERE to_user = ? AND role = 'executor'").get(userId).c;
   const requestsCount = (userId) => q('SELECT COUNT(*) AS c FROM requests WHERE customer_id = ?').get(userId).c;
 
   // ---------- лиги исполнителей (см. leagues.js) ----------
@@ -248,7 +249,7 @@ export function createApp({ db, bot, config, log = console }) {
   const POINTS_SQL = `
     SELECT p.user_id,
       ${POINTS.contact} * (SELECT COUNT(DISTINCT c.from_user) FROM contacts c JOIN users a ON a.id = c.from_user
-         WHERE c.to_user = p.user_id AND a.is_banned = 0 AND c.created_at >= :start AND c.created_at < :end)
+         WHERE c.to_user = p.user_id AND c.role = 'executor' AND a.is_banned = 0 AND c.created_at >= :start AND c.created_at < :end)
       + ${POINTS.review5} * (SELECT COUNT(*) FROM reviews r JOIN users a ON a.id = r.author_id
          WHERE r.target_id = p.user_id AND r.role = 'executor' AND r.rating = 5 AND a.is_banned = 0 AND r.created_at >= :start AND r.created_at < :end)
       + ${POINTS.reviewLow} * (SELECT COUNT(*) FROM reviews r JOIN users a ON a.id = r.author_id
@@ -877,8 +878,10 @@ export function createApp({ db, bot, config, log = console }) {
     const requestId = body.request_id ? Number(body.request_id) : null;
     const reqRow = requestId ? q('SELECT * FROM requests WHERE id = ?').get(requestId) : null;
     const recent = q('SELECT 1 FROM contacts WHERE from_user = ? AND to_user = ? AND created_at > ?').get(user.id, target.id, now() - 3600);
-    const before = recent ? null : leagueOf(target.id);
-    if (!recent) q('INSERT INTO contacts (from_user, to_user, request_id, created_at) VALUES (?, ?, ?, ?)').run(user.id, target.id, reqRow ? reqRow.id : null, now());
+    // Пишут заказчику, если это его запрос или у него нет анкеты исполнителя. Такие обращения не дают очков лиги.
+    const role = (reqRow && reqRow.customer_id === target.id) || !getExecutor(target.id) ? 'customer' : 'executor';
+    const before = recent || role !== 'executor' ? null : leagueOf(target.id);
+    if (!recent) q('INSERT INTO contacts (from_user, to_user, request_id, role, created_at) VALUES (?, ?, ?, ?, ?)').run(user.id, target.id, reqRow ? reqRow.id : null, role, now());
     if (before) (resetBoards(), notifyLeagueUp(target.id, before, leagueOf(target.id)));
 
     // Свежие настройки приватности обоих: от них зависит, какую ссылку можно дать
