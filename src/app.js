@@ -597,12 +597,12 @@ export function createApp({ db, bot, config, log = console }) {
     return { executor: executorRow(getExecutor(user.id)) };
   });
 
-  // Каталог исполнителей. Своя анкета не смешивается с остальными: она закреплена наверху отдельно (pinned),
-  // без фильтров и даже скрытая, чтобы исполнитель всегда мог открыть её из каталога
+  // Каталог исполнителей. Своя анкета стоит в общем списке на своём месте, как её видят другие:
+  // с теми же фильтрами и сортировкой, скрытой её нет. Наверх она не закрепляется
   route('GET', '/api/executors', ({ user, query }) => {
     const t = now();
-    const where = ['u.is_banned = 0', 'p.is_hidden = 0', 'p.user_id != ?'];
-    const args = [user.id];
+    const where = ['u.is_banned = 0', 'p.is_hidden = 0'];
+    const args = [];
     if (query.university) (where.push('p.university = ?'), args.push(query.university));
     if (query.subject) (where.push('EXISTS (SELECT 1 FROM json_each(p.subjects) WHERE value = ?)'), args.push(query.subject));
     if (query.work_type) (where.push('EXISTS (SELECT 1 FROM json_each(p.work_types) WHERE value = ?)'), args.push(query.work_type));
@@ -629,11 +629,7 @@ export function createApp({ db, bot, config, log = console }) {
       ORDER BY (CASE WHEN p.bumped_until > ${t} THEN p.bump_stars ELSE 0 END) DESC, (p.bumped_until > ${t}) DESC, ${query.university ? '' : `(p.university = ${user.university ? '?' : "''"}) DESC,`}
         COALESCE(avg_rating, 0) DESC, reviews_count DESC, p.updated_at DESC
       LIMIT 100`).all(...args, ...(query.university || !user.university ? [] : [user.university]));
-    const mine = q(`${SELECT} WHERE p.user_id = ?`).get(user.id);
-    return {
-      items: rows.filter((r) => !minRating || (r.avg_rating || 0) >= minRating).map(card),
-      pinned: mine ? card(mine) : null,
-    };
+    return { items: rows.filter((r) => !minRating || (r.avg_rating || 0) >= minRating).map(card) };
   });
 
   // Публичный профиль
@@ -717,8 +713,7 @@ export function createApp({ db, bot, config, log = console }) {
         items: q(`${REQ_SELECT} JOIN responses me ON me.request_id = rq.id AND me.executor_id = ? ORDER BY me.created_at DESC LIMIT 100`).all(user.id).map(withFav),
       };
     }
-    // Свои открытые запросы в общий список не попадают: они закреплены наверху ленты отдельно (pinned),
-    // без фильтров и поиска, с пометкой is_mine
+    // Своих запросов в ленте нет совсем: они открываются отдельной кнопкой рядом с фильтрами (scope=mine)
     const where = ["rq.status = 'open'", 'u.is_banned = 0', 'rq.customer_id != ?'];
     const args = [user.id];
     for (const k of ['university', 'subject', 'category', 'work_type']) {
@@ -740,11 +735,7 @@ export function createApp({ db, bot, config, log = console }) {
       ORDER BY (CASE WHEN rq.bumped_until > ${now()} THEN rq.bump_stars ELSE 0 END) DESC, (rq.bumped_until > ${now()}) DESC,
         rq.created_at + ${CUSTOMER_BOOST_SQL} DESC, rq.id DESC LIMIT 100`).all(...args);
     const mineResp = new Set(q('SELECT request_id FROM responses WHERE executor_id = ?').all(user.id).map((r) => r.request_id));
-    const pinned = q(`${REQ_SELECT} WHERE rq.customer_id = ? AND rq.status = 'open' ORDER BY rq.created_at DESC LIMIT 20`).all(user.id);
-    return {
-      items: rows.map((r) => ({ ...withFav(r), i_responded: mineResp.has(r.id) })),
-      pinned: pinned.map((r) => ({ ...withNew(r, withFav(r)), is_mine: true })),
-    };
+    return { items: rows.map((r) => ({ ...withFav(r), i_responded: mineResp.has(r.id) })) };
   });
 
   // «Мои» → отклики на мои запросы: свежие сверху. Новый, пока автор не открыл запрос; от заблокированных не показываем
