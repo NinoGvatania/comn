@@ -370,7 +370,8 @@ const routes = [
   [/^my-requests$/, renderMyRequests],
   [/^profile$/, renderProfile],
   [/^request\/new$/, renderRequestForm],
-  [/^request\/(\d+)$/, renderRequest],
+  // …/write/<id>: «Написать» из сообщения бота о новом отклике, сразу открывает чат с исполнителем
+  [/^request\/(\d+)(?:\/write\/(\d+))?$/, renderRequest],
   [/^request\/(\d+)\/edit$/, renderRequestForm],
   [/^favorites$/, renderFavorites],
   [/^user\/(\d+)(?:\/(review|executor|customer))?(?:\/(executor|customer))?$/, renderUser],
@@ -1212,7 +1213,51 @@ async function renderRequestForm([, editId] = [], alive = () => true) {
   draw();
 }
 
-async function renderRequest([, id], alive) {
+// Время в углу пузыря, как в Telegram: сегодня «14:32», вчера «вчера, 14:32», раньше «16 дек, 14:32»
+const msgTime = (ts) => {
+  const d = new Date(ts * 1000);
+  const hm = d.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
+  const today = new Date().setHours(0, 0, 0, 0);
+  if (d >= today) return hm;
+  if (d >= today - 864e5) return `вчера, ${hm}`;
+  const day = new Date(today).getFullYear() === d.getFullYear() ? d.toLocaleDateString('ru-RU', { day: 'numeric', month: 'short' }).replace('.', '') : d.toLocaleDateString('ru-RU');
+  return `${day}, ${hm}`;
+};
+// Галочки у своего отклика, как у сообщения в Telegram: одна, пока заказчик не открывал запрос, две, когда открыл
+const TICKS = {
+  sent: '<svg viewBox="0 0 16 11"><path d="m1.6 5.9 3.2 3.2 6.4-7"/></svg>',
+  seen: '<svg viewBox="0 0 16 11"><path d="m1.2 5.9 3.2 3.2 6.4-7M8.3 8.6l.5.5 6.4-7"/></svg>',
+};
+
+// Отклик как сообщение в Telegram. Шапка автора (аватар, имя, «Топ», лига, рейтинг, вуз) открывает его профиль,
+// под ней пузырь с его словами и временем, плашка с ценой и кнопки. Карточка одна на обе стороны: заказчик
+// видит «Написать», а автор у своего отклика «Редактировать» и «Отозвать» и галочки: ✓ отправлен, ✓✓ заказчик видел
+const responseCard = (x, { mine = false, chosen = false, open = true } = {}) => {
+  const e = x.executor;
+  const p = e.profile || {};
+  // вузов в анкете может быть несколько: первый основной, остальные «+N»
+  const unis = p.universities?.length ? p.universities : p.university ? [p.university] : [];
+  const ticks = mine ? `<span class="rc-ticks${x.is_seen ? ' seen' : ''}" role="img" aria-label="${x.is_seen ? 'заказчик видел' : 'отправлен'}">${TICKS[x.is_seen ? 'seen' : 'sent']}</span>` : '';
+  const time = `${x.updated_at ? 'изменён ' : ''}${msgTime(x.created_at)}`;
+  const actions = mine
+    ? (open ? `<button class="btn small soft grow" data-edit-resp>${ICON.pencil}Редактировать</button>` : '') + (chosen ? '' : `<button class="btn small outline${open ? '' : ' grow'}" data-del-resp>Отозвать</button>`)
+    : `<button class="btn small grow" data-contact="${e.id}">${ICON.send}<span>Написать<span class="hide-xs"> в Telegram</span></span></button>`;
+  return `<div class="card rc${x.is_new ? ' is-new' : ''}">
+    <div class="ex-head rc-head" data-href="user/${e.id}">${listAvatar(e, e.league)}
+      <div class="grow">
+        <div class="ex-name">${esc(e.name)}${mine ? '<span class="me">это ты</span>' : ''}${x.is_new ? ' <span class="badge new">новый</span>' : ''}${chosen ? ' <span class="badge ok">выбран</span>' : ''}</div>
+        <div class="ex-meta">${p.is_bumped ? `<span class="badge top">${ICON.flame}Топ</span>` : ''}${leagueTag(e.league)}${ratingLine(e.rating)}</div>
+        ${unis.length ? `<div class="rc-uni"><span class="ellipsis">${esc(unis[0])}</span>${unis.length > 1 ? `<b>+${unis.length - 1}</b>` : ''}</div>` : ''}
+      </div><i class="chev-r"></i>
+    </div>
+    <div class="rc-bubble"><div class="rc-text">${esc(x.message)}</div>
+      <div class="rc-row"><span class="rc-price"><span>Цена</span><b>${x.price ? `${fmtNum(x.price)}&nbsp;₽` : 'договорная'}</b></span><span class="rc-time">${time}${ticks}</span></div>
+    </div>
+    ${actions ? `<div class="rc-actions">${actions}</div>` : ''}
+  </div>`;
+};
+
+async function renderRequest([, id, writeTo], alive) {
   const data = await api('/api/requests/' + id);
   if (!alive()) return;
   const r = data.request;
@@ -1239,16 +1284,7 @@ async function renderRequest([, id], alive) {
       <h2>Отклики${resp.length ? `<span class="n">${resp.length}</span>` : ''}</h2>
       <div class="list-gap">${
         resp.length
-          ? resp
-              .map(
-                (x) => `<div class="card${x.is_new ? ' is-new' : ''}">
-          <div class="ex-head tap" data-href="user/${x.executor.id}">${listAvatar(x.executor, x.executor.league)}<div class="grow"><div class="ex-name">${esc(x.executor.name)}${x.is_new ? ' <span class="badge new">новый</span>' : ''}</div><div class="ex-meta">${leagueTag(x.executor.league)}${ratingLine(x.executor.rating, '')}</div>${x.executor.profile?.university ? `<div class="sub ellipsis" style="margin-top:3px">${esc(x.executor.profile.university)}</div>` : ''}</div>${x.price ? `<b style="white-space:nowrap">${fmtNum(x.price)} ₽</b>` : ''}</div>
-          <div style="white-space:pre-wrap;margin:10px 0">${esc(x.message)}</div>${x.updated_at ? `<div class="sub" style="margin:-4px 0 10px">изменён ${ago(x.updated_at)}</div>` : ''}
-          <div class="row"><button class="btn small grow" data-contact="${x.executor.id}">${ICON.send}<span>Написать<span class="hide-xs"> в Telegram</span></span></button><button class="btn small soft" data-href="user/${x.executor.id}">Профиль</button></div>
-          ${data.chosen_executor_id === x.executor.id ? '<div class="badge ok" style="margin-top:8px">Выбран исполнителем</div>' : ''}
-        </div>`,
-              )
-              .join('')
+          ? resp.map((x) => responseCard(x, { chosen: data.chosen_executor_id === x.executor.id })).join('')
           : emptyState({ icon: 'hourglass', color: 'var(--c-sky)', title: 'Откликов пока нет', text: 'Бот напишет, как только кто-то откликнется.' })
       }</div>
       ${r.status === 'open' ? `<div class="card" style="margin-top:16px">
@@ -1292,6 +1328,13 @@ async function renderRequest([, id], alive) {
           ),
       );
     });
+    // Пришли по «Написать» из сообщения бота: сразу открываем чат, как кнопка на карточке отклика.
+    // Адрес без /write, чтобы чат не открылся снова, когда человек вернётся в приложение
+    if (writeTo) {
+      history.replaceState(null, '', '#request/' + r.id);
+      if (resp.some((x) => x.executor.id === Number(writeTo))) contact(Number(writeTo), r.id);
+      else toast('Этот отклик уже отозван');
+    }
     bindHrefs();
     return;
   }
@@ -1307,11 +1350,12 @@ async function renderRequest([, id], alive) {
   if (editing) {
     action = responseForm(data.my_response);
   } else if (data.my_response) {
+    // Свой отклик той же карточкой, какой его видит заказчик, только вместо «Написать» правка и отзыв
     const mr = data.my_response;
-    action = `<div class="card"><div class="row between"><span class="badge ok">Отклик отправлен ${ago(mr.created_at)}</span>${r.status === 'open' ? '<button class="btn ghost small" data-edit-resp>Изменить</button>' : ''}</div><div style="white-space:pre-wrap;margin-top:8px">${esc(mr.message)}</div>${mr.price ? `<div class="sub" style="margin-top:6px">Цена: ${fmtNum(mr.price)} ₽</div>` : ''}${mr.updated_at ? `<div class="sub">изменён ${ago(mr.updated_at)}</div>` : ''}</div>
-      <p class="sub">Заказчик получил уведомление. Если он напишет, ответь ему в личке. Можно написать первым:</p>
-      <button class="btn block soft" data-contact>Написать заказчику</button>
-      ${data.chosen_executor_id === state.me.user.id ? '' : '<button class="btn block outline" data-del-resp style="margin-top:8px">Отозвать отклик</button>'}`;
+    const chosen = data.chosen_executor_id === state.me.user.id;
+    action = `<h2>Твой отклик</h2>${responseCard(mr, { mine: true, chosen, open: r.status === 'open' })}
+      <p class="sub rc-hint">${chosen ? 'Заказчик выбрал тебя исполнителем. Договоритесь о деталях в личке.' : `${mr.is_seen ? 'Заказчик видел отклик.' : 'Заказчик получил уведомление.'} Если он напишет, ответь ему в личке, или напиши первым.`}</p>
+      <button class="btn block soft" data-contact>${ICON.send}Написать заказчику</button>`;
   } else if (r.status !== 'open') {
     action = emptyState({ icon: 'lock', color: 'var(--c-sky)', title: 'Запрос закрыт', text: 'Заказчик уже нашёл помощь или снял запрос.', actions: ['<button class="btn small soft" data-href="requests">К ленте запросов</button>'] });
   } else if (!data.has_executor_profile) {

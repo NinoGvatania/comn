@@ -643,6 +643,31 @@ html.typing .tabbar, html.typing .fab { display: none; }
 .resp-msg { margin-top: 10px; font-size: 14.5px; line-height: 1.4; white-space: pre-line; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
 .seg button { white-space: nowrap; position: relative; min-width: 0; }
 
+/* Отклик как сообщение в Telegram (responseCard): шапка автора, пузырь с его словами, плашка с ценой, кнопки.
+   Одна карточка у заказчика в списке откликов и у автора на экране запроса */
+.rc { padding: 14px 16px 16px; }
+.rc-head { cursor: pointer; transition: opacity .15s; }
+.rc-head:active { opacity: .6; }
+.rc-head > .chev-r { align-self: center; line-height: 0; }
+.rc-uni { display: flex; gap: 5px; min-width: 0; margin-top: 3px; font-size: 13px; color: var(--hint); }
+.rc-uni b { flex: none; font-weight: 600; color: var(--text-2); }
+/* пузырь: хвостик слева сверху смотрит на аватарку, как у первого сообщения в чате */
+.rc-bubble { position: relative; margin: 12px 0 0 7px; padding: 9px 11px 9px 13px; border-radius: 0 18px 18px 18px; background: var(--surface-2); font-size: 15px; line-height: 1.4; overflow-wrap: anywhere; }
+.rc-bubble::before { content: ""; position: absolute; top: 0; left: -7px; width: 8px; height: 13px; background: inherit; clip-path: polygon(0 0, 100% 0, 100% 100%); clip-path: path("M8 0H1.7C.5 0-.2 1.4.6 2.3L8 13Z"); }
+.rc-text { white-space: pre-wrap; }
+/* низ пузыря, как у сообщения с реакциями в Telegram: слева плашка с ценой, справа время (у своего с галочками) */
+.rc-row { display: flex; align-items: flex-end; gap: 10px; margin: 9px 0 0 -4px; }
+.rc-price { display: inline-flex; align-items: baseline; gap: 6px; padding: 6px 11px 7px; border-radius: 999px; background: var(--surface); }
+html.dark .rc-price { background: var(--surface-3); }
+.rc-price span { font-size: 12.5px; color: var(--hint); }
+.rc-price b { font-weight: 650; font-size: 14.5px; white-space: nowrap; }
+.rc-time { display: inline-flex; align-items: center; gap: 3px; margin-left: auto; padding-bottom: 1px; font-size: 11.5px; line-height: 1; color: var(--hint); white-space: nowrap; }
+.rc-ticks { display: inline-flex; color: var(--hint); }
+.rc-ticks svg { width: 16px; height: 11px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+.rc-ticks.seen { color: var(--ok); }
+.rc-actions { display: flex; gap: 8px; margin-top: 12px; }
+.rc-hint { margin: 12px 4px 10px; }
+
 /* Переключатель «Присылать новые запросы» в карточке анкеты */
 .notify-row { padding: 12px 14px; margin: 0 0 12px; border-radius: var(--radius-sm); background: var(--surface-2); cursor: pointer; }
 .notify-row .grow { display: flex; flex-direction: column; gap: 2px; }
