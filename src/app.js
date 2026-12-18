@@ -834,6 +834,32 @@ export function createApp({ db, bot, config, log = console }) {
     return { id: Number(id) };
   });
 
+  // Отклик как сообщение: в приложении одна карточка на обе стороны (у заказчика в списке откликов и у автора
+  // на экране запроса), поэтому и данные у них одни: текст, цена, время и шапка исполнителя (лига, рейтинг, анкета)
+  const responseView = (x, u) => ({
+    id: x.id, message: x.message, price: x.price, created_at: x.created_at, updated_at: x.updated_at || null,
+    executor: { ...publicUser(u), rating: ratingOf(u.id, 'executor'), league: leagueOf(u.id), profile: executorRow(getExecutor(u.id)) },
+  });
+  // Та же карточка в сообщении бота заказчику, насколько позволяет Telegram: шапка исполнителя (имя, «Топ», лига,
+  // рейтинг, вуз), его слова цитатой (длинные сворачиваются), цена. «Написать» открывает приложение и сразу чат,
+  // как кнопка на карточке: так нажатие засчитывается, и через пару дней бот позовёт обоих оценить друг друга
+  const responseNote = (title, r, u, message, price) => {
+    const ex = getExecutor(u.id);
+    const league = leagueOf(u.id, ex);
+    // вузы как на карточке: первый из анкеты и «+N» за остальные
+    const unis = ex ? unisOf(ex) : [];
+    const head = [
+      `<b>${escapeHtml(displayName(u))}</b>${ex?.bumped_until > now() ? ' · 🔥 Топ' : ''}`,
+      [league && `${league.emoji} ${league.title}`, ratingText(ratingOf(u.id, 'executor')) || 'нет отзывов'].filter(Boolean).join(' · '),
+      unis.length && `🏛 ${escapeHtml(unis[0])}${unis.length > 1 ? ` +${unis.length - 1}` : ''}`,
+    ].filter(Boolean).join('\n');
+    const said = `<blockquote${message.length > 280 ? ' expandable' : ''}>${escapeHtml(cut(message, 1000))}</blockquote>`;
+    return [
+      `${title}\nна запрос «${escapeHtml(r.title)}»\n\n${head}\n${said}\nЦена: ${price ? `<b>${money(price)} ₽</b>` : 'договорная'}`,
+      [appButton('✉️ Написать', `request/${r.id}/write/${u.id}`), appButton('Открыть', `request/${r.id}`, false)],
+    ];
+  };
+
   route('GET', '/api/requests/:id', ({ user, params }) => {
     const r = q(`${REQ_SELECT} WHERE rq.id = ?`).get(params.id);
     if (!r) throw new HttpError(404, 'Запрос не найден');
@@ -841,18 +867,17 @@ export function createApp({ db, bot, config, log = console }) {
     const out = { request: requestRow(r), is_owner: isOwner, chosen_executor_id: r.chosen_executor_id, is_favorite: isFav(user.id, 'request', r.id) };
     if (isOwner) {
       if (r.bumped_until > now() && r.status === 'open') out.request.bump_rank = bumpPlace('requests', 'id', r.id, r.bump_stars);
-      out.responses = q(`SELECT r.*, u.id AS uid, u.first_name, u.last_name, u.username, u.photo_url FROM responses r
+      out.responses = q(`SELECT r.*, u.id AS uid, u.first_name, u.last_name, u.username, u.photo_url, u.private_forwards FROM responses r
           JOIN users u ON u.id = r.executor_id WHERE r.request_id = ? ORDER BY r.created_at ASC`)
         .all(r.id)
-        .map((x) => ({
-          id: x.id, message: x.message, price: x.price, created_at: x.created_at, updated_at: x.updated_at || null,
-          is_new: x.id > r.responses_seen_id,
-          executor: { ...publicUser({ ...x, id: x.uid }), rating: ratingOf(x.uid, 'executor'), league: leagueOf(x.uid), profile: executorRow(getExecutor(x.uid)) },
-        }));
+        .map((x) => ({ ...responseView(x, { ...x, id: x.uid }), is_new: x.id > r.responses_seen_id }));
       // Автор открыл запрос: все отклики на нём теперь просмотрены
       q('UPDATE requests SET responses_seen_id = (SELECT COALESCE(MAX(id), 0) FROM responses WHERE request_id = ?) WHERE id = ?').run(r.id, r.id);
     } else {
-      out.my_response = q('SELECT message, price, created_at, updated_at FROM responses WHERE request_id = ? AND executor_id = ?').get(r.id, user.id) || null;
+      // Свой отклик исполнитель видит той же карточкой, что заказчик. is_seen: заказчик открыл запрос уже после
+      // отклика, в карточке это две галочки, как у прочитанного сообщения в Telegram
+      const mine = q('SELECT * FROM responses WHERE request_id = ? AND executor_id = ?').get(r.id, user.id);
+      out.my_response = mine ? { ...responseView(mine, user), is_seen: mine.id <= r.responses_seen_id } : null;
       out.has_executor_profile = !!getExecutor(user.id);
     }
     return out;
@@ -916,9 +941,7 @@ export function createApp({ db, bot, config, log = console }) {
     }
     // Повторный отклик после отзыва: заказчику уже приходило уведомление по этому запросу, второй раз не шлём
     if (q('SELECT 1 FROM response_withdrawals WHERE request_id = ? AND executor_id = ?').get(r.id, user.id)) return { ok: true };
-    // Кто откликнулся: имя, рейтинг и цена одной строкой, сообщение цитатой
-    const who = [`<b>${escapeHtml(displayName(user))}</b>`, ratingText(ratingOf(user.id, 'executor')), price ? `${money(price)} ₽` : ''].filter(Boolean).join(' · ');
-    notify(r.customer_id, `📩 <b>Новый отклик</b>\nна запрос «${escapeHtml(r.title)}»\n\n${who}${quote(message)}`, [appButton('Посмотреть отклик', `request/${r.id}`)]);
+    notify(r.customer_id, ...responseNote('📩 <b>Новый отклик</b>', r, user, message, price));
     return { ok: true };
   });
 
@@ -932,10 +955,7 @@ export function createApp({ db, bot, config, log = console }) {
     const message = str(body.message, 1000, 'Сообщение', { required: true });
     const price = optInt(body.price, 'Цена');
     q('UPDATE responses SET message = ?, price = ?, updated_at = ? WHERE id = ?').run(message, price, now(), mine.id);
-    if (message !== mine.message || price !== mine.price) {
-      const who = [`<b>${escapeHtml(displayName(user))}</b>`, price ? `${money(price)} ₽` : ''].filter(Boolean).join(' · ');
-      notify(r.customer_id, `✏️ <b>Отклик изменён</b>\nна запрос «${escapeHtml(r.title)}»\n\n${who}${quote(message)}`, [appButton('Посмотреть отклик', `request/${r.id}`)]);
-    }
+    if (message !== mine.message || price !== mine.price) notify(r.customer_id, ...responseNote('✏️ <b>Отклик изменён</b>', r, user, message, price));
     return { ok: true };
   });
 

@@ -174,8 +174,13 @@ test('полный сценарий: запрос → отклик → конт�
     const gotResp = sent.find((s) => s.body?.chat_id === 10)?.body;
     assert.ok(gotResp, 'заказчик получил уведомление');
     assert.match(gotResp.text, /Новый отклик<\/b>\nна запрос «Разобрать билеты по матану»/);
-    assert.match(gotResp.text, /<blockquote>Сдавал у Иванова на 10<\/blockquote>/, 'слова исполнителя цитатой');
-    assert.equal(appUrl(gotResp), `https://app.example/#request/${reqId}`);
+    // Как карточка отклика в приложении: шапка исполнителя (лига, рейтинг, вуз), его слова цитатой, цена
+    assert.match(gotResp.text, /\n\n<b>Петя<\/b>\n✏️ Студент · нет отзывов\n🏛 НИУ ВШЭ\n<blockquote>Сдавал у Иванова на 10<\/blockquote>\nЦена: <b>1[\s\u00a0]200 ₽<\/b>$/);
+    // «Написать» открывает приложение и сразу чат с исполнителем (нажатие засчитывается), «Открыть» — все отклики
+    assert.deepEqual(gotResp.reply_markup.inline_keyboard[0].map((b) => [b.text, b.web_app.url, b.style]), [
+      ['✉️ Написать', `https://app.example/#request/${reqId}/write/20`, 'primary'],
+      ['Открыть', `https://app.example/#request/${reqId}`, undefined],
+    ]);
     assert.equal((await exec('POST', `/api/requests/${reqId}/responses`, { message: 'ещё' })).status, 400, 'повторный отклик');
     assert.equal((await customer('POST', `/api/requests/${reqId}/responses`, { message: 'я' })).status, 400, 'на свой нельзя');
 
@@ -817,6 +822,60 @@ test('новые отклики: видны автору запроса до п�
     db.prepare('UPDATE users SET is_banned = 1 WHERE id = 53').run();
     assert.deepEqual(await fresh(), [0, 0]);
     assert.deepEqual((await incoming()).map(([id]) => id), [52, 51], 'и во входящих его нет');
+  } finally {
+    server.close();
+  }
+});
+
+test('отклик одной карточкой: у заказчика, у самого исполнителя и в сообщении бота', async () => {
+  const { db, sent, server, port } = await setup();
+  try {
+    const cust = client(port, { id: 60, first_name: 'Заказчик' });
+    const ex = client(port, { id: 61, first_name: 'Дарья', last_name: 'Смирнова', username: 'dasha' });
+    // Два вуза в анкете: в шапке первый и «+1», как на карточке
+    await ex('PUT', '/api/executor', { universities: ['НИУ ВШЭ', 'МФТИ'], subjects: ['Маркетинг'] });
+    const id = (await cust('POST', '/api/requests', { category: 'work', title: 'Курсовая по маркетингу', subject: 'Маркетинг' })).data.id;
+    // Три отзыва на 5★ в этом сезоне (лига Бакалавр) и анкета в топе: всё это есть в шапке
+    const t = Math.floor(Date.now() / 1000);
+    for (const a of [62, 63, 64]) {
+      db.prepare('INSERT INTO users (id, first_name, created_at, last_seen_at) VALUES (?, ?, ?, ?)').run(a, 'О' + a, t, t);
+      db.prepare("INSERT INTO reviews (author_id, target_id, role, rating, text, created_at, updated_at) VALUES (?, 61, 'executor', 5, '', ?, ?)").run(a, t, t);
+    }
+    db.prepare('UPDATE executor_profiles SET bumped_until = ?, bump_stars = 100 WHERE user_id = 61').run(t + 3600);
+
+    // Сообщение бота: заголовок, шапка исполнителя, длинные слова свёрнуты, цена, «Написать» и «Открыть»
+    sent.length = 0;
+    const long = 'Пишу курсовые по маркетингу третий год, сделаю анализ рынка и вторую главу. '.repeat(5).trim();
+    assert.equal((await ex('POST', `/api/requests/${id}/responses`, { message: long })).status, 200);
+    const note = sent.find((m) => m.body?.chat_id === 60).body;
+    assert.match(note.text, /^📩 <b>Новый отклик<\/b>\nна запрос «Курсовая по маркетингу»\n\n<b>Дарья Смирнова<\/b> · 🔥 Топ\n📚 Бакалавр · ★ 5,0 · 3 отзыва\n🏛 НИУ ВШЭ \+1\n<blockquote expandable>Пишу/);
+    assert.match(note.text, /<\/blockquote>\nЦена: договорная$/, 'без цены: договорная');
+    assert.deepEqual(note.reply_markup.inline_keyboard.map((row) => row.map((b) => b.text)), [['✉️ Написать', 'Открыть']]);
+
+    // Свой отклик исполнитель видит той же карточкой, что и заказчик: одна галочка, пока заказчик не открыл запрос
+    assert.equal((await ex('GET', `/api/requests/${id}`)).data.my_response.is_seen, false);
+    const theirs = (await cust('GET', `/api/requests/${id}`)).data.responses[0];
+    const mine = (await ex('GET', `/api/requests/${id}`)).data.my_response;
+    assert.equal(mine.is_seen, true, 'заказчик открыл запрос: две галочки');
+    const { is_seen, ...a } = mine;
+    const { is_new, ...b } = theirs;
+    assert.deepEqual(a, b, 'те же текст, цена, время и шапка');
+    assert.equal(a.executor.name, 'Дарья Смирнова');
+    assert.equal(a.executor.league.title, 'Бакалавр');
+    assert.deepEqual(a.executor.rating, { count: 3, avg: 5 });
+    assert.equal(a.executor.profile.is_bumped, true);
+    assert.deepEqual(a.executor.profile.universities, ['НИУ ВШЭ', 'МФТИ']);
+
+    // Правка приходит тем же сообщением с заголовком «Отклик изменён»
+    sent.length = 0;
+    await ex('PUT', `/api/requests/${id}/responses`, { message: 'Сделаю за 5 дней', price: 4500 });
+    const edit = sent.find((m) => m.body?.chat_id === 60).body;
+    assert.match(edit.text, /^✏️ <b>Отклик изменён<\/b>\nна запрос «Курсовая по маркетингу»\n\n<b>Дарья Смирнова<\/b> · 🔥 Топ\n/);
+    assert.match(edit.text, /\n<blockquote>Сделаю за 5 дней<\/blockquote>\nЦена: <b>4[\s\u00a0]500 ₽<\/b>$/);
+    assert.deepEqual(edit.reply_markup.inline_keyboard[0].map((x) => x.web_app.url), [`https://app.example/#request/${id}/write/61`, `https://app.example/#request/${id}`]);
+    const after = (await ex('GET', `/api/requests/${id}`)).data.my_response;
+    assert.equal(after.price, 4500);
+    assert.ok(after.updated_at, 'в пузыре будет «изменён»');
   } finally {
     server.close();
   }
