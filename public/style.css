@@ -412,7 +412,7 @@ html.dark .league-ava .decor, html.dark .emblem, html.dark .poster .sun { filter
 .lc-top .season svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
 .lc-hero { display: flex; align-items: center; gap: 14px; padding: 14px 16px 4px; }
 .lc-hero .emblem { width: 64px; height: 64px; flex: none; }
-/* длинные названия («Абитуриент», «Профессор») уменьшаются, чтобы влезть рядом с местом в вузе; --w ≈ ширина названия в em */
+/* длинные названия («Бакалавр», «Профессор») уменьшаются, чтобы влезть рядом с местом в вузе; --w ≈ ширина названия в em */
 .lc-hero .grow { min-width: 0; container-type: inline-size; }
 .lc-title { font: 400 25px/1.05 var(--display); font-size: min(25px, calc((100vw - 222px) / var(--w, 6))); font-size: min(25px, calc(100cqi / var(--w, 6))); white-space: nowrap; color: var(--text); }
 .lc-sub { font-size: 13.5px; color: var(--hint); margin-top: 5px; }
