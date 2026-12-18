@@ -704,3 +704,14 @@ html.dark .launch-card { border-color: transparent; }
 html.dark .onb-card { border-color: transparent; }
 .onb-card .deco { position: absolute; right: -34px; bottom: -34px; width: 190px; height: 190px; transform: rotate(-12deg); opacity: .16; pointer-events: none; }
 .onb-card .deco svg { width: 100%; height: 100%; fill: none; stroke: var(--c-ink); stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+
+/* Подсказка «Как получить ссылку»: мини-макеты экранов Telegram */
+.guide-step { display: flex; gap: 12px; margin-bottom: 14px; }
+.guide-step .grow { min-width: 0; }
+.tg-mock { margin-top: 8px; padding: 6px; border-radius: 14px; background: var(--surface); box-shadow: inset 0 0 0 1px var(--line); display: grid; gap: 4px; font-size: 14px; }
+.tg-row { display: flex; justify-content: space-between; padding: 9px 10px; border-radius: 10px; color: var(--muted, inherit); opacity: .55; }
+.tg-row.hot { opacity: 1; background: var(--accent-soft); color: var(--accent-text); font-weight: 600; box-shadow: inset 0 0 0 2px var(--accent); }
+.tg-title { padding: 8px 10px 2px; font-weight: 600; }
+.tg-link { padding: 9px 10px; border-radius: 10px; background: var(--line); font-family: ui-monospace, monospace; font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tg-btn { padding: 9px 10px; border-radius: 10px; text-align: center; font-weight: 600; }
+.tg-btn.hot { background: var(--accent); color: #fff; }
