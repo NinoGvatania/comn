@@ -779,29 +779,81 @@ function pickDate({ selected, onDone }) {
 const skeleton = (n = 3) => Array.from({ length: n }, () => '<div class="card skel"><i style="width:45%"></i><i style="width:85%;height:16px"></i><i style="width:60%"></i></div>').join('');
 
 // ---------- экраны ----------
+// Первое открытие: несколько листаемых слайдов «как это работает». Ничего публиковать не заставляем:
+// в конце можно просто посмотреть исполнителей, а запрос или анкету оставить когда захочется
+const ONB_SLIDES = [
+  {
+    color: 'var(--c-sky)', icon: 'search', title: 'Смотри, кто уже помогает',
+    points: [
+      ['uni', 'Анкеты студентов из твоего вуза: предметы, цены и отзывы.'],
+      ['star', 'Лиги показывают, кому чаще ставят пятёрки.'],
+      ['send', 'Понравился человек? Нажми «Написать», и откроется чат в Telegram.'],
+    ],
+  },
+  {
+    color: 'var(--c-pink)', icon: 'hand', title: 'Или опиши задачу',
+    points: [
+      ['pencil', 'Оставь запрос: предмет, срок и бюджет.'],
+      ['inbox', 'Исполнители откликнутся сами, выбирай по отзывам.'],
+      ['heart', 'Бесплатно и без комиссии: обо всём договариваетесь напрямую.'],
+    ],
+  },
+  {
+    color: 'var(--c-yellow)', icon: 'cap', title: 'Разбираешься в предмете?',
+    points: [
+      ['book', 'Заполни анкету, и тебе будут приходить запросы по твоим предметам.'],
+      ['flame', 'Мы только запускаемся: стань одним из первых авторов в своём вузе.'],
+      ['reset', 'Роли можно совмещать: у заказчика и исполнителя свой рейтинг.'],
+    ],
+  },
+];
 function renderWelcome() {
-  $app.innerHTML = `
-    <div class="poster">
+  const poster = `
+    <div class="onb-slide poster">
       <svg class="sun" viewBox="0 0 300 300" aria-hidden="true"><g fill="#141413">${Array.from({ length: 9 }, (_, i) => `<rect x="139" y="-6" width="22" height="92" rx="11" transform="rotate(${i * 40 + 8} 150 150)" />`).join('')}</g><circle cx="150" cy="150" r="80" fill="#ffd84d" stroke="#141413" stroke-width="6" /><path d="M104 122a52 52 0 0 1 34-30" stroke="#fff" stroke-width="9" stroke-linecap="round" fill="none" opacity=".8" /><circle cx="128" cy="146" r="7" fill="#141413" /><circle cx="170" cy="146" r="7" fill="#141413" /><circle cx="112" cy="166" r="9" fill="#f7b9b2" /><circle cx="186" cy="166" r="9" fill="#f7b9b2" /><path d="M130 170q20 18 40 0" stroke="#141413" stroke-width="6.5" fill="none" stroke-linecap="round" /></svg>
       <h1>Студенты помогают студентам</h1>
       <p>Находи тех, кто уже сдал этот предмет в&nbsp;твоём вузе.</p>
       <div class="tags"><span>взаимопомощь</span><span>comn course</span></div>
-    </div>
-    <div class="stack" style="margin-top:14px">
-      <button class="cat role" data-role="customer"><span class="ic" style="--g:var(--c-orange)">${ICON.hand}</span><span><b>Мне нужна помощь</b><span class="sub">Опиши задачу, и студенты откликнутся. Бесплатно.</span></span></button>
-      <button class="cat role" data-role="executor"><span class="ic" style="--g:var(--c-sky)">${ICON.cap}</span><span><b>Хочу помогать</b><span class="sub">Мы только запускаемся: стань одним из первых авторов в своём вузе.</span></span></button>
-    </div>
-    <p class="sub" style="text-align:center;margin-top:18px">Роли можно совмещать: у заказчика и исполнителя свой рейтинг и свои отзывы.</p>`;
-  $app.querySelectorAll('[data-role]').forEach((b) =>
-    b.addEventListener('click', () => {
-      set('onboarded', '1');
-      if (b.dataset.role === 'executor') {
-        go('executor/edit');
-      } else {
-        go('request/new');
-      }
-    }),
-  );
+    </div>`;
+  const slides = [poster, ...ONB_SLIDES.map((x) => `
+    <div class="onb-slide onb-card" style="--onb:${x.color}">
+      ${sticker(x.icon, '#fff')}
+      <h1>${x.title}</h1>
+      <ul>${x.points.map(([ic, t]) => `<li><span class="ic">${ICON[ic] || ''}</span><span>${t}</span></li>`).join('')}</ul>
+      <span class="deco" aria-hidden="true">${ICON[x.icon]}</span>
+    </div>`)];
+  const last = slides.length - 1;
+  $app.innerHTML = `
+    <div class="onb">
+      <div class="onb-track" data-track>${slides.join('')}</div>
+      <div class="onb-dots">${slides.map((_, i) => `<i data-dot="${i}"></i>`).join('')}</div>
+      <div class="onb-foot">
+        <button class="btn block" data-next>Дальше</button>
+        <button class="btn block soft" data-skip>Пропустить</button>
+        <button class="btn block soft" data-done hidden>Заполнить анкету</button>
+      </div>
+    </div>`;
+  const track = $app.querySelector('[data-track]');
+  const next = $app.querySelector('[data-next]');
+  const form = $app.querySelector('[data-done]');
+  const skip = $app.querySelector('[data-skip]');
+  let cur = -1;
+  const paint = () => {
+    const i = Math.round(track.scrollLeft / track.clientWidth);
+    if (i === cur) return;
+    cur = i;
+    $app.querySelectorAll('[data-dot]').forEach((d) => d.classList.toggle('on', Number(d.dataset.dot) === i));
+    next.textContent = i === last ? 'Посмотреть исполнителей' : 'Дальше';
+    form.hidden = i !== last;
+    skip.hidden = i === last;
+  };
+  track.addEventListener('scroll', paint, { passive: true });
+  paint();
+  const finish = (to = 'executors') => (set('onboarded', '1'), go(to));
+  next.addEventListener('click', () => (cur === last ? finish() : track.scrollTo({ left: (cur + 1) * track.clientWidth, behavior: 'smooth' })));
+  skip.addEventListener('click', () => finish());
+  form.addEventListener('click', (e) => (e.stopPropagation(), finish('executor/edit')));
+  $app.querySelectorAll('[data-dot]').forEach((d) => d.addEventListener('click', () => track.scrollTo({ left: Number(d.dataset.dot) * track.clientWidth, behavior: 'smooth' })));
 }
 
 // Срок раньше сохранялся со словом «сегодня» или «завтра», и назавтра оно уже врало: показываем только дату
@@ -850,28 +902,20 @@ const sticker = (icon, color = 'var(--c-yellow)') => `<div class="em" style="--e
 // Пустой экран: наклейка, заголовок, пояснение и не больше двух действий
 const emptyState = ({ icon, color, title = '', text = '', actions = [], center = false }) =>
   `<div class="empty${center ? ' center' : ''}">${sticker(icon, color)}${title ? `<b>${title}</b>` : ''}${text ? `<p>${text}</p>` : ''}${actions.length ? `<div class="empty-actions">${actions.join('')}</div>` : ''}</div>`;
-// Платформа только запускается: плашка над списком исполнителей. Кто ещё без анкеты, зовём стать первым автором
-// в своём вузе (если там пока никого, так и говорим). Исполнителю плашка нужна только ради общего чата.
-// Крестик прячет её на этом устройстве
+// Платформа только запускается: одна плашка для всех над списком исполнителей. Зовём стать первым автором
+// в своём вузе или позвать друзей. У кого анкета уже есть, кнопки «Стать автором» нет. Крестик прячет плашку на этом устройстве
 const launchCard = () => {
   const l = state.me.launch;
   if (!l?.banner || localStorage.getItem('launchHidden')) return '';
-  const ex = !!state.me.executor;
-  const chat = l.community_url ? `<button class="btn small soft" data-community>${ICON.chat}Чат Comn Course</button>` : '';
-  if (ex && !chat) return '';
-  const noneInUni = !ex && l.university && l.uni_executors === 0;
-  const title = ex ? 'Ты среди первых авторов' : noneInUni ? `В ${esc(l.university)} пока нет авторов` : 'Мы только запускаемся';
-  const text = ex
-    ? 'Мы только запускаемся. Заходи в общий чат: расскажи, что улучшить, и задай вопросы команде.'
-    : noneInUni
-      ? 'Мы только запускаемся и собираем первых авторов. Заполни анкету и стань первым в своём вузе: запросы однокурсников будешь видеть первым.'
-      : 'Собираем первых авторов. Заполни анкету и стань одним из первых в своём вузе, пока авторов мало.';
+  const join = state.me.executor ? '' : '<button class="btn small" data-href="executor/edit">Стать автором</button>';
+  // «Позвать друзей» сразу открывает «Поделиться» в Telegram: ссылка на бота и короткий текст, без наград
+  const invite = l.invite_url ? `<button class="btn small${join ? ' soft' : ''}" data-invite>Позвать друзей</button>` : '';
+  if (!join && !invite) return '';
   return `<div class="launch-card">
     <button class="launch-x" data-launch-x aria-label="Скрыть">✕</button>
-    ${sticker(ex ? 'chat' : 'cap', '#fff')}
-    <div class="launch-title">${title}</div>
-    <div class="launch-text">${text}</div>
-    <div class="launch-foot">${ex ? '' : '<button class="btn small" data-href="executor/edit">Стать автором</button>'}${chat}</div>
+    <div class="launch-title">Мы только запускаемся</div>
+    <div class="launch-text">Собираем первых авторов: заполни анкету и стань первым в своём вузе или позови однокурсников, которые хорошо знают свои предметы.</div>
+    <div class="launch-foot">${join}${invite}</div>
   </div>`;
 };
 const bindLaunch = (root) => {
@@ -879,6 +923,8 @@ const bindLaunch = (root) => {
     set('launchHidden', '1');
     e.target.closest('.launch-card').remove();
   });
+  root.querySelector('[data-invite]')?.addEventListener('click', () =>
+    openTg(`https://t.me/share/url?url=${encodeURIComponent(state.me.launch.invite_url)}&text=${encodeURIComponent('Comn Course: студенты помогают студентам с учёбой. Мы только запускаемся и собираем первых авторов, присоединяйся!')}`));
   root.querySelectorAll('[data-community]').forEach((b) => b.addEventListener('click', () => openTg(state.me.launch.community_url)));
 };
 // Поля ввода растут вместе с текстом: без уголка для растягивания и без прокрутки внутри поля
@@ -1733,6 +1779,7 @@ async function renderProfile(_, alive) {
       <button class="chev" data-href="user/${u.id}">Как меня видят другие</button>
       <button class="chev" data-href="payments">История оплат</button>
       ${me.launch?.community_url ? '<button class="chev" data-community><span class="grow">Чат Comn Course</span></button>' : ''}
+      <button class="chev" data-href="welcome">Как это работает</button>
       <button class="chev" data-support>Написать команде</button>
       <button class="chev" data-href="rules">Правила</button>
     </div>
