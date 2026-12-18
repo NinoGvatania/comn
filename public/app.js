@@ -806,7 +806,7 @@ const ONB_SLIDES = [
     color: 'var(--c-yellow)', icon: 'cap', title: 'Разбираешься в предмете?',
     points: [
       ['book', 'Заполни анкету, и тебе будут приходить запросы по твоим предметам.'],
-      ['flame', 'Мы только запускаемся: стань одним из первых авторов в своём вузе.'],
+      ['flame', 'Мы только запускаемся: стань одним из первых исполнителей в своём вузе.'],
       ['reset', 'Роли можно совмещать: у заказчика и исполнителя свой рейтинг.'],
     ],
   },
@@ -913,11 +913,11 @@ const emptyState = ({ icon, color, title = '', text = '', actions = [], center =
 const LAUNCH = {
   executors: {
     hide: 'launchHidden',
-    title: 'Собираем первых авторов',
+    title: 'Ищем первых наставников',
     text: 'Заполни анкету и стань первым в своём вузе или позови однокурсников, которые хорошо знают свои предметы.',
-    main: () => (state.me.executor ? '' : '<button class="btn small" data-href="executor/edit">Стать автором</button>'),
+    main: () => (state.me.executor ? '' : '<button class="btn small" data-href="executor/edit">Стать исполнителем</button>'),
     invite: 'Позвать друзей',
-    share: 'Comn Course: студенты помогают студентам с учёбой. Мы только запускаемся и собираем первых авторов, присоединяйся!',
+    share: 'Comn Course: студенты помогают студентам с учёбой. Мы только запускаемся и собираем первых исполнителей, присоединяйся!',
   },
   requests: {
     hide: 'launchReqHidden',
@@ -1551,13 +1551,13 @@ async function renderExecutors(_, alive) {
       const inviteFirst = ownUni && !me.executor;
       list.innerHTML = emptyState({
         icon: uniOnly ? 'uni' : 'search', color: 'var(--c-sky)', center: true,
-        title: uniOnly ? (ownUni ? 'В твоём вузе пока нет авторов' : 'В этом вузе пока нет авторов') : filtered ? 'Никого не нашлось' : 'Исполнителей пока нет',
+        title: uniOnly ? (ownUni ? 'В твоём вузе пока нет исполнителей' : 'В этом вузе пока нет исполнителей') : filtered ? 'Никого не нашлось' : 'Исполнителей пока нет',
         text: uniOnly
-          ? `Мы только запускаемся и собираем первых авторов. ${inviteFirst ? 'Стань первым или оставь запрос: авторы из других вузов тоже откликаются.' : ownUni ? 'Позови однокурсников, которые хорошо знают свои предметы.' : 'Оставь запрос: авторы из других вузов тоже откликаются.'}`
+          ? `Мы только запускаемся и собираем первых исполнителей. ${inviteFirst ? 'Стань первым или оставь запрос: исполнители из других вузов тоже откликаются.' : ownUni ? 'Позови однокурсников, которые хорошо знают свои предметы.' : 'Оставь запрос: исполнители из других вузов тоже откликаются.'}`
           : filtered ? 'Попробуй убрать часть фильтров или оставь запрос: исполнители откликнутся сами.' : 'Мы только запускаемся. Оставь запрос, и студенты, которые разбираются в предмете, откликнутся сами.',
         actions: [
           '<button class="btn small" data-href="request/new">Оставить запрос</button>',
-          uniOnly ? (inviteFirst ? '<button class="btn small soft" data-href="executor/edit">Стать первым автором</button>' : '<button class="btn small soft" data-reset-all>Все вузы</button>')
+          uniOnly ? (inviteFirst ? '<button class="btn small soft" data-href="executor/edit">Стать первым исполнителем</button>' : '<button class="btn small soft" data-reset-all>Все вузы</button>')
             : filtered ? '<button class="btn small soft" data-reset-all>Сбросить фильтры</button>' : me.executor ? '' : '<button class="btn small soft" data-href="executor/edit">Стать исполнителем</button>',
         ],
       });

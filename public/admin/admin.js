@@ -336,7 +336,7 @@ function renderFunnel(f, params) {
       ${tile('Отклик в первые сутки', R.total ? pct(R.within_day, R.total) + '%' : '—', `${num(R.within_day)} из ${num(R.total)} запросов`)}
       ${tile('Откликов на запрос', String(R.avg_responses).replace('.', ','), 'в среднем, где был хоть один')}
       ${tile('Ждут больше суток', num(R.waiting), 'открыты, ни одного отклика', R.waiting ? '#requests' : '', R.waiting > 0)}
-      ${tile('Закрыты без выбора', num(R.closed_no_choice), 'автор закрыл, никого не выбрав')}
+      ${tile('Закрыты без выбора', num(R.closed_no_choice), 'заказчик закрыл, никого не выбрав')}
       ${tile('Возвращаются', side.opened ? pct(side.returned, side.opened) + '%' : '—', `открыли приложение ещё в другой день`)}
     </div>
     <div class="grid two" style="margin-top:12px">
@@ -706,12 +706,12 @@ async function requestCard(main, id) {
   main.querySelector('[data-remove]')?.addEventListener('click', async () => {
     const res = await ask({
       title: 'Снять запрос с публикации?',
-      text: 'Запрос закроется и пропадёт из ленты, автор не сможет открыть его снова. Вернуть его можешь только ты.',
+      text: 'Запрос закроется и пропадёт из ленты, заказчик не сможет открыть его снова. Вернуть его можешь только ты.',
       ok: 'Снять',
       danger: true,
       fields: [
-        { name: 'reason', placeholder: 'Причина (увидит автор)' },
-        { name: 'notify', type: 'check', label: 'Написать автору', value: true },
+        { name: 'reason', placeholder: 'Причина (увидит заказчик)' },
+        { name: 'notify', type: 'check', label: 'Написать заказчику', value: true },
       ],
     });
     if (res) act(() => api('POST', `/requests/${r.id}/remove`, res), 'Запрос снят', reload);
