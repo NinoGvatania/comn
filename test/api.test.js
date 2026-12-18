@@ -1672,6 +1672,9 @@ test('запуск: плашка «собираем первых авторов�
     // Себя не считаем: первый автор вуза видит ноль других
     assert.equal((await petya('GET', '/api/me')).data.launch.uni_executors, 0);
     assert.equal((await petya('GET', '/api/me')).data.launch.university, 'МГУ');
+    // Скрытую анкету не считаем, как и каталог: иначе плашка молчит про «стань первым», а в списке никого
+    await petya('PUT', '/api/executor/visibility', { hidden: true });
+    assert.equal((await masha('GET', '/api/me')).data.launch.uni_executors, 0, 'скрытая анкета не в счёт');
   } finally {
     server.close();
   }
