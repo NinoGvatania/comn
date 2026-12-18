@@ -279,6 +279,165 @@ export function createAdmin({ db, bot, config, getUser, photoOf = () => null, lo
     };
   });
 
+  // ---------- воронка ----------
+  // Когорта: люди, которые пришли за период, и что они успели сделать до сегодня. Шаги вложенные:
+  // на шаге считаем тех, кто прошёл его и все предыдущие, поэтому разница между шагами и есть отвал.
+  const MSK = 3 * 3600;
+  const SOURCE_SQL = {
+    none: 'u.start_param IS NULL',
+    partner: "substr(u.start_param, 1, 5) = '_tgr_'",
+    links: "(u.start_param LIKE 'user%' OR u.start_param LIKE 'request%')",
+  };
+  const sourceWhere = (source) => {
+    if (!source || source === 'all') return { sql: '', args: [] };
+    if (SOURCE_SQL[source]) return { sql: ' AND ' + SOURCE_SQL[source], args: [] };
+    if (source.startsWith('tag:')) return { sql: ' AND u.start_param = ?', args: [source.slice(4)] };
+    throw bad('Неизвестный источник');
+  };
+  const median = (xs) => {
+    if (!xs.length) return null;
+    const a = [...xs].sort((x, y) => x - y);
+    const m = a.length >> 1;
+    return Math.round(a.length % 2 ? a[m] : (a[m - 1] + a[m]) / 2);
+  };
+  // steps: [{ key, title, at(row) → время шага или null }]
+  const funnelOf = (rows, steps) => {
+    const out = steps.map((st) => ({ key: st.key, title: st.title, hint: st.hint || '', count: 0, waits: [] }));
+    for (const r of rows) {
+      let prev = null;
+      for (let i = 0; i < steps.length; i++) {
+        const at = steps[i].at(r);
+        if (at == null) break;
+        out[i].count++;
+        // Время до шага считаем, только если шаг шёл после предыдущего (написать из каталога можно и до отклика)
+        if (i > 0 && prev != null && at >= prev) out[i].waits.push(at - prev);
+        prev = Math.max(at, prev ?? at);
+      }
+    }
+    return out.map(({ waits, ...st }) => ({ ...st, wait: median(waits) }));
+  };
+
+  route('GET', '/funnel', ({ query }) => {
+    const t = now();
+    const PERIODS = { 7: 7, 30: 30, 90: 90 };
+    const period = query.period === 'all' ? 'all' : PERIODS[query.period] ? String(query.period) : '30';
+    const from = period === 'all' ? 0 : t - PERIODS[period] * DAY;
+    const src = sourceWhere(String(query.source || 'all'));
+    // По неделям: последние 8 недель, неделя с понедельника по Москве
+    const dayNo = (ts) => Math.floor((ts + MSK) / DAY);
+    const weekStart = (ts) => {
+      const d = dayNo(ts);
+      return (d - ((d + 3) % 7)) * DAY - MSK; // 1 января 1970 был четверг
+    };
+    const weeksFrom = weekStart(t) - 7 * 7 * DAY;
+    const rows = q(`SELECT u.id, u.created_at, u.app_opened_at,
+        (SELECT MIN(created_at) FROM requests WHERE customer_id = u.id) AS req_at,
+        (SELECT MIN(rs.created_at) FROM responses rs JOIN requests r ON r.id = rs.request_id WHERE r.customer_id = u.id) AS got_resp_at,
+        (SELECT MIN(c.created_at) FROM contacts c JOIN requests r ON r.id = c.request_id WHERE r.customer_id = u.id) AS req_contact_at,
+        (SELECT MIN(created_at) FROM reviews WHERE author_id = u.id AND role = 'executor') AS rated_exec_at,
+        (SELECT MIN(created_at) FROM contacts WHERE from_user = u.id AND request_id IS NULL AND role = 'executor') AS direct_at,
+        p.created_at AS profile_at,
+        (SELECT MIN(created_at) FROM responses WHERE executor_id = u.id) AS responded_at,
+        (SELECT MIN(created_at) FROM contacts WHERE (to_user = u.id AND role = 'executor') OR (from_user = u.id AND role = 'customer')) AS exec_contact_at,
+        (SELECT MIN(created_at) FROM reviews WHERE target_id = u.id AND role = 'executor') AS got_review_at,
+        (SELECT COUNT(*) FROM activity_days a WHERE a.user_id = u.id) AS active_days
+      FROM users u LEFT JOIN executor_profiles p ON p.user_id = u.id
+      WHERE u.created_at >= ?${src.sql}`).all(Math.min(from, weeksFrom), ...src.args);
+    const cohort = rows.filter((r) => r.created_at >= from);
+
+    const opened = (r) => r.app_opened_at ?? null;
+    const customerSteps = [
+      { key: 'came', title: 'Пришли', hint: 'запустили бота или приложение', at: (r) => r.created_at },
+      { key: 'opened', title: 'Открыли приложение', at: opened },
+      { key: 'request', title: 'Создали запрос', at: (r) => r.req_at },
+      { key: 'response', title: 'Получили отклик', at: (r) => r.got_resp_at },
+      { key: 'contact', title: 'Связались', hint: 'кто-то нажал «Написать» по запросу', at: (r) => r.req_contact_at },
+      { key: 'review', title: 'Оценили исполнителя', at: (r) => r.rated_exec_at },
+    ];
+    const executorSteps = [
+      { key: 'came', title: 'Пришли', hint: 'запустили бота или приложение', at: (r) => r.created_at },
+      { key: 'opened', title: 'Открыли приложение', at: opened },
+      { key: 'profile', title: 'Заполнили анкету', at: (r) => r.profile_at },
+      { key: 'responded', title: 'Откликнулись на запрос', at: (r) => r.responded_at },
+      { key: 'contact', title: 'С ними связались', hint: 'нажали «Написать» с той или другой стороны', at: (r) => r.exec_contact_at },
+      { key: 'review', title: 'Получили отзыв', at: (r) => r.got_review_at },
+    ];
+    const isOpened = (r) => r.app_opened_at != null;
+    const side = {
+      // Написали исполнителю прямо из каталога, без своего запроса
+      direct: cohort.filter((r) => isOpened(r) && r.direct_at && !r.req_at).length,
+      // Исполнителю написали, хотя он не откликался: нашли в каталоге
+      exec_contacted_no_response: cohort.filter((r) => r.profile_at && r.exec_contact_at && !r.responded_at).length,
+      opened: cohort.filter(isOpened).length,
+      returned: cohort.filter((r) => isOpened(r) && r.active_days >= 2).length,
+    };
+
+    // Запросы за период: что с ними стало
+    const reqs = q(`SELECT r.id, r.created_at, r.closed_at, r.status, r.chosen_executor_id, r.moderated,
+        (SELECT MIN(created_at) FROM responses WHERE request_id = r.id) AS first_resp_at,
+        (SELECT COUNT(*) FROM responses WHERE request_id = r.id) AS responses,
+        (SELECT MIN(created_at) FROM contacts WHERE request_id = r.id) AS contact_at,
+        (SELECT MIN(v.created_at) FROM reviews v WHERE v.author_id = r.customer_id AND v.role = 'executor'
+           AND v.target_id IN (SELECT executor_id FROM responses WHERE request_id = r.id)) AS review_at
+      FROM requests r JOIN users u ON u.id = r.customer_id
+      WHERE r.created_at >= ?${src.sql}`).all(from, ...src.args);
+    const requestSteps = [
+      { key: 'created', title: 'Опубликованы', at: (r) => r.created_at },
+      { key: 'response', title: 'Есть отклик', at: (r) => r.first_resp_at },
+      { key: 'contact', title: 'Был контакт', hint: 'нажали «Написать» по запросу', at: (r) => r.contact_at },
+      { key: 'chosen', title: 'Выбран исполнитель', at: (r) => (r.chosen_executor_id ? r.closed_at ?? r.contact_at ?? r.first_resp_at : null) },
+      { key: 'review', title: 'Заказчик оценил', at: (r) => r.review_at },
+    ];
+    const answered = reqs.filter((r) => r.first_resp_at);
+    const requestStats = {
+      within_day: answered.filter((r) => r.first_resp_at - r.created_at <= DAY).length,
+      first_response: median(answered.map((r) => r.first_resp_at - r.created_at)),
+      avg_responses: answered.length ? Math.round((answered.reduce((a, r) => a + r.responses, 0) / answered.length) * 10) / 10 : 0,
+      // Открытые, висят больше суток и без единого отклика: им нужна помощь
+      waiting: reqs.filter((r) => r.status === 'open' && !r.first_resp_at && t - r.created_at > DAY).length,
+      closed_no_choice: reqs.filter((r) => r.status === 'closed' && !r.chosen_executor_id && !r.moderated).length,
+    };
+
+    // По неделям: доля пришедших, дошедших до ключевых шагов
+    const weeks = [];
+    for (let i = 0; i < 8; i++) {
+      const ws = weeksFrom + i * 7 * DAY;
+      const list = rows.filter((r) => r.created_at >= ws && r.created_at < ws + 7 * DAY);
+      const c = funnelOf(list, customerSteps).map((s) => s.count);
+      const e = funnelOf(list, executorSteps).map((s) => s.count);
+      weeks.push({
+        start: ws,
+        came: list.length,
+        opened: c[1],
+        request: c[2],
+        response: c[3],
+        contact: c[4],
+        profile: e[2],
+        responded: e[3],
+        exec_contact: e[4],
+      });
+    }
+
+    // Источники за период, чтобы выбрать в фильтре
+    const sources = q(`SELECT CASE WHEN start_param IS NULL THEN 'none' WHEN substr(start_param, 1, 5) = '_tgr_' THEN 'partner'
+          WHEN start_param LIKE 'user%' OR start_param LIKE 'request%' THEN 'links' ELSE 'tag:' || start_param END AS id, COUNT(*) AS c
+        FROM users WHERE created_at >= ? GROUP BY id ORDER BY c DESC LIMIT 20`).all(from);
+    const tracked = Number(metaGet('funnel_since') || 0);
+    return {
+      period,
+      from,
+      came: cohort.length,
+      customer: funnelOf(cohort, customerSteps),
+      executor: funnelOf(cohort, executorSteps),
+      requests: { total: reqs.length, steps: funnelOf(reqs, requestSteps), ...requestStats },
+      side,
+      weeks,
+      sources,
+      // С какого момента пишутся открытия приложения и дни заходов. До этого: только по действиям
+      tracked_since: tracked && tracked > from ? tracked : null,
+    };
+  });
+
   // Пользователи: поиск по id, имени, нику; фильтры
   route('GET', '/users', ({ query }) => {
     const { limit, offset } = pageOf(query);

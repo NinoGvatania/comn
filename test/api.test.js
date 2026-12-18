@@ -1532,3 +1532,64 @@ test('админка: вход по ссылке из /admin, доступ то�
     server.close();
   }
 });
+
+test('админка: воронка заказчиков, исполнителей и запросов', async () => {
+  const cfg = { ...config, devAuth: true };
+  const { db, botHandler, server, port } = await setup({ cfg });
+  const adm = async (path) => {
+    const r = await fetch(`http://127.0.0.1:${port}/api/admin${path}`, { headers: { 'x-dev-admin': '999' } });
+    return { status: r.status, data: await r.json() };
+  };
+  try {
+    // Пришёл через бота и приложение не открыл
+    await botHandler.handleUpdate({ update_id: 1, message: { message_id: 1, chat: { id: 5, type: 'private' }, from: { id: 5, first_name: 'Бот' }, text: '/start vk_test' } });
+    assert.equal(db.prepare('SELECT app_opened_at FROM users WHERE id = 5').get().app_opened_at, null);
+    // Открыл, но ничего не сделал
+    const idle = client(port, { id: 6, first_name: 'Зашёл' });
+    await idle('GET', '/api/me');
+    assert.ok(db.prepare('SELECT app_opened_at FROM users WHERE id = 6').get().app_opened_at);
+    assert.equal(db.prepare('SELECT COUNT(*) c FROM activity_days WHERE user_id = 6').get().c, 1);
+    await idle('GET', '/api/me');
+    assert.equal(db.prepare('SELECT COUNT(*) c FROM activity_days WHERE user_id = 6').get().c, 1, 'один день пишется один раз');
+
+    // Заказчик: запрос → отклик → «Написать» → отзыв. Второй заказчик: запрос без откликов
+    const cust = client(port, { id: 10, first_name: 'Маша' });
+    const lonely = client(port, { id: 11, first_name: 'Оля' });
+    const exec = client(port, { id: 20, first_name: 'Петя' });
+    const exec2 = client(port, { id: 21, first_name: 'Вася' });
+    await exec('PUT', '/api/executor', { university: 'МГУ', subjects: ['Физика'] });
+    await exec2('PUT', '/api/executor', { university: 'МГУ', subjects: ['Физика'] });
+    const rq = (await cust('POST', '/api/requests', { category: 'work', title: 'Контрольная', subject: 'Физика' })).data;
+    const rq2 = (await lonely('POST', '/api/requests', { category: 'work', title: 'Курсовая', subject: 'Физика' })).data;
+    db.prepare('UPDATE requests SET created_at = created_at - 2 * 86400 WHERE id = ?').run(rq2.id);
+    await exec('POST', `/api/requests/${rq.id}/responses`, { message: 'Помогу', price: 500 });
+    await cust('POST', '/api/contact', { user_id: 20, request_id: rq.id });
+    await cust('POST', '/api/reviews', { target_id: 20, role: 'executor', rating: 5, text: 'Супер' });
+    // Исполнителю 21 написали из каталога, без отклика и без запроса
+    await idle('POST', '/api/contact', { user_id: 21 });
+
+    assert.equal((await client(port, { id: 10, first_name: 'Маша' })('GET', '/api/admin/funnel')).status, 401);
+    const f = (await adm('/funnel?period=7')).data;
+    const counts = (steps) => Object.fromEntries(steps.map((s) => [s.key, s.count]));
+    assert.equal(f.came, 6);
+    assert.deepEqual(counts(f.customer), { came: 6, opened: 5, request: 2, response: 1, contact: 1, review: 1 });
+    assert.deepEqual(counts(f.executor), { came: 6, opened: 5, profile: 2, responded: 1, contact: 1, review: 1 });
+    assert.equal(f.side.direct, 1);
+    assert.equal(f.side.exec_contacted_no_response, 1);
+    assert.deepEqual(counts(f.requests.steps), { created: 2, response: 1, contact: 1, chosen: 0, review: 0 });
+    assert.equal(f.requests.waiting, 1, 'запрос Оли висит без откликов больше суток');
+    assert.equal(f.requests.within_day, 1);
+    assert.equal(f.weeks.length, 8);
+    assert.equal(f.weeks.at(-1).came, 6);
+    assert.equal(f.weeks.at(-1).request, 2);
+    assert.ok(f.sources.some((s) => s.id === 'tag:vk_test'));
+
+    // Фильтр по источнику: только пришедшие по метке
+    const vk = (await adm('/funnel?period=30&source=tag:vk_test')).data;
+    assert.deepEqual(counts(vk.customer), { came: 1, opened: 0, request: 0, response: 0, contact: 0, review: 0 });
+    assert.equal(vk.requests.total, 0);
+    assert.equal((await adm('/funnel?source=nope')).status, 400);
+  } finally {
+    server.close();
+  }
+});

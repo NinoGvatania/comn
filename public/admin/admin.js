@@ -103,6 +103,7 @@ function ask({ title, text = '', ok = 'Да', danger = false, fields = [] }) {
 const state = { me: null, counts: { complaints: 0, support: 0 } };
 const SECTIONS = [
   ['dashboard', 'Сводка', '📊'],
+  ['funnel', 'Воронка', '🔻'],
   ['users', 'Пользователи', '👥'],
   ['requests', 'Запросы', '📝'],
   ['reviews', 'Отзывы', '⭐'],
@@ -260,6 +261,108 @@ async function act(fn, okText, after) {
   }
 }
 
+// ---------- воронка ----------
+const pct = (a, b) => (b ? Math.round((a / b) * 100) : 0);
+// Сколько обычно ждут: 40 мин, 5 ч, 3 дн
+const dur = (s) => {
+  if (s == null) return '';
+  if (s < 60) return 'меньше минуты';
+  if (s < 3600) return `${Math.round(s / 60)} мин`;
+  if (s < 48 * 3600) return `${Math.round(s / 3600)} ч`;
+  return `${Math.round(s / 86400)} дн`;
+};
+const SOURCE_TITLES = { all: 'Все источники', none: 'Без метки', partner: 'Партнёрские ссылки', links: 'Ссылки на профили и запросы' };
+const sourceTitle = (id) => SOURCE_TITLES[id] || (id.startsWith('tag:') ? `Метка ${id.slice(4)}` : id);
+
+// Шаги воронки столбиком. Между шагами: сколько отвалилось и сколько обычно проходит до следующего шага.
+// Самый большой отвал (по доле, если на шаге было хотя бы 3) подсвечен
+function funnelCard(title, sub, steps, foot = '') {
+  const first = steps[0]?.count || 0;
+  let worst = -1;
+  let worstConv = 1;
+  steps.forEach((st, i) => {
+    if (!i || steps[i - 1].count < 3) return;
+    const conv = st.count / steps[i - 1].count;
+    if (conv < worstConv) [worst, worstConv] = [i, conv];
+  });
+  const rows = steps
+    .map((st, i) => {
+      const prev = i ? steps[i - 1].count : 0;
+      const lost = prev - st.count;
+      const drop = i
+        ? `<div class="f-drop${i === worst ? ' worst' : ''}">
+            <span>${prev ? `${pct(st.count, prev)}% дошли дальше` : '—'}${lost > 0 ? ` · <b>−${num(lost)}</b>` : ''}</span>
+            ${st.wait != null && st.count ? `<span class="hint">обычно через ${dur(st.wait)}</span>` : ''}
+            ${i === worst ? '<span class="badge orange">тут теряем больше всего</span>' : ''}
+          </div>`
+        : '';
+      return `${drop}<div class="f-step">
+          <div class="f-top"><span class="f-title">${h(st.title)}${st.hint ? `<span class="hint"> · ${h(st.hint)}</span>` : ''}</span><b>${num(st.count)}</b></div>
+          <div class="f-bar"><i style="width:${first ? Math.max((st.count / first) * 100, st.count ? 1.5 : 0) : 0}%"></i><span>${i ? `${pct(st.count, first)}%` : ''}</span></div>
+        </div>`;
+    })
+    .join('');
+  return `<div class="card funnel"><div class="f-head"><span>${title}</span>${sub ? `<span class="hint">${sub}</span>` : ''}</div>${first ? rows : '<div class="hint">За этот период никого</div>'}${foot ? `<div class="f-foot">${foot}</div>` : ''}</div>`;
+}
+
+function renderFunnel(f, params) {
+  const periods = [['7', '7 дней'], ['30', '30 дней'], ['90', '90 дней'], ['all', 'Всё время']];
+  const sources = [{ id: 'all' }, ...f.sources];
+  if (!sources.some((s) => s.id === params.source)) sources.push({ id: params.source });
+  const side = f.side;
+  const R = f.requests;
+  const tile = (label, value, sub = '', href = '', warn = false) =>
+    `<${href ? `a href="${href}"` : 'div'} class="card tile${warn ? ' warn' : ''}"><div class="label">${label}</div><div class="value">${value}</div>${sub ? `<div class="sub">${sub}</div>` : ''}</${href ? 'a' : 'div'}>`;
+  const cell = (n, of) => {
+    if (!of) return '<td class="num hint">—</td>';
+    const p = pct(n, of);
+    return `<td class="num heat" style="--p:${p}%"><b>${p}%</b><span class="hint"> ${num(n)}</span></td>`;
+  };
+  const weekLabel = (ts) => new Date((ts + 3 * 3600) * 1000).toLocaleDateString('ru-RU', { timeZone: 'UTC', day: 'numeric', month: 'short' });
+  return `<h1>Воронка</h1>
+    <div class="toolbar">
+      <div class="seg" data-key="period">${periods.map(([v, t]) => `<button data-v="${v}" class="${v === f.period ? 'on' : ''}">${t}</button>`).join('')}</div>
+      <select class="select" name="source">${sources.map((s) => `<option value="${h(s.id)}" ${s.id === params.source ? 'selected' : ''}>${h(sourceTitle(s.id))}${s.c != null ? ` · ${num(s.c)}` : ''}</option>`).join('')}</select>
+    </div>
+    <p class="hint lead">Берём всех, кто пришёл ${f.period === 'all' ? 'за всё время' : `за последние ${f.period} дней`}, и смотрим, до какого шага они дошли к сегодняшнему дню. На каждом шаге только те, кто прошёл и все предыдущие.
+      ${f.tracked_since ? `<br>Открытия приложения записываются с ${fmtDate(f.tracked_since, false)}. Кто пришёл раньше, считается открывшим, только если что-то сделал в приложении.` : ''}</p>
+    <div class="grid two">
+      ${funnelCard('Заказчики', 'путь через запрос', f.customer, side.direct ? `Ещё <b>${num(side.direct)}</b> написали исполнителю прямо из каталога, без своего запроса.` : '')}
+      ${funnelCard('Исполнители', '', f.executor, side.exec_contacted_no_response ? `Ещё <b>${num(side.exec_contacted_no_response)}</b> с анкетой не откликались, но им написали из каталога.` : '')}
+    </div>
+    <h2>Что происходит с запросами</h2>
+    <div class="grid tiles">
+      ${tile('Первый отклик приходит через', R.first_response != null ? dur(R.first_response) : '—', 'обычно, если отклик был')}
+      ${tile('Отклик в первые сутки', R.total ? pct(R.within_day, R.total) + '%' : '—', `${num(R.within_day)} из ${num(R.total)} запросов`)}
+      ${tile('Откликов на запрос', String(R.avg_responses).replace('.', ','), 'в среднем, где был хоть один')}
+      ${tile('Ждут больше суток', num(R.waiting), 'открыты, ни одного отклика', R.waiting ? '#requests' : '', R.waiting > 0)}
+      ${tile('Закрыты без выбора', num(R.closed_no_choice), 'автор закрыл, никого не выбрав')}
+      ${tile('Возвращаются', side.opened ? pct(side.returned, side.opened) + '%' : '—', `открыли приложение ещё в другой день`)}
+    </div>
+    <div class="grid two" style="margin-top:12px">
+      ${funnelCard('Запросы', `${num(R.total)} за период`, R.steps)}
+      <div class="card">
+        <div class="f-head"><span>Как читать</span></div>
+        <ul class="howto">
+          <li><b>Открыли приложение</b>: человек запустил бота, но мини-приложение так и не открыл. Отвал тут значит, что приветствие в боте не зовёт дальше.</li>
+          <li><b>Создали запрос</b> и <b>Заполнили анкету</b>: открыл, посмотрел и ушёл. Проверить, понятно ли с первого экрана, что делать.</li>
+          <li><b>Получили отклик</b>: запросы остаются без ответа, исполнителей по этому предмету или вузу мало.</li>
+          <li><b>Связались</b>: отклики есть, но «Написать» не нажимают. Смотреть на цены и тексты откликов.</li>
+          <li><b>Отзыв</b>: договорились, но не оценили. Здесь помогают напоминания.</li>
+        </ul>
+      </div>
+    </div>
+    <h2>По неделям прихода</h2>
+    <div class="table-wrap"><table class="weeks"><thead><tr>
+      <th>Неделя</th><th class="num">Пришли</th><th class="num">Открыли</th><th class="num">Создали запрос</th><th class="num">Получили отклик</th><th class="num">Связались</th><th class="num">Анкета</th><th class="num">Откликнулись</th><th class="num">С ними связались</th>
+    </tr></thead><tbody>${f.weeks
+      .slice()
+      .reverse()
+      .map((w) => `<tr><td class="nowrap">с ${weekLabel(w.start)}</td><td class="num"><b>${num(w.came)}</b></td>${cell(w.opened, w.came)}${cell(w.request, w.came)}${cell(w.response, w.came)}${cell(w.contact, w.came)}${cell(w.profile, w.came)}${cell(w.responded, w.came)}${cell(w.exec_contact, w.came)}</tr>`)
+      .join('')}</tbody></table></div>
+    <p class="hint" style="margin-top:8px">Доля от пришедших за неделю. Свежие недели ещё догоняют: люди продолжают проходить шаги.</p>`;
+}
+
 // ---------- разделы ----------
 const VIEWS = {
   async dashboard(main) {
@@ -311,6 +414,21 @@ const VIEWS = {
         ${barsList('Источники новых пользователей за 30 дней', s.sources)}
         ${barsList('Исполнители по вузам', s.universities)}
       </div>`;
+  },
+
+  async funnel(main) {
+    const saved = new URLSearchParams(sessionStorage.getItem('f:/funnel') || '');
+    const params = { period: saved.get('period') || '30', source: saved.get('source') || 'all' };
+    const load = async () => {
+      sessionStorage.setItem('f:/funnel', new URLSearchParams(params).toString());
+      const f = await api('GET', `/funnel?${new URLSearchParams(params)}`);
+      main.innerHTML = renderFunnel(f, params);
+      for (const b of main.querySelectorAll('.seg[data-key="period"] button')) {
+        b.onclick = () => ((params.period = b.dataset.v), load().catch(fail));
+      }
+      main.querySelector('select[name="source"]').onchange = (e) => ((params.source = e.target.value), load().catch(fail));
+    };
+    return load();
   },
 
   async users(main, id) {

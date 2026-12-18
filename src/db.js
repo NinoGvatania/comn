@@ -198,6 +198,26 @@ export function openDb(file) {
   if (!userCols.includes('privacy_checked_at')) db.exec('ALTER TABLE users ADD COLUMN privacy_checked_at INTEGER');
   // Последнее нажатие «Написать» (contacts.id), которое человек уже видел в разделе «Кто нажал»: всё после него новое
   if (!userCols.includes('contacts_seen_id')) db.exec('ALTER TABLE users ADD COLUMN contacts_seen_id INTEGER NOT NULL DEFAULT 0');
+  // Воронка в админке. Когда человек впервые открыл мини-приложение (бот /start заводит пользователя раньше).
+  // До этой колонки открытия не записывались: тем, кто уже что-то сделал в приложении, ставим дату прихода.
+  if (!userCols.includes('app_opened_at')) {
+    db.exec(`ALTER TABLE users ADD COLUMN app_opened_at INTEGER;
+      UPDATE users SET app_opened_at = created_at WHERE
+        EXISTS (SELECT 1 FROM requests WHERE customer_id = users.id) OR EXISTS (SELECT 1 FROM responses WHERE executor_id = users.id)
+        OR EXISTS (SELECT 1 FROM executor_profiles WHERE user_id = users.id) OR EXISTS (SELECT 1 FROM contacts WHERE from_user = users.id)
+        OR EXISTS (SELECT 1 FROM favorites WHERE user_id = users.id) OR EXISTS (SELECT 1 FROM reviews WHERE author_id = users.id);
+      INSERT OR IGNORE INTO meta (key, value) VALUES ('funnel_since', CAST(strftime('%s', 'now') AS TEXT));`);
+  }
+  // В какие дни (по Москве) человек открывал приложение: из этого видно, кто возвращается
+  db.exec(`CREATE TABLE IF NOT EXISTS activity_days (
+      user_id INTEGER NOT NULL,
+      day INTEGER NOT NULL,              -- номер дня по Москве: floor((unix + 3 ч) / сутки)
+      PRIMARY KEY (user_id, day)
+    ) WITHOUT ROWID`);
+  db.exec('CREATE INDEX IF NOT EXISTS users_created ON users(created_at)');
+  db.exec('CREATE INDEX IF NOT EXISTS responses_executor ON responses(executor_id, created_at)');
+  db.exec('CREATE INDEX IF NOT EXISTS requests_customer ON requests(customer_id, created_at)');
+  db.exec('CREATE INDEX IF NOT EXISTS contacts_request ON contacts(request_id)');
   db.exec('CREATE INDEX IF NOT EXISTS contacts_to ON contacts(to_user, created_at)');
   const payCols = cols('payments');
   // Когда платёж сверен с транзакциями бота в Telegram (getStarTransactions)
