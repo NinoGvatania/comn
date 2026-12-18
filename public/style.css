@@ -663,19 +663,17 @@ html.typing .tabbar, html.typing .fab { display: none; }
 .chip.fchip button { border: 0; background: transparent; color: inherit; font: inherit; cursor: pointer; padding: 8px 4px 8px 13px; }
 .chip.fchip button.x { padding: 8px 12px 8px 6px; opacity: .75; }
 
-/* Плашка запуска первой в списке исполнителей: «собираем первых авторов». Того же склада, что «Пригласи друзей»:
-   жёлтая с чернильной обводкой, наклейка и заголовок в одну строку, текст на всю ширину, кнопки в один ряд */
-.launch-card { padding: 14px 14px 16px 16px; border-radius: var(--radius); background: var(--c-yellow); color: var(--c-ink); border: 2px solid var(--c-ink); }
-.launch-head { display: flex; align-items: center; gap: 12px; }
-.launch-card .em { flex: none; width: 42px; height: 42px; border-radius: 14px; display: grid; place-items: center; background: var(--em); border: 2px solid var(--c-ink); box-shadow: 2px 2px 0 var(--c-ink); transform: rotate(-4deg); color: var(--c-ink); }
-.launch-card .em svg { width: 21px; height: 21px; fill: none; stroke: currentColor; stroke-width: 2.1; stroke-linecap: round; stroke-linejoin: round; }
-.launch-title { flex: 1; min-width: 0; font: 400 17px/1.2 var(--display); text-wrap: balance; }
-.launch-x { flex: none; align-self: flex-start; width: 30px; height: 30px; margin: -4px -4px 0 0; border: 0; border-radius: 50%; background: transparent; color: var(--c-ink); font-size: 14px; opacity: .55; cursor: pointer; }
-.launch-text { margin-top: 10px; font-size: 14px; line-height: 1.4; }
+/* Плашка запуска над списком исполнителей: «собираем первых авторов» */
+.launch-card { position: relative; margin: 4px 0 12px; padding: 16px 16px 14px 84px; border-radius: var(--radius); background: var(--c-yellow); color: var(--c-ink); border: 2px solid var(--c-ink); }
+.launch-card .em { position: absolute; left: 14px; top: 16px; width: 54px; height: 54px; border-radius: 18px; display: grid; place-items: center; background: var(--em); border: 2px solid var(--c-ink); box-shadow: 2px 2px 0 var(--c-ink); transform: rotate(-4deg); color: var(--c-ink); }
+.launch-card .em svg { width: 26px; height: 26px; fill: none; stroke: currentColor; stroke-width: 2.1; stroke-linecap: round; stroke-linejoin: round; }
+.launch-title { font: 400 18px/1.15 var(--display); padding-right: 22px; }
+.launch-text { margin-top: 6px; font-size: 14px; line-height: 1.35; }
 .launch-foot { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
 .launch-foot:empty { display: none; }
 .launch-card .btn { background: var(--c-ink); color: #fff; }
-/* обводка тенью, а не рамкой: кнопки в ряду одной высоты */
+/* светлая кнопка обведена тенью, а не рамкой: две кнопки в ряду одной высоты */
 .launch-card .btn.soft { background: #fff; color: var(--c-ink); box-shadow: inset 0 0 0 2px var(--c-ink); }
-@media (max-width: 350px) { .launch-title { font-size: 15px; } .launch-card .btn svg { display: none; } }
+.launch-card .btn svg { width: 16px; height: 16px; margin-right: 6px; fill: none; stroke: currentColor; stroke-width: 2; vertical-align: -3px; }
+.launch-x { position: absolute; top: 8px; right: 8px; width: 28px; height: 28px; border: 0; border-radius: 50%; background: transparent; color: var(--c-ink); font-size: 14px; opacity: .55; cursor: pointer; }
 html.dark .launch-card { border-color: transparent; }

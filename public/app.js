@@ -852,9 +852,7 @@ const emptyState = ({ icon, color, title = '', text = '', actions = [], center =
   `<div class="empty${center ? ' center' : ''}">${sticker(icon, color)}${title ? `<b>${title}</b>` : ''}${text ? `<p>${text}</p>` : ''}${actions.length ? `<div class="empty-actions">${actions.join('')}</div>` : ''}</div>`;
 // Платформа только запускается: плашка над списком исполнителей. Кто ещё без анкеты, зовём стать первым автором
 // в своём вузе (если там пока никого, так и говорим). Исполнителю плашка нужна только ради общего чата.
-// Плашка в духе карточки «Пригласи друзей»: наклейка и заголовок в одну строку, текст на всю ширину, кнопки в ряд.
-// Название вуза в заголовок не ставим: из справочника оно в именительном падеже («В Финансовый университет…»)
-// и бывает длиной в три строки. Крестик прячет плашку на этом устройстве
+// Крестик прячет её на этом устройстве
 const launchCard = () => {
   const l = state.me.launch;
   if (!l?.banner || localStorage.getItem('launchHidden')) return '';
@@ -862,14 +860,16 @@ const launchCard = () => {
   const chat = l.community_url ? `<button class="btn small soft" data-community>${ICON.chat}Чат Comn Course</button>` : '';
   if (ex && !chat) return '';
   const noneInUni = !ex && l.university && l.uni_executors === 0;
-  const title = ex ? 'Ты среди первых авторов' : noneInUni ? 'В твоём вузе пока нет авторов' : 'Мы только запускаемся';
+  const title = ex ? 'Ты среди первых авторов' : noneInUni ? `В ${esc(l.university)} пока нет авторов` : 'Мы только запускаемся';
   const text = ex
     ? 'Мы только запускаемся. Заходи в общий чат: расскажи, что улучшить, и задай вопросы команде.'
     : noneInUni
-      ? 'Мы только запускаемся. Заполни анкету и стань первым: запросы однокурсников увидишь раньше всех.'
-      : 'Собираем первых авторов. Заполни анкету и стань одним из первых в своём вузе.';
+      ? 'Мы только запускаемся и собираем первых авторов. Заполни анкету и стань первым в своём вузе: запросы однокурсников будешь видеть первым.'
+      : 'Собираем первых авторов. Заполни анкету и стань одним из первых в своём вузе, пока авторов мало.';
   return `<div class="launch-card">
-    <div class="launch-head">${sticker(ex ? 'chat' : 'cap', '#fff')}<div class="launch-title">${title}</div><button class="launch-x" data-launch-x aria-label="Скрыть">✕</button></div>
+    <button class="launch-x" data-launch-x aria-label="Скрыть">✕</button>
+    ${sticker(ex ? 'chat' : 'cap', '#fff')}
+    <div class="launch-title">${title}</div>
     <div class="launch-text">${text}</div>
     <div class="launch-foot">${ex ? '' : '<button class="btn small" data-href="executor/edit">Стать автором</button>'}${chat}</div>
   </div>`;
