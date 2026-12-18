@@ -1,0 +1,5 @@
+User-agent: *
+Disallow: /api/
+Disallow: /tg/
+
+Sitemap: https://comncourse.com/sitemap.xml
