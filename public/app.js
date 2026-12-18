@@ -354,7 +354,7 @@ const set = (k, v) => localStorage.setItem(k, v);
 
 async function loadMe(fresh = false) {
   state.me = await api('/api/me', { fresh });
-  if (state.me.user.university && state.feedFilters.university === undefined) state.feedFilters.university = state.me.user.university;
+  if ((state.me.user.university || state.me.executor?.university) && state.feedFilters.my_uni === undefined) state.feedFilters.my_uni = '1';
   // Исполнитель с первого входа видит ленту по своим предметам из анкеты. Снял фильтр: больше не ставим
   if (state.me.executor?.subjects.length && state.feedFilters.my_subjects === undefined) state.feedFilters.my_subjects = '1';
   return state.me;
@@ -848,13 +848,16 @@ const myRequestsIcon = () => `<button class="icon-btn" data-href="my-requests" a
 const filterIcon = (active) => `<button class="icon-btn" data-filters aria-label="Фильтры"><svg viewBox="0 0 24 24"><path d="M4 6h16M7 12h10M10 18h4"/></svg>${active ? '<span class="dot"></span>' : ''}</button>`;
 
 // Шторка фильтров: поля задаются списком, общий код для запросов и исполнителей не нужен
-// multi: значение поля — список через «|», выбирать можно несколько. top: блок над полями (быстрые фильтры)
+// multi: значение поля — список через «|», выбирать можно несколько. top: блок над полями (быстрые фильтры).
+// quick: { key, label, values } — быстрый фильтр, который подменяет поле («Мои предметы» вместо списка предметов).
+// Пока он включён, в поле написано его название; выбрал значения руками, и быстрый фильтр снимается
 const splitMulti = (v) => String(v || '').split('|').filter(Boolean);
 function filterSheet({ fields, draft, top = () => '', extra = () => '', onExtra, onApply, onReset }) {
   const d = { ...draft };
-  const shown = (x) => (x.multi ? splitMulti(d[x.key]).join(', ') : x.label ? x.label(d[x.key]) : d[x.key]);
+  const quickOn = (x) => !!(x.quick && d[x.quick.key]);
+  const shown = (x) => (quickOn(x) ? x.quick.label : x.multi ? splitMulti(d[x.key]).join(', ') : x.label ? x.label(d[x.key]) : d[x.key]);
   const draw = (s) => {
-    s.innerHTML = top(d) + fields.map((x) => `<label class="field"><span>${x.title}</span><button class="picker" data-p="${x.key}"><span class="val ${d[x.key] ? '' : 'ph'}">${esc(d[x.key] ? shown(x) : x.any)}</span>${CHEV}</button></label>`).join('') +
+    s.innerHTML = top(d) + fields.map((x) => `<label class="field"><span>${x.title}</span><button class="picker" data-p="${x.key}"><span class="val ${d[x.key] || quickOn(x) ? '' : 'ph'}">${esc(d[x.key] || quickOn(x) ? shown(x) : x.any)}</span>${CHEV}</button></label>`).join('') +
       extra(d) +
       `<div class="row" style="margin-top:14px"><button class="btn soft grow" data-reset>Сбросить</button><button class="btn grow" data-apply>Применить</button></div>`;
     s.querySelectorAll('[data-p]').forEach((b) =>
@@ -863,8 +866,13 @@ function filterSheet({ fields, draft, top = () => '', extra = () => '', onExtra,
         const x = fields.find((ff) => ff.key === b.dataset.p);
         if (x.multi) {
           return pickFrom({
-            title: x.title, options: x.options, multi: true, selected: splitMulti(d[x.key]), allowCustom: false, allowNone: true,
-            onDone: (v) => ((d[x.key] = (Array.isArray(v) ? v : v ? [v] : []).join('|')), x.onChange?.(d), reopen()),
+            title: x.title, options: x.options, multi: true, selected: quickOn(x) ? x.quick.values() : splitMulti(d[x.key]), allowCustom: false, allowNone: true,
+            onDone: (v) => {
+              d[x.key] = (Array.isArray(v) ? v : v ? [v] : []).join('|');
+              if (x.quick) d[x.quick.key] = '';
+              x.onChange?.(d);
+              reopen();
+            },
           });
         }
         pickFrom({
@@ -887,24 +895,53 @@ async function renderRequests(_, alive) {
   const f = state.feedFilters;
   const cats = me.catalog.categories;
   const catLabel = (id) => cats.find((c) => c.id === id)?.title || id;
-  const chipsFor = ['my_subjects', 'university', 'subject', 'category', 'work_type'].filter((k) => f[k]);
-  const myUni = me.user.university;
-  const hasMine = !!me.executor?.subjects.length;
-  // Вузов в фильтре может быть несколько: у каждого своя плашка с крестиком
-  const chipList = chipsFor.flatMap((k) => (k === 'university' ? splitMulti(f.university).map((v) => ({ k, v, text: v })) : [{ k, text: k === 'my_subjects' ? 'Мои предметы' : k === 'category' ? catLabel(f[k]) : f[k] }]));
+  // Быстрые фильтры «Мои предметы» (из анкеты) и «Мой вуз» стоят с первого входа и так и называются.
+  // Выбрал предметы или вузы руками: быстрый фильтр снимается, а в ленте плашки с самими названиями
+  const myUni = me.user.university || me.executor?.university || '';
+  const mySubjects = me.executor?.subjects || [];
+  if (!myUni) f.my_uni = '';
+  if (!mySubjects.length) f.my_subjects = '';
+  const chipsFor = ['my_subjects', 'my_uni', 'university', 'subject', 'category', 'work_type'].filter((k) => f[k]);
+  const fields = [
+    { key: 'university', title: 'Вузы', any: 'Все вузы', options: me.catalog.universities, multi: true, quick: { key: 'my_uni', label: 'Мой вуз', values: () => [myUni] } },
+    { key: 'subject', title: 'Предметы', any: 'Все предметы', options: me.catalog.subjects, multi: true, quick: { key: 'my_subjects', label: 'Мои предметы', values: () => mySubjects } },
+    { key: 'category', title: 'Категория', any: 'Все категории', options: cats.map((c) => c.id), label: catLabel, unlabel: (v) => cats.find((c) => c.title === v)?.id || '' },
+    { key: 'work_type', title: 'Тип работы', any: 'Все типы', options: me.catalog.work_types },
+  ];
+  // Одна плашка на поле: «Мои предметы», «Матанализ +2», «НИУ ВШЭ +1». Нажал на плашку: открывается этот фильтр,
+  // крестик снимает его целиком
+  const more = (list) => list[0] + (list.length > 1 ? ` +${list.length - 1}` : '');
+  const chipList = fields.map((x) => {
+    if (x.quick && f[x.quick.key]) return { key: x.key, text: x.quick.label };
+    if (!f[x.key]) return null;
+    return { key: x.key, text: x.multi ? more(splitMulti(f[x.key])) : x.label ? x.label(f[x.key]) : f[x.key] };
+  }).filter(Boolean);
+  // Выбор одного поля прямо из плашки, без шторки: сразу применяется
+  const pickField = (x) => pickFrom({
+    title: x.title, multi: !!x.multi, allowCustom: false, allowNone: true,
+    options: x.label ? x.options.map(x.label) : x.options,
+    selected: x.quick && f[x.quick.key] ? x.quick.values() : x.multi ? splitMulti(f[x.key]) : f[x.key] ? (x.label ? x.label(f[x.key]) : f[x.key]) : '',
+    onDone: (v) => {
+      f[x.key] = x.multi ? (Array.isArray(v) ? v : v ? [v] : []).join('|') : x.unlabel ? x.unlabel(v) : v || '';
+      if (x.quick) f[x.quick.key] = '';
+      router();
+    },
+  });
   $app.innerHTML = `
     <div class="list-head">
     <div class="search"><input type="search" placeholder="Поиск по запросам" value="${esc(state.reqQuery)}" data-q />${filterIcon(chipsFor.length)}${myRequestsIcon()}</div>
-    ${chipList.length ? `<div class="chips scroll">${chipList.map((c) => `<button class="chip on" data-clear="${c.k}"${c.v ? ` data-v="${esc(c.v)}"` : ''}>${esc(c.text)} ✕</button>`).join('')}</div>` : ''}</div>
+    ${chipList.length ? `<div class="chips scroll">${chipList.map((c) => `<span class="chip on fchip"><button data-open="${c.key}">${esc(c.text)}</button><button class="x" data-clear="${c.key}" aria-label="Убрать фильтр">✕</button></span>`).join('')}</div>` : ''}</div>
     <div data-list class="list-gap">${skeleton()}</div>
     <button class="btn fab" data-new><span class="plus">${ICON.plus}</span>Новый запрос</button>`;
   $app.querySelector('[data-new]').addEventListener('click', () => go('request/new'));
   bindHrefs($app.querySelector('.search'));
   $app.querySelectorAll('[data-clear]').forEach((b) => b.addEventListener('click', () => {
-    const k = b.dataset.clear;
-    f[k] = b.dataset.v ? splitMulti(f[k]).filter((x) => x !== b.dataset.v).join('|') : '';
+    const x = fields.find((ff) => ff.key === b.dataset.clear);
+    f[x.key] = '';
+    if (x.quick) f[x.quick.key] = '';
     router();
   }));
+  $app.querySelectorAll('[data-open]').forEach((b) => b.addEventListener('click', () => (haptic('soft'), pickField(fields.find((ff) => ff.key === b.dataset.open)))));
   let t;
   $app.querySelector('[data-q]').addEventListener('input', (e) => {
     clearTimeout(t);
@@ -913,28 +950,19 @@ async function renderRequests(_, alive) {
   $app.querySelector('[data-filters]').addEventListener('click', () =>
     filterSheet({
       draft: f,
-      // Быстрые фильтры: «Мои предметы» из анкеты и свой вуз. Сняли случайно, здесь включаются обратно одним нажатием
-      top: (d) => (hasMine || myUni) ? `<div class="field"><span>Быстрые фильтры</span><div class="chips quick">${
-        hasMine ? `<button class="chip${d.my_subjects ? ' on' : ''}" data-quick="mine">${d.my_subjects ? '✓ ' : ''}Мои предметы</button>` : ''}${
-        myUni ? `<button class="chip${splitMulti(d.university).includes(myUni) ? ' on' : ''}" data-quick="uni">${splitMulti(d.university).includes(myUni) ? '✓ ' : ''}Мой вуз · ${esc(myUni)}</button>` : ''}</div></div>` : '',
+      top: (d) => (mySubjects.length || myUni) ? `<div class="field"><span>Быстрые фильтры</span><div class="chips quick">${
+        mySubjects.length ? `<button class="chip${d.my_subjects ? ' on' : ''}" data-quick="my_subjects">${d.my_subjects ? '✓ ' : ''}Мои предметы</button>` : ''}${
+        myUni ? `<button class="chip${d.my_uni ? ' on' : ''}" data-quick="my_uni">${d.my_uni ? '✓ ' : ''}Мой вуз</button>` : ''}</div></div>` : '',
       onExtra: (s, d, redraw) => s.querySelectorAll('[data-quick]').forEach((b) => b.addEventListener('click', () => {
         haptic('soft');
-        if (b.dataset.quick === 'mine') {
-          d.my_subjects = d.my_subjects ? '' : '1';
-          if (d.my_subjects) d.subject = '';
-        } else {
-          const list = splitMulti(d.university);
-          d.university = (list.includes(myUni) ? list.filter((x) => x !== myUni) : [myUni, ...list]).join('|');
-        }
+        const k = b.dataset.quick;
+        d[k] = d[k] ? '' : '1';
+        // Включил быстрый фильтр: выбранные руками значения того же поля больше не нужны
+        if (d[k]) d[k === 'my_subjects' ? 'subject' : 'university'] = '';
         redraw();
       })),
-      fields: [
-        { key: 'university', title: 'Вузы', any: 'Все вузы', options: me.catalog.universities, multi: true },
-        { key: 'subject', title: 'Предмет', any: 'Все предметы', options: me.catalog.subjects, onChange: (d) => d.subject && (d.my_subjects = '') },
-        { key: 'category', title: 'Категория', any: 'Все категории', options: cats.map((c) => c.id), label: catLabel, unlabel: (v) => cats.find((c) => c.title === v)?.id || '' },
-        { key: 'work_type', title: 'Тип работы', any: 'Все типы', options: me.catalog.work_types },
-      ],
-      onApply: (d) => (Object.assign(f, d, d.subject ? { my_subjects: '' } : {}), router()),
+      fields,
+      onApply: (d) => (Object.assign(f, d), router()),
       onReset: () => {
         for (const k of Object.keys(f)) f[k] = '';
         router();
@@ -943,7 +971,9 @@ async function renderRequests(_, alive) {
   );
 
   async function load() {
-    const qs = new URLSearchParams(Object.entries({ scope: 'feed', ...f, q: state.reqQuery }).filter(([, v]) => v));
+    // «Мой вуз» уходит на сервер обычным фильтром по вузу
+    const { my_uni: mu, ...rest } = f;
+    const qs = new URLSearchParams(Object.entries({ scope: 'feed', ...rest, university: mu ? myUni : f.university, q: state.reqQuery }).filter(([, v]) => v));
     const { items } = await api('/api/requests?' + qs);
     if (!alive()) return;
     const list = $app.querySelector('[data-list]');
@@ -951,10 +981,9 @@ async function renderRequests(_, alive) {
     if (items.length) list.innerHTML = items.map((r) => requestCard(r)).join('');
     else if (state.reqQuery || chipsFor.length) {
       // чаще всего мешают фильтры по своему вузу и своим предметам, которые стоят с первого входа
-      const onlyDefault = !state.reqQuery && chipsFor.every((k) => k === 'university' || k === 'my_subjects');
+      const onlyDefault = !state.reqQuery && chipsFor.every((k) => k === 'my_uni' || k === 'my_subjects');
       const mineOn = chipsFor.includes('my_subjects');
-      const uniOn = chipsFor.includes('university');
-      const where = [mineOn ? 'по твоим предметам' : '', uniOn ? `из ${splitMulti(f.university).map((x) => `«${esc(x)}»`).join(', ')}` : ''].filter(Boolean).join(' ');
+      const where = [mineOn ? 'по твоим предметам' : '', f.my_uni ? 'в твоём вузе' : ''].filter(Boolean).join(' ');
       list.innerHTML = emptyState({
         icon: 'inbox', center: true,
         title: !onlyDefault ? 'Ничего не нашлось' : mineOn ? 'По твоим предметам пока тихо' : 'В твоём вузе пока тихо',
