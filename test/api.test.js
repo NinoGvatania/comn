@@ -1598,7 +1598,7 @@ test('админка: воронка заказчиков, исполнител�
   }
 });
 
-test('«Отклики»: мои запросы по последнему отклику, запросы без откликов тоже видны', async () => {
+test('«Отклики»: мои запросы по последнему отклику, запросы без откликов тоже видны, закрытые внизу', async () => {
   const { db, server, port } = await setup();
   try {
     const cust = client(port, { id: 70, first_name: 'Заказчик' });
@@ -1626,6 +1626,17 @@ test('«Отклики»: мои запросы по последнему отк
     // Мои отклики: по времени моего отклика
     db.prepare('UPDATE responses SET created_at = 100 WHERE request_id = ? AND executor_id = 72').run(c);
     assert.deepEqual((await ex2('GET', '/api/requests?scope=responded')).data.items.map((x) => x.id), [b, c]);
+    // Закрытые в обеих вкладках внизу, под открытыми, даже со свежим откликом; внутри групп порядок тот же
+    const order = async () => (await inbox()).map(([id]) => id);
+    assert.deepEqual(await order(), [a, b, c]);
+    await cust('POST', `/api/requests/${a}/close`, {});
+    assert.deepEqual(await order(), [b, c, a], 'закрытый запрос уходит вниз');
+    await cust('POST', `/api/requests/${b}/close`, {});
+    assert.deepEqual(await order(), [c, a, b], 'закрытые между собой тоже по последнему отклику');
+    assert.deepEqual((await ex2('GET', '/api/requests?scope=responded')).data.items.map((x) => x.id), [c, b], 'в «Моих откликах» закрытый тоже внизу');
+    // Кнопки «Мои запросы» в ленте больше нет: всё, что она показывала, есть тут, закрытые запросы тоже
+    const ids = (list) => list.map((x) => x.id).sort((x, y) => x - y);
+    assert.deepEqual(ids((await cust('GET', '/api/requests?scope=inbox')).data.items), ids((await cust('GET', '/api/requests?scope=mine')).data.items), 'те же запросы, что в «Моих запросах»');
   } finally {
     server.close();
   }
