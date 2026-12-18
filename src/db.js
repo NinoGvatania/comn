@@ -169,6 +169,12 @@ export function openDb(file) {
   if (!cols('requests').includes('bump_stars')) db.exec('ALTER TABLE requests ADD COLUMN bump_stars INTEGER NOT NULL DEFAULT 0');
   if (!cols('executor_profiles').includes('is_hidden')) db.exec('ALTER TABLE executor_profiles ADD COLUMN is_hidden INTEGER NOT NULL DEFAULT 0');
   if (!cols('executor_profiles').includes('bump_stars')) db.exec('ALTER TABLE executor_profiles ADD COLUMN bump_stars INTEGER NOT NULL DEFAULT 0');
+  // Несколько вузов в анкете: JSON-массив. university остаётся первым (основным) вузом: по нему лиги и место в вузе.
+  // Старые анкеты: список из одного их вуза, ничего не теряется
+  if (!cols('executor_profiles').includes('universities')) {
+    db.exec(`ALTER TABLE executor_profiles ADD COLUMN universities TEXT NOT NULL DEFAULT '[]';
+      UPDATE executor_profiles SET universities = json_array(university) WHERE university != ''`);
+  }
   // Роль того, кому написали. В лигу и плитку «написали» идут только обращения к исполнителю.
   // Старые записи: заказчик, если писали по его же запросу или до того, как он завёл анкету исполнителя.
   if (!cols('contacts').includes('role')) {

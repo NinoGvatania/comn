@@ -354,7 +354,7 @@ const set = (k, v) => localStorage.setItem(k, v);
 
 async function loadMe(fresh = false) {
   state.me = await api('/api/me', { fresh });
-  if ((state.me.user.university || state.me.executor?.university) && state.feedFilters.my_uni === undefined) state.feedFilters.my_uni = '1';
+  if (myUnisOf(state.me).length && state.feedFilters.my_uni === undefined) state.feedFilters.my_uni = '1';
   // Исполнитель с первого входа видит ленту по своим предметам из анкеты. Снял фильтр: больше не ставим
   if (state.me.executor?.subjects.length && state.feedFilters.my_subjects === undefined) state.feedFilters.my_subjects = '1';
   return state.me;
@@ -485,8 +485,9 @@ function closeSheet() {
 // Поиск без учёта регистра и «ё»
 const norm = (t) => String(t).toLowerCase().replace(/ё/g, 'е');
 
+// max: сколько можно выбрать в multi (сверх лимита подсказка, выбор не меняется)
 // noneLabel: подпись кнопки «без выбора». Для фильтров это «Все вузы», «Все предметы», а не безликое «Любой»
-function pickFrom({ title, options, selected, multi = false, allowCustom = true, allowNone = false, noneLabel = 'Любой', onDone }) {
+function pickFrom({ title, options, selected, multi = false, max = 0, allowCustom = true, allowNone = false, noneLabel = 'Любой', onDone }) {
   let sel = new Set(multi ? selected || [] : selected ? [selected] : []);
   let filter = '';
   // Для больших справочников (предметы, вузы) показываем группы, как на Автор24
@@ -536,6 +537,7 @@ function pickFrom({ title, options, selected, multi = false, allowCustom = true,
           closeSheet();
           return onDone(v);
         }
+        if (max && !sel.has(v) && sel.size >= max) return toast(`Можно выбрать не больше ${max}`);
         sel.has(v) ? sel.delete(v) : sel.add(v);
         if (!options.includes(v) && sel.has(v)) options = [...options, v];
         filter = '';
@@ -946,6 +948,19 @@ const filterIcon = (active) => `<button class="icon-btn" data-filters aria-label
 // quick: { key, label, values } — быстрый фильтр, который подменяет поле («Мои предметы» вместо списка предметов).
 // Пока он включён, в поле написано его название; выбрал значения руками, и быстрый фильтр снимается
 const splitMulti = (v) => String(v || '').split('|').filter(Boolean);
+// Вузы анкеты (первый основной). Старый ответ сервера без списка: один вуз
+const unisOf = (ex) => (ex?.universities?.length ? ex.universities : ex?.university ? [ex.university] : []);
+// Компактно для карточек: «НИУ ВШЭ +1». Длинное название обрезается многоточием, а «+N» видно всегда
+const unisShort = (ex) => {
+  const l = unisOf(ex);
+  return l.length ? `<span class="ellipsis">${esc(l[0])}</span>${l.length > 1 ? `<span class="uni-more">+${l.length - 1}</span>` : ''}` : '';
+};
+// Шапка профиля: «НИУ ВШЭ +1» текстом; без анкеты вуз из профиля
+const uniHead = (ex, fallback) => { const l = unisOf(ex); return l.length ? l[0] + (l.length > 1 ? ` +${l.length - 1}` : '') : fallback || ''; };
+// Для фраз после «в»: «НИУ ВШЭ», «НИУ ВШЭ и МФТИ», «3 вузах из анкеты»
+const unisText = (ex) => { const l = unisOf(ex); return l.length > 2 ? `${l.length} вузах из анкеты` : l.join(' и '); };
+// «Мой вуз» в ленте: вуз из профиля и все вузы из анкеты исполнителя, без повторов
+const myUnisOf = (me) => [...new Set([me.user.university, ...unisOf(me.executor)].filter(Boolean))];
 function filterSheet({ fields, draft, top = () => '', extra = () => '', onExtra, onApply, onReset }) {
   const d = { ...draft };
   const quickOn = (x) => !!(x.quick && d[x.quick.key]);
@@ -991,13 +1006,16 @@ async function renderRequests(_, alive) {
   const catLabel = (id) => cats.find((c) => c.id === id)?.title || id;
   // Быстрые фильтры «Мои предметы» (из анкеты) и «Мой вуз» стоят с первого входа и так и называются.
   // Выбрал предметы или вузы руками: быстрый фильтр снимается, а в ленте плашки с самими названиями
-  const myUni = me.user.university || me.executor?.university || '';
+  const myUnis = myUnisOf(me);
+  const myUni = myUnis.join('|');
+  const myUniLabel = myUnis.length > 1 ? 'Мои вузы' : 'Мой вуз';
+  const inMyUni = myUnis.length > 1 ? 'в твоих вузах' : 'в твоём вузе';
   const mySubjects = me.executor?.subjects || [];
   if (!myUni) f.my_uni = '';
   if (!mySubjects.length) f.my_subjects = '';
   const chipsFor = ['my_subjects', 'my_uni', 'university', 'subject', 'category', 'work_type'].filter((k) => f[k]);
   const fields = [
-    { key: 'university', title: 'Вузы', any: 'Все вузы', options: me.catalog.universities, multi: true, quick: { key: 'my_uni', label: 'Мой вуз', values: () => [myUni] } },
+    { key: 'university', title: 'Вузы', any: 'Все вузы', options: me.catalog.universities, multi: true, quick: { key: 'my_uni', label: myUniLabel, values: () => myUnis } },
     { key: 'subject', title: 'Предметы', any: 'Все предметы', options: me.catalog.subjects, multi: true, quick: { key: 'my_subjects', label: 'Мои предметы', values: () => mySubjects } },
     { key: 'category', title: 'Категория', any: 'Все категории', options: cats.map((c) => c.id), label: catLabel, unlabel: (v) => cats.find((c) => c.title === v)?.id || '' },
     { key: 'work_type', title: 'Тип работы', any: 'Все типы', options: me.catalog.work_types },
@@ -1046,7 +1064,7 @@ async function renderRequests(_, alive) {
     filterSheet({
       draft: f,
       top: (d) => (mySubjects.length || myUni) ? `<div class="field"><span>Быстрые фильтры</span><div class="chips quick">${
-        myUni ? `<button class="chip${d.my_uni ? ' on' : ''}" data-quick="my_uni">${d.my_uni ? '✓ ' : ''}Мой вуз</button>` : ''}${
+        myUni ? `<button class="chip${d.my_uni ? ' on' : ''}" data-quick="my_uni">${d.my_uni ? '✓ ' : ''}${myUniLabel}</button>` : ''}${
         mySubjects.length ? `<button class="chip${d.my_subjects ? ' on' : ''}" data-quick="my_subjects">${d.my_subjects ? '✓ ' : ''}Мои предметы</button>` : ''}</div></div>` : '',
       onExtra: (s, d, redraw) => s.querySelectorAll('[data-quick]').forEach((b) => b.addEventListener('click', () => {
         haptic('soft');
@@ -1078,10 +1096,10 @@ async function renderRequests(_, alive) {
       // чаще всего мешают фильтры по своему вузу и своим предметам, которые стоят с первого входа
       const onlyDefault = !state.reqQuery && chipsFor.every((k) => k === 'my_uni' || k === 'my_subjects');
       const mineOn = chipsFor.includes('my_subjects');
-      const where = [mineOn ? 'по твоим предметам' : '', f.my_uni ? 'в твоём вузе' : ''].filter(Boolean).join(' ');
+      const where = [mineOn ? 'по твоим предметам' : '', f.my_uni ? inMyUni : ''].filter(Boolean).join(' ');
       list.innerHTML = emptyState({
         icon: 'inbox', center: true,
-        title: !onlyDefault ? 'Ничего не нашлось' : mineOn ? 'По твоим предметам пока тихо' : 'В твоём вузе пока тихо',
+        title: !onlyDefault ? 'Ничего не нашлось' : mineOn ? 'По твоим предметам пока тихо' : `${inMyUni[0].toUpperCase() + inMyUni.slice(1)} пока тихо`,
         text: onlyDefault
           ? `Открытых запросов ${where} сейчас нет.${me.executor?.notify_new && mineOn ? ' Бот напишет, как только появится подходящий.' : ''}`
           : 'Попробуй убрать часть фильтров или изменить поиск.',
@@ -1242,7 +1260,7 @@ async function renderRequest([, id], alive) {
           ? resp
               .map(
                 (x) => `<div class="card${x.is_new ? ' is-new' : ''}">
-          <div class="ex-head tap" data-href="user/${x.executor.id}">${listAvatar(x.executor, x.executor.league)}<div class="grow"><div class="ex-name">${esc(x.executor.name)}${x.is_new ? ' <span class="badge new">новый</span>' : ''}</div><div class="ex-meta">${leagueTag(x.executor.league)}${ratingLine(x.executor.rating, '')}</div>${x.executor.profile?.university ? `<div class="sub ellipsis" style="margin-top:3px">${esc(x.executor.profile.university)}</div>` : ''}</div>${x.price ? `<b style="white-space:nowrap">${fmtNum(x.price)} ₽</b>` : ''}</div>
+          <div class="ex-head tap" data-href="user/${x.executor.id}">${listAvatar(x.executor, x.executor.league)}<div class="grow"><div class="ex-name">${esc(x.executor.name)}${x.is_new ? ' <span class="badge new">новый</span>' : ''}</div><div class="ex-meta">${leagueTag(x.executor.league)}${ratingLine(x.executor.rating, '')}</div>${x.executor.profile?.university ? `<div class="sub uni-line" style="margin-top:3px">${unisShort(x.executor.profile)}</div>` : ''}</div>${x.price ? `<b style="white-space:nowrap">${fmtNum(x.price)} ₽</b>` : ''}</div>
           <div style="white-space:pre-wrap;margin:10px 0">${esc(x.message)}</div>${x.updated_at ? `<div class="sub" style="margin:-4px 0 10px">изменён ${ago(x.updated_at)}</div>` : ''}
           <div class="row"><button class="btn small grow" data-contact="${x.executor.id}">${ICON.send}<span>Написать<span class="hide-xs"> в Telegram</span></span></button><button class="btn small soft" data-href="user/${x.executor.id}">Профиль</button></div>
           ${data.chosen_executor_id === x.executor.id ? '<div class="badge ok" style="margin-top:8px">Выбран исполнителем</div>' : ''}
@@ -1383,7 +1401,7 @@ const executorCard = (x) => {
       </div>
       ${!mine && x.is_favorite !== undefined ? favBtn('executor', x.user.id, x.is_favorite) : ''}
     </div>
-    <div class="ex-uni">${ICON.uni}<span class="ellipsis">${esc(ex.university)}</span></div>
+    <div class="ex-uni" title="${esc(unisOf(ex).join(', '))}">${ICON.uni}${unisShort(ex)}</div>
     <div class="chips">${subj}</div>
     ${ex.about ? `<div class="ex-about">${esc(ex.about)}</div>` : ''}
     <div class="ex-foot">
@@ -1461,7 +1479,7 @@ async function renderExecutors(_, alive) {
       // Выбран только вуз, и в нём никого: это не промах фильтра, авторы там просто ещё не появились.
       // Стать первым автором зовём только в своём вузе, в чужом предлагаем оставить запрос или смотреть все вузы
       const uniOnly = f.university && active === 1 && !state.execQuery;
-      const ownUni = uniOnly && f.university === (me.executor?.university || me.user.university);
+      const ownUni = uniOnly && myUnisOf(me).includes(f.university);
       const inviteFirst = ownUni && !me.executor;
       list.innerHTML = emptyState({
         icon: uniOnly ? 'uni' : 'search', color: 'var(--c-sky)', center: true,
@@ -1619,7 +1637,9 @@ async function renderUser([, id, tab, side], alive) {
   const paint = () => {
     const u = d.user;
     const ex = d.executor;
-    const where = ex?.university || u.university;
+    // В шапке коротко: основной вуз и «+N», все вузы списком в карточке анкеты
+    const unis = unisOf(ex);
+    const where = uniHead(ex, u.university);
     $app.innerHTML = `
     <div class="profile-head">${leagueAvatar(u, d.league)}<div class="name" style="--w:${nameW(u.name)}">${esc(u.name)}</div>
       <div class="sub meta">${[u.username ? '@' + esc(u.username) : '', where ? esc(where) : ''].filter(Boolean).join(' · ')}</div>
@@ -1629,6 +1649,7 @@ async function renderUser([, id, tab, side], alive) {
     ${ex ? '' : `<p class="sub since">В Comn Course с ${fmtDate(u.created_at)}</p>`}
     ${ex && d.league ? `<div style="margin-top:10px">${leagueCard(d.league, { compact: true, mine: d.is_me })}</div>` : ''}
     ${ex ? `<div class="card info-card" style="margin-top:10px">
+        ${unis.length > 1 ? `<div class="k">Вузы</div><div class="v chips">${unis.map((s) => `<span class="chip">${esc(s)}</span>`).join('')}</div>` : ''}
         <div class="k">Предметы</div><div class="v chips">${ex.subjects.map((s) => `<span class="chip accent">${esc(s)}</span>`).join('')}</div>
         ${ex.work_types.length ? `<div class="k">Чем помогает</div><div class="v chips">${ex.work_types.map((s) => `<span class="chip">${esc(s)}</span>`).join('')}</div>` : ''}
         ${ex.about ? `<div class="k">О себе</div><div class="v" style="white-space:pre-wrap">${esc(ex.about)}</div>` : ''}
@@ -1747,7 +1768,7 @@ async function renderProfile(_, alive) {
       <div class="row between"><b>Анкета исполнителя</b>${ex.is_hidden ? '<span class="badge grey">Скрыта</span>' : '<span class="badge ok">В каталоге</span>'}</div>
       ${!ex.is_hidden && ex.is_bumped ? promoPlate(ex.bump_stars, ex.bumped_until, ex.bump_rank) : `<div class="sub" style="margin:6px 0 10px">${ex.is_hidden ? 'Анкета скрыта: её нет в каталоге, и новые запросы не приходят. Откликаться на запросы можно.' : `Анкета видна заказчикам бесплатно. Подними её в топ, чтобы показываться выше. Это аукцион: ставка от ${fmtNum(p.bumpMinStars)} ⭐, чья ставка больше, тот и выше.`}</div>`}
       <div class="chips" style="margin-bottom:12px">${ex.subjects.map((s) => `<span class="chip">${esc(s)}</span>`).join('')}</div>
-      <label class="switch notify-row${ex.is_hidden ? ' off' : ''}"><span class="grow"><b>Присылать новые запросы</b><span class="sub">${ex.is_hidden ? 'на паузе, пока анкета скрыта' : `по этим предметам${ex.university ? ` в ${esc(ex.university)}` : ''}`}</span></span><input type="checkbox" data-notify ${ex.notify_new ? 'checked' : ''} ${ex.is_hidden ? 'disabled' : ''} /></label>
+      <label class="switch notify-row${ex.is_hidden ? ' off' : ''}"><span class="grow"><b>Присылать новые запросы</b><span class="sub">${ex.is_hidden ? 'на паузе, пока анкета скрыта' : `по этим предметам${unisOf(ex).length ? ` в ${esc(unisText(ex))}` : ''}`}</span></span><input type="checkbox" data-notify ${ex.notify_new ? 'checked' : ''} ${ex.is_hidden ? 'disabled' : ''} /></label>
       <div class="stack">
         ${ex.is_hidden ? '' : `<button class="btn block ${ex.is_bumped ? 'soft' : ''}" data-buy="bump">${ICON.flame}${ex.is_bumped ? 'Поднять ставку' : 'Поднять в топ'}</button>`}
         <button class="btn block outline" data-href="executor/edit">Редактировать анкету</button>
@@ -1772,7 +1793,7 @@ async function renderProfile(_, alive) {
       </div>`
     : '';
   $app.innerHTML = `
-    <div class="profile-head">${leagueAvatar(u, me.league)}<div class="name" style="--w:${nameW(u.name)}">${esc(u.name)}</div><div class="sub meta">${[u.username ? '@' + esc(u.username) : '', u.university ? esc(u.university) : ''].filter(Boolean).join(' · ')}</div></div>
+    <div class="profile-head">${leagueAvatar(u, me.league)}<div class="name" style="--w:${nameW(u.name)}">${esc(u.name)}</div><div class="sub meta">${[u.username ? '@' + esc(u.username) : '', uniHead(me.executor, u.university) ? esc(uniHead(me.executor, u.university)) : ''].filter(Boolean).join(' · ')}</div></div>
     ${!u.can_open_chat ? '<div class="warn" style="margin:10px 0">У тебя скрыт профиль в настройках приватности Telegram и нет юзернейма, поэтому открыть чат с тобой нельзя. Когда кто-то захочет связаться, бот пришлёт тебе кнопку «Написать».</div>' : ''}
     ${affBlock ? `<div style="margin-top:14px">${affBlock}</div>` : ''}
     <div style="margin:${affBlock ? 10 : 16}px 0 10px">${profileTiles({ ratings: me.ratings, stats: me.stats, ex, uid: u.id, own: true })}</div>
@@ -1826,16 +1847,17 @@ function renderExecutorForm() {
   const me = state.me;
   const ex = me.executor;
   const d = ex
-    ? { university: ex.university, subjects: [...ex.subjects], work_types: [...ex.work_types], about: ex.about, price_from: ex.price_from ?? '', notify_new: ex.notify_new }
-    : { university: me.user.university || '', subjects: [], work_types: [], about: '', price_from: '', notify_new: true };
+    ? { universities: unisOf(ex), subjects: [...ex.subjects], work_types: [...ex.work_types], about: ex.about, price_from: ex.price_from ?? '', notify_new: ex.notify_new }
+    : { universities: me.user.university ? [me.user.university] : [], subjects: [], work_types: [], about: '', price_from: '', notify_new: true };
   const draw = () => {
     $app.innerHTML = `<h1>${ex ? 'Анкета исполнителя' : 'Стать исполнителем'}</h1>
-      <label class="field"><span>Вуз</span><button class="picker" data-p="university"><span class="val ${d.university ? '' : 'ph'}">${esc(d.university || 'Выбери вуз')}</span>${CHEV}</button></label>
+      <label class="field"><span>Вузы, где можешь помочь</span><button class="picker" data-p="universities"><span class="val ${d.universities.length ? '' : 'ph'}">${esc(d.universities.join(', ') || 'Выбери вузы')}</span>${CHEV}</button>
+        <div class="field-hint" style="margin:7px 4px 0">До 5 вузов. Запросы будут приходить из всех, а лига считается по первому.</div></label>
       <label class="field"><span>Предметы, в которых можешь помочь</span><button class="picker" data-p="subjects"><span class="val ${d.subjects.length ? '' : 'ph'}">${esc(d.subjects.join(', ') || 'Выбери предметы')}</span>${CHEV}</button></label>
       <label class="field"><span>Чем можешь помочь</span><button class="picker" data-p="work_types"><span class="val ${d.work_types.length ? '' : 'ph'}">${esc(d.work_types.join(', ') || 'Выбери типы работ')}</span>${CHEV}</button></label>
       <label class="field"><span>О себе</span><textarea data-k="about" maxlength="1500" placeholder="Курс, факультет, какие экзамены уже позади, как обычно помогаешь">${esc(d.about)}</textarea></label>
       <label class="field"><span>Цена от, ₽ (необязательно)</span><input type="number" inputmode="numeric" min="0" data-k="price_from" value="${esc(d.price_from)}" placeholder="по договорённости" /></label>
-      <div class="card switch" style="margin-bottom:14px"><span>Присылать новые запросы по моим предметам</span><input type="checkbox" data-n ${d.notify_new ? 'checked' : ''} /></div>
+      <div class="card switch" style="margin-bottom:14px"><span>Присылать новые запросы по моим предметам и вузам</span><input type="checkbox" data-n ${d.notify_new ? 'checked' : ''} /></div>
       <button class="btn block" data-save>${ex ? 'Сохранить' : 'Опубликовать анкету'}</button>`;
     $app.querySelectorAll('[data-k]').forEach((i) => i.addEventListener('input', () => (d[i.dataset.k] = i.value)));
     $app.querySelector('[data-n]').addEventListener('change', (e) => (d.notify_new = e.target.checked));
@@ -1843,12 +1865,12 @@ function renderExecutorForm() {
       b.addEventListener('click', (e) => {
         e.preventDefault();
         const k = b.dataset.p;
-        if (k === 'university') return pickFrom({ title: 'Вуз', options: me.catalog.universities, selected: d.university, onDone: (v) => ((d.university = v), draw()) });
+        if (k === 'universities') return pickFrom({ title: 'Вузы', multi: true, max: 5, options: me.catalog.universities, selected: d.universities, onDone: (v) => ((d.universities = v), draw()) });
         pickFrom({ title: k === 'subjects' ? 'Предметы' : 'Типы работ', multi: true, options: k === 'subjects' ? me.catalog.subjects : me.catalog.work_types, selected: d[k], onDone: (v) => ((d[k] = v), draw()) });
       }),
     );
     $app.querySelector('[data-save]').addEventListener('click', async (e) => {
-      if (!d.university) return toast('Выбери вуз');
+      if (!d.universities.length) return toast('Выбери хотя бы один вуз');
       if (!d.subjects.length) return toast('Выбери хотя бы один предмет');
       e.target.disabled = true;
       try {
