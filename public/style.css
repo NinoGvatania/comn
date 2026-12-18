@@ -643,3 +643,10 @@ html.typing .tabbar, html.typing .fab { display: none; }
 .resp-item .req-top { margin-bottom: 10px; }
 .resp-msg { margin-top: 10px; font-size: 14.5px; line-height: 1.4; white-space: pre-line; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
 .seg button { white-space: nowrap; position: relative; min-width: 0; }
+
+/* Переключатель «Присылать новые запросы» в карточке анкеты */
+.notify-row { padding: 12px 14px; margin: 0 0 12px; border-radius: var(--radius-sm); background: var(--surface-2); cursor: pointer; }
+.notify-row .grow { display: flex; flex-direction: column; gap: 2px; }
+.notify-row b { font-weight: 600; font-size: 15px; }
+.notify-row .sub { font-size: 13px; }
+.notify-row.off { opacity: .6; }

@@ -131,6 +131,22 @@ test('полный сценарий: запрос → отклик → конт�
     assert.ok(!sent.some((s) => s.body?.chat_id === 30), 'исполнитель другого вуза пуш не получил');
     assert.equal((await customer('POST', '/api/requests', { category: 'bad', title: 'x', subject: 'y' })).status, 400);
 
+    // Переключатель «Присылать новые запросы» в профиле: выключил, пуша нет; включил, снова приходят
+    assert.equal((await customer('PUT', '/api/executor/notify', { on: false })).status, 404, 'без анкеты переключать нечего');
+    r = await exec('PUT', '/api/executor/notify', { on: false });
+    assert.equal(r.data.executor.notify_new, false);
+    sent.length = 0;
+    const quietId = (await customer('POST', '/api/requests', { category: 'exam', title: 'Ещё матан', subject: 'Математический анализ', university: 'НИУ ВШЭ' })).data.id;
+    assert.ok(!sent.some((s) => s.body?.chat_id === 20), 'выключил: пуша нет');
+    assert.equal((await exec('PUT', '/api/executor/notify', { on: true })).data.executor.notify_new, true);
+    // Лента «Мои предметы»: только предметы из анкеты
+    await customer('POST', '/api/requests', { category: 'work', title: 'Курсовая по физике', subject: 'Физика', university: 'НИУ ВШЭ' });
+    r = await exec('GET', '/api/requests?scope=feed&my_subjects=1');
+    assert.ok(r.data.items.length >= 2 && r.data.items.every((x) => x.subject === 'Математический анализ'), 'только мои предметы');
+    r = await exec2('GET', '/api/requests?scope=feed&my_subjects=1');
+    assert.deepEqual(r.data.items.map((x) => x.subject), ['Физика']);
+    db.prepare("UPDATE requests SET status = 'closed' WHERE id = ? OR subject = 'Физика'").run(quietId);
+
     // Лента исполнителя
     r = await exec('GET', '/api/requests?scope=feed&university=' + encodeURIComponent('НИУ ВШЭ'));
     assert.equal(r.data.items.length, 1);

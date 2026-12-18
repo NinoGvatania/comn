@@ -575,6 +575,13 @@ export function createApp({ db, bot, config, log = console }) {
     return { executor: executorRow(getExecutor(user.id)) };
   });
 
+  // Присылать ли новые запросы по моим предметам и вузу: переключатель прямо в карточке анкеты
+  route('PUT', '/api/executor/notify', ({ user, body }) => {
+    if (!getExecutor(user.id)) throw new HttpError(404, 'Анкеты пока нет');
+    q('UPDATE executor_profiles SET notify_new = ? WHERE user_id = ?').run(body.on ? 1 : 0, user.id);
+    return { executor: executorRow(getExecutor(user.id)) };
+  });
+
   // Скрыть анкету из каталога или вернуть. Скрытая не видна в каталоге и избранном, пуши о новых запросах не приходят
   route('PUT', '/api/executor/visibility', ({ user, body }) => {
     if (!getExecutor(user.id)) throw new HttpError(404, 'Анкеты пока нет');
@@ -709,6 +716,8 @@ export function createApp({ db, bot, config, log = console }) {
     for (const k of ['university', 'subject', 'category', 'work_type']) {
       if (query[k]) (where.push(`rq.${k} = ?`), args.push(String(query[k])));
     }
+    // «Мои предметы»: только предметы из моей анкеты исполнителя (фильтр ленты по умолчанию)
+    if (query.my_subjects) (where.push('rq.subject IN (SELECT value FROM executor_profiles p, json_each(p.subjects) WHERE p.user_id = ?)'), args.push(user.id));
     if (query.q) {
       const like = `%${String(query.q).toLowerCase().slice(0, 60)}%`;
       where.push('(lower(rq.title) LIKE ? OR lower(rq.description) LIKE ? OR lower(rq.subject) LIKE ?)');

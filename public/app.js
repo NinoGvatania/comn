@@ -355,6 +355,8 @@ const set = (k, v) => localStorage.setItem(k, v);
 async function loadMe(fresh = false) {
   state.me = await api('/api/me', { fresh });
   if (state.me.user.university && state.feedFilters.university === undefined) state.feedFilters.university = state.me.user.university;
+  // Исполнитель с первого входа видит ленту по своим предметам из анкеты. Снял фильтр: больше не ставим
+  if (state.me.executor?.subjects.length && state.feedFilters.my_subjects === undefined) state.feedFilters.my_subjects = '1';
   return state.me;
 }
 
@@ -875,10 +877,11 @@ async function renderRequests(_, alive) {
   const f = state.feedFilters;
   const cats = me.catalog.categories;
   const catLabel = (id) => cats.find((c) => c.id === id)?.title || id;
-  const chipsFor = ['university', 'subject', 'category', 'work_type'].filter((k) => f[k]);
+  const chipsFor = ['my_subjects', 'university', 'subject', 'category', 'work_type'].filter((k) => f[k]);
+  const chipText = (k) => (k === 'my_subjects' ? 'Мои предметы' : k === 'category' ? catLabel(f[k]) : f[k]);
   $app.innerHTML = `
     <div class="search"><input type="search" placeholder="Поиск по запросам" value="${esc(state.reqQuery)}" data-q />${filterIcon(chipsFor.length)}</div>
-    ${chipsFor.length ? `<div class="chips scroll" style="margin-bottom:12px">${chipsFor.map((k) => `<button class="chip on" data-clear="${k}">${esc(k === 'category' ? catLabel(f[k]) : f[k])} ✕</button>`).join('')}</div>` : ''}
+    ${chipsFor.length ? `<div class="chips scroll" style="margin-bottom:12px">${chipsFor.map((k) => `<button class="chip on" data-clear="${k}">${esc(chipText(k))} ✕</button>`).join('')}</div>` : ''}
     <div data-list class="list-gap">${skeleton()}</div>
     <button class="btn fab" data-new><span class="plus">${ICON.plus}</span>Новый запрос</button>`;
   $app.querySelector('[data-new]').addEventListener('click', () => go('request/new'));
@@ -897,7 +900,8 @@ async function renderRequests(_, alive) {
         { key: 'category', title: 'Категория', any: 'Все категории', options: cats.map((c) => c.id), label: catLabel, unlabel: (v) => cats.find((c) => c.title === v)?.id || '' },
         { key: 'work_type', title: 'Тип работы', any: 'Все типы', options: me.catalog.work_types },
       ],
-      onApply: (d) => (Object.assign(f, d), router()),
+      // Выбрал конкретный предмет: «Мои предметы» больше не нужны, иначе чужой предмет ничего не найдёт
+      onApply: (d) => (Object.assign(f, d, d.subject ? { my_subjects: '' } : {}), router()),
       onReset: () => {
         for (const k of Object.keys(f)) f[k] = '';
         router();
@@ -915,13 +919,18 @@ async function renderRequests(_, alive) {
     const head = top.map((r) => requestCard(r, { pinned: true })).join('');
     if (items.length) list.innerHTML = head + items.map((r) => requestCard(r)).join('');
     else if (state.reqQuery || chipsFor.length) {
-      // чаще всего мешает фильтр по своему вузу, который стоит с первого входа
-      const onlyUni = !state.reqQuery && chipsFor.length === 1 && chipsFor[0] === 'university';
+      // чаще всего мешают фильтры по своему вузу и своим предметам, которые стоят с первого входа
+      const onlyDefault = !state.reqQuery && chipsFor.every((k) => k === 'university' || k === 'my_subjects');
+      const mineOn = chipsFor.includes('my_subjects');
+      const uniOn = chipsFor.includes('university');
+      const where = [mineOn ? 'по твоим предметам' : '', uniOn ? `из «${esc(f.university)}»` : ''].filter(Boolean).join(' ');
       list.innerHTML = head + emptyState({
         icon: 'inbox', center: !top.length,
-        title: onlyUni ? 'В твоём вузе пока тихо' : 'Ничего не нашлось',
-        text: onlyUni ? `${top.length ? 'Других открытых' : 'Открытых'} запросов из «${esc(f.university)}» сейчас нет. Посмотри запросы из других вузов.` : 'Попробуй убрать часть фильтров или изменить поиск.',
-        actions: [`<button class="btn small" data-reset-all>${onlyUni ? 'Показать все вузы' : 'Сбросить фильтры'}</button>`],
+        title: !onlyDefault ? 'Ничего не нашлось' : mineOn ? 'По твоим предметам пока тихо' : 'В твоём вузе пока тихо',
+        text: onlyDefault
+          ? `${top.length ? 'Других открытых' : 'Открытых'} запросов ${where} сейчас нет.${me.executor?.notify_new && mineOn ? ' Бот напишет, как только появится подходящий.' : ''}`
+          : 'Попробуй убрать часть фильтров или изменить поиск.',
+        actions: [`<button class="btn small" data-reset-all>${onlyDefault ? 'Показать все запросы' : 'Сбросить фильтры'}</button>`],
       });
       list.querySelector('[data-reset-all]').addEventListener('click', () => {
         for (const k of Object.keys(f)) f[k] = '';
@@ -1560,6 +1569,7 @@ async function renderProfile(_, alive) {
       <div class="row between"><b>Анкета исполнителя</b>${ex.is_hidden ? '<span class="badge grey">Скрыта</span>' : '<span class="badge ok">В каталоге</span>'}</div>
       ${!ex.is_hidden && ex.is_bumped ? promoPlate(ex.bump_stars, ex.bumped_until, ex.bump_rank) : `<div class="sub" style="margin:6px 0 10px">${ex.is_hidden ? 'Анкета скрыта: её нет в каталоге, и новые запросы не приходят. Откликаться на запросы можно.' : `Анкета видна заказчикам бесплатно. Подними её в топ, чтобы показываться выше. Это аукцион: ставка от ${fmtNum(p.bumpMinStars)} ⭐, чья ставка больше, тот и выше.`}</div>`}
       <div class="chips" style="margin-bottom:12px">${ex.subjects.map((s) => `<span class="chip">${esc(s)}</span>`).join('')}</div>
+      <label class="switch notify-row${ex.is_hidden ? ' off' : ''}"><span class="grow"><b>Присылать новые запросы</b><span class="sub">${ex.is_hidden ? 'на паузе, пока анкета скрыта' : `по этим предметам${ex.university ? ` в ${esc(ex.university)}` : ''}`}</span></span><input type="checkbox" data-notify ${ex.notify_new ? 'checked' : ''} ${ex.is_hidden ? 'disabled' : ''} /></label>
       <div class="stack">
         ${ex.is_hidden ? '' : `<button class="btn block ${ex.is_bumped ? 'soft' : ''}" data-buy="bump">${ICON.flame}${ex.is_bumped ? 'Поднять ставку' : 'Поднять в топ'}</button>`}
         <button class="btn block outline" data-href="executor/edit">Редактировать анкету</button>
@@ -1603,6 +1613,18 @@ async function renderProfile(_, alive) {
     <p class="sub" style="text-align:center;margin-top:16px">Comn Course · студенты для студентов</p>`;
   $app.querySelectorAll('[data-buy]').forEach((b) => b.addEventListener('click', () => bidSheet(b.dataset.buy)));
   $app.querySelector('[data-support]').addEventListener('click', () => supportSheet());
+  $app.querySelector('[data-notify]')?.addEventListener('change', async (e) => {
+    const on = e.target.checked;
+    haptic(on ? 'medium' : 'soft');
+    try {
+      await api('/api/executor/notify', { method: 'PUT', body: { on } });
+      toast(on ? 'Бот пришлёт новые запросы по твоим предметам' : 'Новые запросы больше не придут');
+      loadMe(true);
+    } catch (err) {
+      e.target.checked = !on;
+      toast(err.message);
+    }
+  });
   $app.querySelector('[data-hide]')?.addEventListener('click', async (e) => {
     const btn = e.currentTarget;
     const hidden = btn.dataset.hide === '1';
