@@ -413,7 +413,15 @@ export function createApp({ db, bot, config, log = console }) {
     // Имя и юзернейм только что пришли из Telegram. Другая ссылка на фото значит, что фото сменили: сверяемся сразу
     touchProfile(user, !!before && (before.photo_url || null) !== (user.photo_url || null));
     if (!before && valid?.startParam) trackStart(user.id, valid.startParam);
+    markOpened(user);
     return user;
+  };
+
+  // Для воронки в админке: первое открытие приложения и дни, когда человек заходил
+  const markOpened = (user) => {
+    const t = now();
+    if (!user.app_opened_at) q('UPDATE users SET app_opened_at = ? WHERE id = ? AND app_opened_at IS NULL').run(t, user.id);
+    q('INSERT OR IGNORE INTO activity_days (user_id, day) VALUES (?, ?)').run(user.id, Math.floor((t + 3 * 3600) / 86400));
   };
 
   // ---------- партнёрская программа Telegram (см. affiliate.js) ----------

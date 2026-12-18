@@ -162,6 +162,25 @@ a.person:hover .nm { text-decoration: underline; }
 .bars-list .track { grid-column: 1 / -1; height: 6px; background: var(--surface-2); border-radius: 3px; overflow: hidden; }
 .bars-list .track i { display: block; height: 100%; background: var(--accent); }
 
+/* воронка */
+.lead { margin: -4px 0 16px; max-width: 860px; }
+.select { cursor: pointer; }
+.funnel .f-head, .card > .f-head { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; margin-bottom: 12px; font: 15px var(--display); }
+.funnel .f-head .hint, .card > .f-head .hint { font: 12.5px var(--body); }
+.f-step .f-top { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; }
+.f-step .f-title { min-width: 0; }
+.f-step .f-top b { font: 18px var(--display); font-variant-numeric: tabular-nums; }
+.f-bar { position: relative; height: 22px; margin-top: 5px; background: var(--surface-2); border-radius: 7px; overflow: hidden; }
+.f-bar i { display: block; height: 100%; background: var(--accent); border-radius: 7px; opacity: .9; }
+.f-bar span { position: absolute; right: 8px; top: 0; line-height: 22px; font-size: 12px; font-weight: 600; color: var(--text-2); font-variant-numeric: tabular-nums; }
+.f-drop { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; margin: 6px 0 6px 10px; padding: 3px 0 3px 12px; border-left: 2px dashed var(--line-strong); font-size: 12.5px; color: var(--text-2); }
+.f-drop b { color: var(--danger); font-weight: 600; }
+.f-drop.worst { border-left-color: var(--accent); }
+.f-foot { margin-top: 14px; padding-top: 10px; border-top: 1px solid var(--line); font-size: 13px; color: var(--text-2); }
+.howto { margin: 0; padding-left: 18px; color: var(--text-2); display: grid; gap: 8px; }
+table.weeks td.heat { background: color-mix(in srgb, var(--accent) calc(var(--p) * .35), transparent); }
+table.weeks td.heat .hint { font-size: 12px; }
+
 /* переписка */
 .chat { display: flex; flex-direction: column; gap: 8px; max-height: 60vh; overflow-y: auto; padding: 4px; }
 .msg { max-width: 78%; padding: 9px 13px; border-radius: 14px; background: var(--surface-2); white-space: pre-wrap; overflow-wrap: anywhere; }
