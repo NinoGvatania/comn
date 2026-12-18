@@ -2299,10 +2299,15 @@ if (matchMedia('(pointer: coarse)').matches) {
 
 // ---------- старт ----------
 async function boot() {
-  // Telegram открывает приложение с параметрами запуска в адресе: #tgWebAppData=…&tgWebAppVersion=…
-  // telegram-web-app.js их уже прочитал и сохранил. Убираем, иначе приложение считает, что его открыли
-  // с конкретным адресом: онбординг и диплинки не срабатывали, а роутер молча уводил на «Исполнителей»
-  if (/tgWebApp/.test(location.hash)) history.replaceState(null, '', location.pathname + location.search);
+  // Telegram открывает приложение с параметрами запуска в адресе. Без своего адреса: #tgWebAppData=…,
+  // с адресом из кнопки бота (#request/45): #request/45?tgWebAppData=…. telegram-web-app.js их уже прочитал
+  // и сохранил. Отрезаем параметры и оставляем адрес экрана: иначе онбординг не срабатывал, а кнопки бота
+  // («Оценить», «Посмотреть и откликнуться») открывали главную, потому что роутер не узнавал адрес
+  const tgAt = location.hash.indexOf('tgWebApp');
+  if (tgAt >= 0) {
+    const route = location.hash.slice(0, tgAt).replace(/[?&]+$/, '');
+    history.replaceState(null, '', location.pathname + location.search + (route.length > 1 ? route : ''));
+  }
   // вне Telegram (браузер, ?dev=1) берём тему системы
   if (!tg?.initData && matchMedia('(prefers-color-scheme: dark)').matches) document.documentElement.classList.add('dark');
   if (tg) {
