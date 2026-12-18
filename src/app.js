@@ -330,8 +330,18 @@ export function createApp({ db, bot, config, log = console }) {
     can_open_chat: !!chatUrl(u),
   };
 
+  // Вузы анкеты: первый основной. Старые строки без списка: один их вуз
+  const unisOf = (p) => {
+    let list = [];
+    try { list = JSON.parse(p.universities || '[]'); } catch {}
+    return list.length ? list : p.university ? [p.university] : [];
+  };
+  // Условие «в анкете есть этот вуз» для SQL
+  const HAS_UNI = 'EXISTS (SELECT 1 FROM json_each(p.universities) WHERE value = ?)';
+
   const executorRow = (p, t = now()) => p && {
     university: p.university,
+    universities: unisOf(p),
     subjects: JSON.parse(p.subjects),
     work_types: JSON.parse(p.work_types),
     about: p.about,
@@ -534,21 +544,18 @@ export function createApp({ db, bot, config, log = console }) {
   };
 
   // Платформа только запускается: в приложении плашка «собираем первых авторов» и вход в общий чат.
-  // uni_executors: сколько анкет уже есть в вузе человека, чтобы при нуле сказать «стань первым»
-  const launchInfo = (user, ex) => {
-    const uni = ex?.university || user.university || '';
-    const uniExecutors = uni
-      ? q('SELECT COUNT(*) AS c FROM executor_profiles p JOIN users u ON u.id = p.user_id WHERE p.university = ? AND u.is_banned = 0 AND p.user_id != ?').get(uni, user.id).c
-      : null;
+  // Своего вуза у пользователя нет (вуз есть только у запроса и в анкете исполнителя), поэтому плашка общая для всех
+  const launchInfo = () => {
     // Ссылка «Позвать друзей»: на бота с меткой friend, в админке такие новички видны отдельным источником
     const inviteUrl = config.botUsername ? `https://t.me/${config.botUsername}?start=friend` : '';
-    return { banner: config.launchBanner, community_url: config.communityUrl, invite_url: inviteUrl, university: uni, uni_executors: uniExecutors };
+    return { banner: config.launchBanner, community_url: config.communityUrl, invite_url: inviteUrl };
   };
 
   route('GET', '/api/me', ({ user }) => {
     const ex = getExecutor(user.id);
     return {
-      user: { ...publicUser(user), university: user.university },
+      // Своего вуза у пользователя нет: новичок видит всех без фильтров, вузы есть только у запросов и в анкете исполнителя
+      user: publicUser(user),
       executor: ex && { ...executorRow(ex), ...(ex.bumped_until > now() ? { bump_rank: bumpPlace('executor_profiles', 'user_id', user.id, ex.bump_stars) } : {}) },
       ratings: { executor: ratingOf(user.id, 'executor'), customer: ratingOf(user.id, 'customer') },
       stats: statsOf(user, true),
@@ -556,7 +563,7 @@ export function createApp({ db, bot, config, log = console }) {
       // Лестница лиг и правила очков: экран «Как работают лиги» рисуется по ним
       leagues: { list: LEAGUES.map(({ key, title, points }) => ({ key, title, points })), top: LEGEND_TOP, points: POINTS },
       affiliate: affiliateCard(user.id),
-      launch: launchInfo(user, ex),
+      launch: launchInfo(),
       config: {
         prices: config.prices,
         is_admin: config.adminIds.includes(user.id),
@@ -565,15 +572,14 @@ export function createApp({ db, bot, config, log = console }) {
     };
   });
 
-  route('PUT', '/api/me', ({ user, body }) => {
-    const university = str(body.university, 120, 'Вуз');
-    q('UPDATE users SET university = ? WHERE id = ?').run(university || null, user.id);
-    return { ok: true };
-  });
-
   // Создать или обновить анкету исполнителя
   route('PUT', '/api/executor', ({ user, body }) => {
-    const university = str(body.university, 120, 'Вуз', { required: true });
+    // Вузов может быть несколько; старые клиенты присылают один university
+    const rawUnis = Array.isArray(body.universities) ? body.universities : [body.university];
+    const universities = [...new Set(rawUnis.map((x) => str(x, 120, 'Вуз')).filter(Boolean))];
+    if (universities.length > 5) throw bad('Вузов в анкете не больше 5');
+    if (!universities.length) throw bad('Выбери хотя бы один вуз');
+    const university = universities[0];
     const subjects = strList(body.subjects, 15, 'Предметы');
     if (!subjects.length) throw bad('Выбери хотя бы один предмет');
     const workTypes = strList(body.work_types, 15, 'Типы работ');
@@ -583,16 +589,15 @@ export function createApp({ db, bot, config, log = console }) {
     const t = now();
     const ex = getExecutor(user.id);
     if (!ex) {
-      q(`INSERT INTO executor_profiles (user_id, university, subjects, work_types, about, price_from, notify_new, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
-        user.id, university, JSON.stringify(subjects), JSON.stringify(workTypes), about, priceFrom, notifyNew, t, t,
+      q(`INSERT INTO executor_profiles (user_id, university, universities, subjects, work_types, about, price_from, notify_new, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
+        user.id, university, JSON.stringify(universities), JSON.stringify(subjects), JSON.stringify(workTypes), about, priceFrom, notifyNew, t, t,
       );
     } else {
-      q(`UPDATE executor_profiles SET university=?, subjects=?, work_types=?, about=?, price_from=?, notify_new=?, updated_at=? WHERE user_id=?`).run(
-        university, JSON.stringify(subjects), JSON.stringify(workTypes), about, priceFrom, notifyNew, t, user.id,
+      q(`UPDATE executor_profiles SET university=?, universities=?, subjects=?, work_types=?, about=?, price_from=?, notify_new=?, updated_at=? WHERE user_id=?`).run(
+        university, JSON.stringify(universities), JSON.stringify(subjects), JSON.stringify(workTypes), about, priceFrom, notifyNew, t, user.id,
       );
     }
-    if (!user.university) q('UPDATE users SET university = ? WHERE id = ?').run(university, user.id);
     return { executor: executorRow(getExecutor(user.id)) };
   });
 
@@ -616,7 +621,7 @@ export function createApp({ db, bot, config, log = console }) {
     const t = now();
     const where = ['u.is_banned = 0', 'p.is_hidden = 0'];
     const args = [];
-    if (query.university) (where.push('p.university = ?'), args.push(query.university));
+    if (query.university) (where.push(HAS_UNI), args.push(query.university));
     if (query.subject) (where.push('EXISTS (SELECT 1 FROM json_each(p.subjects) WHERE value = ?)'), args.push(query.subject));
     if (query.work_type) (where.push('EXISTS (SELECT 1 FROM json_each(p.work_types) WHERE value = ?)'), args.push(query.work_type));
     if (query.q) {
@@ -639,9 +644,9 @@ export function createApp({ db, bot, config, log = console }) {
     });
     const rows = q(`${SELECT}
       WHERE ${where.join(' AND ')}
-      ORDER BY (CASE WHEN p.bumped_until > ${t} THEN p.bump_stars ELSE 0 END) DESC, (p.bumped_until > ${t}) DESC, ${query.university ? '' : `(p.university = ${user.university ? '?' : "''"}) DESC,`}
+      ORDER BY (CASE WHEN p.bumped_until > ${t} THEN p.bump_stars ELSE 0 END) DESC, (p.bumped_until > ${t}) DESC,
         COALESCE(avg_rating, 0) DESC, reviews_count DESC, p.updated_at DESC
-      LIMIT 100`).all(...args, ...(query.university || !user.university ? [] : [user.university]));
+      LIMIT 100`).all(...args);
     return { items: rows.filter((r) => !minRating || (r.avg_rating || 0) >= minRating).map(card) };
   });
 
@@ -661,7 +666,7 @@ export function createApp({ db, bot, config, log = console }) {
         .map((r) => ({ rating: r.rating, text: r.text, created_at: r.updated_at, author: publicUser(r) }));
     const my = (role) => q('SELECT rating, text FROM reviews WHERE author_id = ? AND target_id = ? AND role = ?').get(user.id, target.id, role) || null;
     return {
-      user: { ...publicUser(target), university: target.university, created_at: target.created_at },
+      user: { ...publicUser(target), created_at: target.created_at },
       executor: executorRow(ex),
       stats: statsOf(target),
       league: leagueOf(target.id, ex),
@@ -721,36 +726,42 @@ export function createApp({ db, bot, config, log = console }) {
     if (query.scope === 'mine') {
       return { items: q(`${REQ_SELECT} WHERE rq.customer_id = ? ORDER BY rq.status = 'open' DESC, rq.created_at DESC LIMIT 100`).all(user.id).map((r) => withNew(r, withFav(r))) };
     }
-    // «Отклики» → «Мне откликнулись»: все мои запросы, и с откликами, и без. Наверху тот, на который откликнулись последним;
-    // запрос без откликов стоит по времени публикации. Отклики заблокированных не двигают запрос вверх
+    // «Отклики» → «Мне откликнулись»: все мои запросы, и с откликами, и без. Открытые сверху, закрытые всегда под ними.
+    // В каждой группе наверху тот, на который откликнулись последним; запрос без откликов стоит по времени публикации.
+    // Отклики заблокированных не двигают запрос вверх
     if (query.scope === 'inbox') {
       return {
         items: q(`SELECT * FROM (${REQ_SELECT.replace(' FROM requests rq', `,
             (SELECT MAX(r.created_at) FROM responses r JOIN users a ON a.id = r.executor_id
               WHERE r.request_id = rq.id AND a.is_banned = 0) AS last_response_at
-          FROM requests rq`)} WHERE rq.customer_id = ?) ORDER BY COALESCE(last_response_at, created_at) DESC, id DESC LIMIT 100`)
+          FROM requests rq`)} WHERE rq.customer_id = ?) ORDER BY status = 'open' DESC, COALESCE(last_response_at, created_at) DESC, id DESC LIMIT 100`)
           .all(user.id)
           .map((r) => ({ ...withNew(r, withFav(r)), last_response_at: r.last_response_at || null })),
       };
     }
-    // «Мои» → «Мои отклики»: запросы, на которые я откликнулся, по времени моего отклика, свежие сверху
+    // «Мои» → «Мои отклики»: запросы, на которые я откликнулся. Открытые сверху, закрытые под ними;
+    // в каждой группе по времени моего отклика, свежие сверху
     if (query.scope === 'responded') {
       return {
-        items: q(`${REQ_SELECT.replace(' FROM requests rq', ', me.created_at AS my_response_at FROM requests rq')} JOIN responses me ON me.request_id = rq.id AND me.executor_id = ? ORDER BY me.created_at DESC, me.id DESC LIMIT 100`)
+        items: q(`${REQ_SELECT.replace(' FROM requests rq', ', me.created_at AS my_response_at FROM requests rq')} JOIN responses me ON me.request_id = rq.id AND me.executor_id = ? ORDER BY rq.status = 'open' DESC, me.created_at DESC, me.id DESC LIMIT 100`)
           .all(user.id)
           .map((r) => ({ ...withFav(r), my_response_at: r.my_response_at })),
       };
     }
-    // Своих запросов в ленте нет совсем: они открываются отдельной кнопкой рядом с фильтрами (scope=mine)
+    // Своих запросов в ленте нет совсем: они во вкладке «Отклики», в «Мне откликнулись» (scope=inbox)
     const where = ["rq.status = 'open'", 'u.is_banned = 0', 'rq.customer_id != ?'];
     const args = [user.id];
     for (const k of ['category', 'work_type']) {
       if (query[k]) (where.push(`rq.${k} = ?`), args.push(String(query[k])));
     }
-    // Вузов и предметов может быть несколько: «НИУ ВШЭ|МФТИ»
+    // Вузов и предметов может быть несколько: «НИУ ВШЭ|МФТИ».
+    // Запрос без вуза адресован всем, поэтому он виден при любом фильтре по вузу, в том числе «Мои вузы»
     for (const k of ['university', 'subject']) {
       const list = [...new Set(String(query[k] || '').split('|').map((x) => x.trim()).filter(Boolean))].slice(0, 30);
-      if (list.length) (where.push(`rq.${k} IN (${list.map(() => '?').join(', ')})`), args.push(...list));
+      if (!list.length) continue;
+      const inList = `rq.${k} IN (${list.map(() => '?').join(', ')})`;
+      where.push(k === 'university' ? `(${inList} OR rq.university = '')` : inList);
+      args.push(...list);
     }
     // «Мои предметы»: только предметы из моей анкеты исполнителя (фильтр ленты по умолчанию)
     if (query.my_subjects) (where.push('rq.subject IN (SELECT value FROM executor_profiles p, json_each(p.subjects) WHERE p.user_id = ?)'), args.push(user.id));
@@ -810,13 +821,12 @@ export function createApp({ db, bot, config, log = console }) {
     const t = now();
     const { lastInsertRowid: id } = q(`INSERT INTO requests (customer_id, category, title, description, subject, work_type, university, deadline, budget, created_at)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(user.id, category, title, description, subject, workType, university, deadline, budget, t);
-    if (university && !user.university) q('UPDATE users SET university = ? WHERE id = ?').run(university, user.id);
 
     // Пуш исполнителям того же вуза с этим предметом
     const targets = q(`SELECT p.user_id FROM executor_profiles p JOIN users u ON u.id = p.user_id
        WHERE p.notify_new = 1 AND p.is_hidden = 0 AND u.is_banned = 0 AND p.user_id != ?
          AND EXISTS (SELECT 1 FROM json_each(p.subjects) WHERE value = ?)
-         AND (? = '' OR p.university = ?)
+         AND (? = '' OR ${HAS_UNI})
        ORDER BY (CASE WHEN p.bumped_until > CAST(strftime('%s','now') AS INTEGER) THEN p.bump_stars ELSE 0 END) DESC, p.bumped_until DESC LIMIT 50`).all(user.id, subject, university, university);
     const terms = [budget ? `Бюджет: до ${money(budget)} ₽` : 'Цена договорная', deadline ? `срок: ${escapeHtml(cleanDeadline(deadline))}` : ''].filter(Boolean).join(' · ');
     const text = `🆕 <b>Новый запрос по твоему предмету</b>\n\n<b>${escapeHtml(title)}</b>\n${[subject, workType, university].filter(Boolean).map(escapeHtml).join(' · ')}\n${terms}${quote(description, 220)}`;
@@ -836,10 +846,12 @@ export function createApp({ db, bot, config, log = console }) {
   const responseNote = (title, r, u, message, price) => {
     const ex = getExecutor(u.id);
     const league = leagueOf(u.id, ex);
+    // вузы как на карточке: первый из анкеты и «+N» за остальные
+    const unis = ex ? unisOf(ex) : [];
     const head = [
       `<b>${escapeHtml(displayName(u))}</b>${ex?.bumped_until > now() ? ' · 🔥 Топ' : ''}`,
       [league && `${league.emoji} ${league.title}`, ratingText(ratingOf(u.id, 'executor')) || 'нет отзывов'].filter(Boolean).join(' · '),
-      ex?.university && `🏛 ${escapeHtml(ex.university)}`,
+      unis.length && `🏛 ${escapeHtml(unis[0])}${unis.length > 1 ? ` +${unis.length - 1}` : ''}`,
     ].filter(Boolean).join('\n');
     const said = `<blockquote${message.length > 280 ? ' expandable' : ''}>${escapeHtml(cut(message, 1000))}</blockquote>`;
     return [

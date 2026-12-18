@@ -642,7 +642,7 @@ async function userCard(main, id) {
       </div>
       <div class="card">
         ${e ? `<div class="actions" style="margin-bottom:8px"><b>Анкета исполнителя</b>${e.is_hidden ? '<span class="badge">скрыта</span>' : '<span class="badge green">в каталоге</span>'}${e.bumped_until > Date.now() / 1000 ? `<span class="badge orange">в топе, ${num(e.bump_stars)} ⭐</span>` : ''}</div>
-          <div class="kv"><div class="k">Вуз</div><div class="v">${h(e.university)}</div>
+          <div class="kv"><div class="k">${(e.universities || []).length > 1 ? 'Вузы' : 'Вуз'}</div><div class="v">${h(e.university)}</div>
           <div class="k">Предметы</div><div class="v">${h(e.subjects.join(', ') || '—')}</div>
           <div class="k">Типы работ</div><div class="v">${h(e.work_types.join(', ') || '—')}</div>
           <div class="k">Цена от</div><div class="v">${e.price_from ? num(e.price_from) + ' ₽' : '—'}</div></div>

@@ -832,7 +832,8 @@ test('отклик одной карточкой: у заказчика, у са
   try {
     const cust = client(port, { id: 60, first_name: 'Заказчик' });
     const ex = client(port, { id: 61, first_name: 'Дарья', last_name: 'Смирнова', username: 'dasha' });
-    await ex('PUT', '/api/executor', { university: 'НИУ ВШЭ', subjects: ['Маркетинг'] });
+    // Два вуза в анкете: в шапке первый и «+1», как на карточке
+    await ex('PUT', '/api/executor', { universities: ['НИУ ВШЭ', 'МФТИ'], subjects: ['Маркетинг'] });
     const id = (await cust('POST', '/api/requests', { category: 'work', title: 'Курсовая по маркетингу', subject: 'Маркетинг' })).data.id;
     // Три отзыва на 5★ в этом сезоне (лига Бакалавр) и анкета в топе: всё это есть в шапке
     const t = Math.floor(Date.now() / 1000);
@@ -847,7 +848,7 @@ test('отклик одной карточкой: у заказчика, у са
     const long = 'Пишу курсовые по маркетингу третий год, сделаю анализ рынка и вторую главу. '.repeat(5).trim();
     assert.equal((await ex('POST', `/api/requests/${id}/responses`, { message: long })).status, 200);
     const note = sent.find((m) => m.body?.chat_id === 60).body;
-    assert.match(note.text, /^📩 <b>Новый отклик<\/b>\nна запрос «Курсовая по маркетингу»\n\n<b>Дарья Смирнова<\/b> · 🔥 Топ\n📚 Бакалавр · ★ 5,0 · 3 отзыва\n🏛 НИУ ВШЭ\n<blockquote expandable>Пишу/);
+    assert.match(note.text, /^📩 <b>Новый отклик<\/b>\nна запрос «Курсовая по маркетингу»\n\n<b>Дарья Смирнова<\/b> · 🔥 Топ\n📚 Бакалавр · ★ 5,0 · 3 отзыва\n🏛 НИУ ВШЭ \+1\n<blockquote expandable>Пишу/);
     assert.match(note.text, /<\/blockquote>\nЦена: договорная$/, 'без цены: договорная');
     assert.deepEqual(note.reply_markup.inline_keyboard.map((row) => row.map((b) => b.text)), [['✉️ Написать', 'Открыть']]);
 
@@ -863,7 +864,7 @@ test('отклик одной карточкой: у заказчика, у са
     assert.equal(a.executor.league.title, 'Бакалавр');
     assert.deepEqual(a.executor.rating, { count: 3, avg: 5 });
     assert.equal(a.executor.profile.is_bumped, true);
-    assert.equal(a.executor.profile.university, 'НИУ ВШЭ');
+    assert.deepEqual(a.executor.profile.universities, ['НИУ ВШЭ', 'МФТИ']);
 
     // Правка приходит тем же сообщением с заголовком «Отклик изменён»
     sent.length = 0;
@@ -1526,6 +1527,11 @@ test('админка: вход по ссылке из /admin, доступ то�
     assert.equal((await adm('GET', '/users?q=@test')).data.total, 0);
     assert.equal((await adm('GET', '/users?q=Маша')).data.items[0].id, 10);
     assert.equal((await adm('GET', '/users?filter=executors')).data.items[0].id, 20);
+    // Несколько вузов: в списке «МГУ +1», в карточке полный список, в сводке считается каждый вуз
+    await exec('PUT', '/api/executor', { universities: ['МГУ', 'МФТИ'], subjects: ['Физика'] });
+    assert.equal((await adm('GET', '/users?filter=executors')).data.items[0].university, 'МГУ +1');
+    assert.deepEqual((await adm('GET', '/users/20')).data.executor.universities, ['МГУ', 'МФТИ']);
+    assert.deepEqual((await adm('GET', '/stats')).data.universities.map((x) => x.name).sort(), ['МГУ', 'МФТИ']);
     const card = (await adm('GET', '/users/10')).data;
     assert.equal(card.complaints_about.length, 1);
     assert.equal(card.support[0].text, 'Верните звёзды');
@@ -1651,7 +1657,7 @@ test('админка: воронка заказчиков, исполнител�
   }
 });
 
-test('«Отклики»: мои запросы по последнему отклику, запросы без откликов тоже видны', async () => {
+test('«Отклики»: мои запросы по последнему отклику, запросы без откликов тоже видны, закрытые внизу', async () => {
   const { db, server, port } = await setup();
   try {
     const cust = client(port, { id: 70, first_name: 'Заказчик' });
@@ -1679,6 +1685,17 @@ test('«Отклики»: мои запросы по последнему отк
     // Мои отклики: по времени моего отклика
     db.prepare('UPDATE responses SET created_at = 100 WHERE request_id = ? AND executor_id = 72').run(c);
     assert.deepEqual((await ex2('GET', '/api/requests?scope=responded')).data.items.map((x) => x.id), [b, c]);
+    // Закрытые в обеих вкладках внизу, под открытыми, даже со свежим откликом; внутри групп порядок тот же
+    const order = async () => (await inbox()).map(([id]) => id);
+    assert.deepEqual(await order(), [a, b, c]);
+    await cust('POST', `/api/requests/${a}/close`, {});
+    assert.deepEqual(await order(), [b, c, a], 'закрытый запрос уходит вниз');
+    await cust('POST', `/api/requests/${b}/close`, {});
+    assert.deepEqual(await order(), [c, a, b], 'закрытые между собой тоже по последнему отклику');
+    assert.deepEqual((await ex2('GET', '/api/requests?scope=responded')).data.items.map((x) => x.id), [c, b], 'в «Моих откликах» закрытый тоже внизу');
+    // Кнопки «Мои запросы» в ленте больше нет: всё, что она показывала, есть тут, закрытые запросы тоже
+    const ids = (list) => list.map((x) => x.id).sort((x, y) => x - y);
+    assert.deepEqual(ids((await cust('GET', '/api/requests?scope=inbox')).data.items), ids((await cust('GET', '/api/requests?scope=mine')).data.items), 'те же запросы, что в «Моих запросах»');
   } finally {
     server.close();
   }
@@ -1715,22 +1732,115 @@ test('отклик можно отозвать, пока заказчик не �
   }
 });
 
-test('запуск: плашка «собираем первых авторов», сколько анкет в вузе, ссылка на общий чат', async () => {
+test('запуск: плашка «собираем первых авторов» одна для всех, ссылка на общий чат', async () => {
   const { server, port } = await setup({ cfg: { ...config, launchBanner: true, communityUrl: 'https://t.me/comncourse_chat' } });
   try {
     const masha = client(port, { id: 10, first_name: 'Маша' });
     const petya = client(port, { id: 20, first_name: 'Петя' });
-    let me = (await masha('GET', '/api/me')).data;
-    assert.deepEqual(me.launch, { banner: true, community_url: 'https://t.me/comncourse_chat', invite_url: '', university: '', uni_executors: null }, 'вуз не выбран');
-    await masha('PUT', '/api/me', { university: 'МГУ' });
-    me = (await masha('GET', '/api/me', undefined)).data;
-    assert.equal(me.launch.uni_executors, 0, 'в МГУ пока нет авторов');
+    const launch = { banner: true, community_url: 'https://t.me/comncourse_chat', invite_url: '' };
+    assert.deepEqual((await masha('GET', '/api/me')).data.launch, launch);
     await petya('PUT', '/api/executor', { university: 'МГУ', subjects: ['Физика'] });
-    assert.equal((await masha('GET', '/api/me')).data.launch.uni_executors, 1);
-    // Себя не считаем: первый автор вуза видит ноль других
-    assert.equal((await petya('GET', '/api/me')).data.launch.uni_executors, 0);
-    assert.equal((await petya('GET', '/api/me')).data.launch.university, 'МГУ');
+    assert.deepEqual((await petya('GET', '/api/me')).data.launch, launch, 'и у исполнителя та же');
   } finally {
     server.close();
   }
+});
+
+test('своего вуза у пользователя нет: вуз только у запроса и в анкете, новичок видит всё', async () => {
+  const { db, sent, server, port } = await setup();
+  try {
+    const masha = client(port, { id: 10, first_name: 'Маша' });
+    const petya = client(port, { id: 20, first_name: 'Петя' });
+    const vasya = client(port, { id: 30, first_name: 'Вася' });
+    const userUni = (id) => db.prepare('SELECT university FROM users WHERE id = ?').get(id).university;
+    assert.equal((await masha('PUT', '/api/me', { university: 'МГУ' })).status, 404, 'свой вуз больше не сохраняется');
+    assert.equal('university' in (await masha('GET', '/api/me')).data.user, false);
+
+    // Анкета и запрос не записывают вуз человеку
+    await petya('PUT', '/api/executor', { universities: ['МФТИ'], subjects: ['Физика'] });
+    await vasya('PUT', '/api/executor', { universities: ['МГУ'], subjects: ['Физика'] });
+    sent.length = 0;
+    const anyUni = (await masha('POST', '/api/requests', { category: 'exam', title: 'Билеты', subject: 'Физика' })).data.id;
+    assert.deepEqual(['20', '30'].filter((id) => sent.some((x) => String(x.body?.chat_id) === id)), ['20', '30'], 'без вуза пуш всем по предмету');
+    const mgu = (await masha('POST', '/api/requests', { category: 'exam', title: 'Ещё билеты', subject: 'Физика', university: 'МГУ' })).data.id;
+    assert.equal(userUni(10), null);
+    assert.equal(userUni(20), null);
+    assert.equal('university' in (await masha('GET', '/api/users/20')).data.user, false);
+
+    // Каталог не подстраивается под вуз из запросов: у Маши тот же порядок, что у новичка
+    const order = async (who) => (await who('GET', '/api/executors')).data.items.map((x) => x.user.id);
+    assert.deepEqual(await order(masha), await order(client(port, { id: 40, first_name: 'Новичок' })));
+
+    // Запрос без вуза адресован всем: виден и при фильтре по вузу, и при «Моих вузах» исполнителя
+    let r = await petya('GET', '/api/requests?scope=feed&university=' + encodeURIComponent('МФТИ'));
+    assert.deepEqual(r.data.items.map((x) => x.id), [anyUni]);
+    r = await vasya('GET', '/api/requests?scope=feed&university=' + encodeURIComponent('МФТИ|МГУ'));
+    assert.deepEqual(r.data.items.map((x) => x.id).sort(), [anyUni, mgu].sort());
+    r = await vasya('GET', '/api/requests?scope=feed');
+    assert.equal(r.data.items.length, 2, 'без фильтров видно всё');
+  } finally {
+    server.close();
+  }
+});
+
+test('несколько вузов в анкете: каталог, пуши, «Мой вуз», старые анкеты', async () => {
+  const { sent, server, port } = await setup();
+  try {
+    const customer = client(port, { id: 10, first_name: 'Маша' });
+    const exec = client(port, { id: 20, first_name: 'Петя' });
+    assert.equal((await exec('PUT', '/api/executor', { universities: [], subjects: ['Физика'] })).status, 400, 'хотя бы один вуз');
+    assert.equal((await exec('PUT', '/api/executor', { universities: ['А', 'Б', 'В', 'Г', 'Д', 'Е'], subjects: ['Физика'] })).status, 400, 'не больше 5');
+    let r = await exec('PUT', '/api/executor', { universities: ['НИУ ВШЭ', 'МФТИ', 'НИУ ВШЭ'], subjects: ['Физика'] });
+    assert.equal(r.status, 200);
+    assert.deepEqual(r.data.executor.universities, ['НИУ ВШЭ', 'МФТИ'], 'без повторов, порядок сохраняется');
+    assert.equal(r.data.executor.university, 'НИУ ВШЭ', 'первый вуз основной');
+    assert.equal((await exec('GET', '/api/me')).data.league.university, 'НИУ ВШЭ', 'лига по основному вузу');
+
+    // Поиск исполнителей находит по любому вузу анкеты
+    for (const uni of ['НИУ ВШЭ', 'МФТИ']) {
+      r = await customer('GET', '/api/executors?university=' + encodeURIComponent(uni));
+      assert.deepEqual(r.data.items.map((x) => x.user.id), [20], uni);
+    }
+    assert.equal((await customer('GET', '/api/executors?university=' + encodeURIComponent('МГУ'))).data.items.length, 0);
+
+    // Пуш о новом запросе приходит из любого вуза анкеты
+    sent.length = 0;
+    await customer('POST', '/api/requests', { category: 'exam', title: 'Билеты', subject: 'Физика', university: 'МФТИ' });
+    assert.ok(sent.some((s) => s.body?.chat_id === 20), 'запрос из второго вуза');
+    sent.length = 0;
+    await customer('POST', '/api/requests', { category: 'exam', title: 'Билеты', subject: 'Физика', university: 'МГУ' });
+    assert.ok(!sent.some((s) => s.body?.chat_id === 20), 'чужой вуз');
+
+    // «Мои вузы» в ленте: клиент шлёт все вузы анкеты через «|»
+    r = await exec('GET', '/api/requests?scope=feed&university=' + encodeURIComponent('НИУ ВШЭ|МФТИ'));
+    assert.deepEqual(r.data.items.map((x) => x.university), ['МФТИ']);
+
+    // Старый клиент с одним university по-прежнему работает
+    r = await exec('PUT', '/api/executor', { university: 'МГУ', subjects: ['Физика'] });
+    assert.deepEqual(r.data.executor.universities, ['МГУ']);
+  } finally {
+    server.close();
+  }
+});
+
+test('миграция: старые анкеты получают список из своего вуза', async () => {
+  const { DatabaseSync } = await import('node:sqlite');
+  const os = await import('node:os');
+  const path = await import('node:path');
+  const file = path.join(os.tmpdir(), `comn-unis-${process.pid}-${Date.now()}.db`);
+  const old = new DatabaseSync(file);
+  old.exec(`CREATE TABLE users (id INTEGER PRIMARY KEY, first_name TEXT NOT NULL DEFAULT '', created_at INTEGER NOT NULL, last_seen_at INTEGER NOT NULL);
+    CREATE TABLE executor_profiles (user_id INTEGER PRIMARY KEY, university TEXT NOT NULL, subjects TEXT NOT NULL DEFAULT '[]', work_types TEXT NOT NULL DEFAULT '[]',
+      about TEXT NOT NULL DEFAULT '', price_from INTEGER, notify_new INTEGER NOT NULL DEFAULT 1, published_until INTEGER NOT NULL DEFAULT 0,
+      bumped_until INTEGER NOT NULL DEFAULT 0, trial_used INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL);
+    INSERT INTO users (id, created_at, last_seen_at) VALUES (1, 0, 0), (2, 0, 0);
+    INSERT INTO executor_profiles (user_id, university, created_at, updated_at) VALUES (1, 'НИУ ВШЭ', 0, 0), (2, '', 0, 0);`);
+  old.close();
+  const db = openDb(file);
+  const rows = db.prepare('SELECT user_id, university, universities FROM executor_profiles ORDER BY user_id').all();
+  assert.deepEqual(rows.map((r) => [r.university, JSON.parse(r.universities)]), [['НИУ ВШЭ', ['НИУ ВШЭ']], ['', []]]);
+  db.close();
+  openDb(file).close(); // повторный запуск ничего не ломает
+  const fs = await import('node:fs');
+  for (const f of [file, file + '-wal', file + '-shm']) fs.rmSync(f, { force: true });
 });
