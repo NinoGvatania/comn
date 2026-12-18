@@ -906,29 +906,49 @@ const sticker = (icon, color = 'var(--c-yellow)') => `<div class="em" style="--e
 // Пустой экран: наклейка, заголовок, пояснение и не больше двух действий
 const emptyState = ({ icon, color, title = '', text = '', actions = [], center = false }) =>
   `<div class="empty${center ? ' center' : ''}">${sticker(icon, color)}${title ? `<b>${title}</b>` : ''}${text ? `<p>${text}</p>` : ''}${actions.length ? `<div class="empty-actions">${actions.join('')}</div>` : ''}</div>`;
-// Платформа только запускается: одна плашка для всех над списком исполнителей. Зовём стать первым автором
-// в своём вузе или позвать друзей. У кого анкета уже есть, кнопки «Стать автором» нет. Крестик прячет плашку на этом устройстве
-const launchCard = () => {
+// Платформа только запускается: плашка первой в списке. На «Исполнителях» зовём стать первым автором
+// (у кого анкета уже есть, этой кнопки нет), в «Запросах» зовём оставить один из первых запросов.
+// Вторая кнопка в обеих сразу открывает «Поделиться» в Telegram: ссылка на бота и короткий текст, без наград.
+// Крестик прячет плашку этой вкладки на устройстве
+const LAUNCH = {
+  executors: {
+    hide: 'launchHidden',
+    text: 'Собираем первых авторов: заполни анкету и стань первым в своём вузе или позови однокурсников, которые хорошо знают свои предметы.',
+    main: () => (state.me.executor ? '' : '<button class="btn small" data-href="executor/edit">Стать автором</button>'),
+    invite: 'Позвать друзей',
+    share: 'Comn Course: студенты помогают студентам с учёбой. Мы только запускаемся и собираем первых авторов, присоединяйся!',
+  },
+  requests: {
+    hide: 'launchReqHidden',
+    text: 'Собираем первые запросы. Нужна помощь с учёбой? Опиши задачу, и студенты откликнутся. Знаешь, кому она нужна? Поделись с ним Comn Course.',
+    main: () => '<button class="btn small" data-href="request/new">Создать запрос</button>',
+    invite: 'Поделиться',
+    share: 'Comn Course: опиши задачу по учёбе, и откликнутся студенты, которые уже сдали этот предмет. Бесплатно и без комиссии.',
+  },
+};
+const launchCard = (kind = 'executors') => {
   const l = state.me.launch;
-  if (!l?.banner || localStorage.getItem('launchHidden')) return '';
-  const join = state.me.executor ? '' : '<button class="btn small" data-href="executor/edit">Стать автором</button>';
-  // «Позвать друзей» сразу открывает «Поделиться» в Telegram: ссылка на бота и короткий текст, без наград
-  const invite = l.invite_url ? `<button class="btn small${join ? ' soft' : ''}" data-invite>Позвать друзей</button>` : '';
-  if (!join && !invite) return '';
-  return `<div class="launch-card">
+  const k = LAUNCH[kind];
+  if (!l?.banner || localStorage.getItem(k.hide)) return '';
+  const main = k.main();
+  const invite = l.invite_url ? `<button class="btn small${main ? ' soft' : ''}" data-invite>${k.invite}</button>` : '';
+  if (!main && !invite) return '';
+  return `<div class="launch-card" data-kind="${kind}">
     <button class="launch-x" data-launch-x aria-label="Скрыть">✕</button>
     <div class="launch-title">Мы только запускаемся</div>
-    <div class="launch-text">Собираем первых авторов: заполни анкету и стань первым в своём вузе или позови однокурсников, которые хорошо знают свои предметы.</div>
-    <div class="launch-foot">${join}${invite}</div>
+    <div class="launch-text">${k.text}</div>
+    <div class="launch-foot">${main}${invite}</div>
   </div>`;
 };
 const bindLaunch = (root) => {
-  root.querySelector('[data-launch-x]')?.addEventListener('click', (e) => {
-    set('launchHidden', '1');
-    e.target.closest('.launch-card').remove();
+  const card = root.querySelector('.launch-card');
+  const k = card && LAUNCH[card.dataset.kind];
+  card?.querySelector('[data-launch-x]').addEventListener('click', () => {
+    set(k.hide, '1');
+    card.remove();
   });
-  root.querySelector('[data-invite]')?.addEventListener('click', () =>
-    openTg(`https://t.me/share/url?url=${encodeURIComponent(state.me.launch.invite_url)}&text=${encodeURIComponent('Comn Course: студенты помогают студентам с учёбой. Мы только запускаемся и собираем первых авторов, присоединяйся!')}`));
+  card?.querySelector('[data-invite]')?.addEventListener('click', () =>
+    openTg(`https://t.me/share/url?url=${encodeURIComponent(state.me.launch.invite_url)}&text=${encodeURIComponent(k.share)}`));
   root.querySelectorAll('[data-community]').forEach((b) => b.addEventListener('click', () => openTg(state.me.launch.community_url)));
 };
 // Поля ввода растут вместе с текстом: без уголка для растягивания и без прокрутки внутри поля
@@ -1091,13 +1111,15 @@ async function renderRequests(_, alive) {
     if (!alive()) return;
     const list = $app.querySelector('[data-list]');
     // Своих запросов в ленте нет: они во вкладке «Отклики», в «Мне откликнулись»
-    if (items.length) list.innerHTML = items.map((r) => requestCard(r)).join('');
+    // Плашка запуска стоит первой в ленте, кроме поиска. Пустую ленту она тоже открывает: запросов пока мало
+    const launch = state.reqQuery ? '' : launchCard('requests');
+    if (items.length) list.innerHTML = launch + items.map((r) => requestCard(r)).join('');
     else if (state.reqQuery || chipsFor.length) {
       // чаще всего мешают фильтры по своему вузу и своим предметам, которые стоят с первого входа
       const onlyDefault = !state.reqQuery && chipsFor.every((k) => k === 'my_uni' || k === 'my_subjects');
       const mineOn = chipsFor.includes('my_subjects');
       const where = [mineOn ? 'по твоим предметам' : '', f.my_uni ? inMyUni : ''].filter(Boolean).join(' ');
-      list.innerHTML = emptyState({
+      list.innerHTML = launch + emptyState({
         icon: 'inbox', center: true,
         title: !onlyDefault ? 'Ничего не нашлось' : mineOn ? 'По твоим предметам пока тихо' : `${inMyUni[0].toUpperCase() + inMyUni.slice(1)} пока тихо`,
         text: onlyDefault
@@ -1111,13 +1133,14 @@ async function renderRequests(_, alive) {
         router();
       });
     } else {
-      list.innerHTML = emptyState({
+      list.innerHTML = launch + emptyState({
         icon: 'inbox', center: true,
         title: 'Открытых запросов пока нет',
         text: me.executor ? 'Бот напишет, когда появится запрос по твоим предметам.' : 'Заполни анкету исполнителя, и бот напишет, когда появится запрос по твоим предметам.',
         actions: me.executor ? [] : ['<button class="btn small" data-href="executor/edit">Заполнить анкету</button>'],
       });
     }
+    bindLaunch(list);
     bindHrefs(list);
   }
   await load();
