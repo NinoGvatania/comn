@@ -908,8 +908,8 @@ const launchCard = () => {
   const l = state.me.launch;
   if (!l?.banner || localStorage.getItem('launchHidden')) return '';
   const join = state.me.executor ? '' : '<button class="btn small" data-href="executor/edit">Стать автором</button>';
-  // «Позвать друзей» ведёт на экран партнёрской ссылки. Если программа выключена, кнопки нет
-  const invite = state.me.affiliate ? `<button class="btn small${join ? ' soft' : ''}" data-href="earn">Позвать друзей</button>` : '';
+  // «Позвать друзей» сразу открывает «Поделиться» в Telegram: ссылка на бота и короткий текст, без наград
+  const invite = l.invite_url ? `<button class="btn small${join ? ' soft' : ''}" data-invite>Позвать друзей</button>` : '';
   if (!join && !invite) return '';
   return `<div class="launch-card">
     <button class="launch-x" data-launch-x aria-label="Скрыть">✕</button>
@@ -923,6 +923,8 @@ const bindLaunch = (root) => {
     set('launchHidden', '1');
     e.target.closest('.launch-card').remove();
   });
+  root.querySelector('[data-invite]')?.addEventListener('click', () =>
+    openTg(`https://t.me/share/url?url=${encodeURIComponent(state.me.launch.invite_url)}&text=${encodeURIComponent('Comn Course: студенты помогают студентам с учёбой. Мы только запускаемся и собираем первых авторов, присоединяйся!')}`));
   root.querySelectorAll('[data-community]').forEach((b) => b.addEventListener('click', () => openTg(state.me.launch.community_url)));
 };
 // Поля ввода растут вместе с текстом: без уголка для растягивания и без прокрутки внутри поля
