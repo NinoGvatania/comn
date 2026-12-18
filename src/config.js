@@ -42,6 +42,10 @@ export const config = {
   // («Изменить» → «Партнёрская программа»), звёзды партнёрам платит Telegram.
   // Здесь те же процент и срок, чтобы бот и приложение показывали верные условия.
   // AFFILIATE_PERCENT=0 скрывает раздел, если программа не запущена.
+  // Плашка «Мы только запускаемся, собираем первых авторов» в приложении. LAUNCH_BANNER=0 убирает её
+  launchBanner: process.env.LAUNCH_BANNER !== '0',
+  // Общий чат Comn Course в Telegram, например https://t.me/comncourse_chat. Пусто: кнопки чата нет
+  communityUrl: /^https:\/\/t\.me\/[A-Za-z0-9_+\/-]+$/.test((process.env.COMMUNITY_URL || '').trim()) ? process.env.COMMUNITY_URL.trim() : '',
   affiliate: {
     percent: num(process.env.AFFILIATE_PERCENT, 20),
     months: int(process.env.AFFILIATE_MONTHS, 12), // 0 = бессрочно

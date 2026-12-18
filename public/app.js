@@ -774,7 +774,7 @@ function renderWelcome() {
     </div>
     <div class="stack" style="margin-top:14px">
       <button class="cat role" data-role="customer"><span class="ic" style="--g:var(--c-orange)">${ICON.hand}</span><span><b>Мне нужна помощь</b><span class="sub">Опиши задачу, и студенты откликнутся. Бесплатно.</span></span></button>
-      <button class="cat role" data-role="executor"><span class="ic" style="--g:var(--c-sky)">${ICON.cap}</span><span><b>Хочу помогать</b><span class="sub">Заполни анкету, получай запросы из своего вуза.</span></span></button>
+      <button class="cat role" data-role="executor"><span class="ic" style="--g:var(--c-sky)">${ICON.cap}</span><span><b>Хочу помогать</b><span class="sub">Мы только запускаемся: стань одним из первых авторов в своём вузе.</span></span></button>
     </div>
     <p class="sub" style="text-align:center;margin-top:18px">Роли можно совмещать: у заказчика и исполнителя свой рейтинг и свои отзывы.</p>`;
   $app.querySelectorAll('[data-role]').forEach((b) =>
@@ -835,6 +835,37 @@ const sticker = (icon, color = 'var(--c-yellow)') => `<div class="em" style="--e
 // Пустой экран: наклейка, заголовок, пояснение и не больше двух действий
 const emptyState = ({ icon, color, title = '', text = '', actions = [], center = false }) =>
   `<div class="empty${center ? ' center' : ''}">${sticker(icon, color)}${title ? `<b>${title}</b>` : ''}${text ? `<p>${text}</p>` : ''}${actions.length ? `<div class="empty-actions">${actions.join('')}</div>` : ''}</div>`;
+// Платформа только запускается: плашка над списком исполнителей. Кто ещё без анкеты, зовём стать первым автором
+// в своём вузе (если там пока никого, так и говорим). Исполнителю плашка нужна только ради общего чата.
+// Крестик прячет её на этом устройстве
+const launchCard = () => {
+  const l = state.me.launch;
+  if (!l?.banner || localStorage.getItem('launchHidden')) return '';
+  const ex = !!state.me.executor;
+  const chat = l.community_url ? `<button class="btn small soft" data-community>${ICON.chat}Чат Comn Course</button>` : '';
+  if (ex && !chat) return '';
+  const noneInUni = !ex && l.university && l.uni_executors === 0;
+  const title = ex ? 'Ты среди первых авторов' : noneInUni ? `В ${esc(l.university)} пока нет авторов` : 'Мы только запускаемся';
+  const text = ex
+    ? 'Мы только запускаемся. Заходи в общий чат: расскажи, что улучшить, и задай вопросы команде.'
+    : noneInUni
+      ? 'Мы только запускаемся и собираем первых авторов. Заполни анкету и стань первым в своём вузе: запросы однокурсников будешь видеть первым.'
+      : 'Собираем первых авторов. Заполни анкету и стань одним из первых в своём вузе, пока авторов мало.';
+  return `<div class="launch-card">
+    <button class="launch-x" data-launch-x aria-label="Скрыть">✕</button>
+    ${sticker(ex ? 'chat' : 'cap', '#fff')}
+    <div class="launch-title">${title}</div>
+    <div class="launch-text">${text}</div>
+    <div class="launch-foot">${ex ? '' : '<button class="btn small" data-href="executor/edit">Стать автором</button>'}${chat}</div>
+  </div>`;
+};
+const bindLaunch = (root) => {
+  root.querySelector('[data-launch-x]')?.addEventListener('click', (e) => {
+    set('launchHidden', '1');
+    e.target.closest('.launch-card').remove();
+  });
+  root.querySelectorAll('[data-community]').forEach((b) => b.addEventListener('click', () => openTg(state.me.launch.community_url)));
+};
 // Поля ввода растут вместе с текстом: без уголка для растягивания и без прокрутки внутри поля
 const grow = (t) => {
   t.style.height = 'auto';
@@ -1304,7 +1335,9 @@ async function renderExecutors(_, alive) {
     <div class="search"><input type="search" placeholder="Поиск по имени, предмету" value="${esc(state.execQuery)}" data-q />
     <button class="icon-btn" data-filters><svg viewBox="0 0 24 24"><path d="M4 6h16M7 12h10M10 18h4"/></svg>${active ? '<span class="dot"></span>' : ''}</button></div>
     ${active ? `<div class="chips scroll">${['university', 'subject', 'work_type'].filter((k) => f[k]).map((k) => `<button class="chip on" data-clear="${k}">${esc(f[k])} ✕</button>`).join('')}${f.min_rating ? '<button class="chip on" data-clear="min_rating">★ 4+ ✕</button>' : ''}</div>` : ''}</div>
+    ${launchCard()}
     <div data-list class="list-gap">${skeleton()}</div>`;
+  bindLaunch($app);
   let t;
   $app.querySelector('[data-q]').addEventListener('input', (e) => {
     clearTimeout(t);
@@ -1360,13 +1393,18 @@ async function renderExecutors(_, alive) {
     const list = $app.querySelector('[data-list]');
     if (!items.length) {
       const filtered = active || state.execQuery;
+      // Выбран только вуз, и в нём никого: это не промах фильтра, авторы там просто ещё не появились
+      const uniOnly = f.university && active === 1 && !state.execQuery;
       list.innerHTML = emptyState({
-        icon: 'search', color: 'var(--c-sky)', center: true,
-        title: filtered ? 'Никого не нашлось' : 'Исполнителей пока нет',
-        text: filtered ? 'Попробуй убрать часть фильтров или оставь запрос: исполнители откликнутся сами.' : 'Оставь запрос, и студенты, которые разбираются в предмете, откликнутся сами.',
+        icon: uniOnly ? 'uni' : 'search', color: 'var(--c-sky)', center: true,
+        title: uniOnly ? `В ${esc(f.university)} пока нет авторов` : filtered ? 'Никого не нашлось' : 'Исполнителей пока нет',
+        text: uniOnly
+          ? `Мы только запускаемся и собираем первых авторов. ${me.executor ? 'Позови однокурсников, которые хорошо знают свои предметы.' : 'Стань первым в этом вузе или оставь запрос: исполнители из других вузов тоже откликаются.'}`
+          : filtered ? 'Попробуй убрать часть фильтров или оставь запрос: исполнители откликнутся сами.' : 'Мы только запускаемся. Оставь запрос, и студенты, которые разбираются в предмете, откликнутся сами.',
         actions: [
           '<button class="btn small" data-href="request/new">Оставить запрос</button>',
-          filtered ? '<button class="btn small soft" data-reset-all>Сбросить фильтры</button>' : me.executor ? '' : '<button class="btn small soft" data-href="executor/edit">Стать исполнителем</button>',
+          uniOnly ? (me.executor ? '<button class="btn small soft" data-reset-all>Все вузы</button>' : '<button class="btn small soft" data-href="executor/edit">Стать первым автором</button>')
+            : filtered ? '<button class="btn small soft" data-reset-all>Сбросить фильтры</button>' : me.executor ? '' : '<button class="btn small soft" data-href="executor/edit">Стать исполнителем</button>',
         ],
       });
       list.querySelector('[data-reset-all]')?.addEventListener('click', () => {
@@ -1674,12 +1712,14 @@ async function renderProfile(_, alive) {
       <button class="chev" data-href="favorites">Избранное</button>
       <button class="chev" data-href="user/${u.id}">Как меня видят другие</button>
       <button class="chev" data-href="payments">История оплат</button>
+      ${me.launch?.community_url ? '<button class="chev" data-community><span class="grow">Чат Comn Course</span></button>' : ''}
       <button class="chev" data-support>Написать команде</button>
       <button class="chev" data-href="rules">Правила</button>
     </div>
     <p class="sub" style="text-align:center;margin-top:16px">Comn Course · студенты для студентов</p>`;
   $app.querySelectorAll('[data-buy]').forEach((b) => b.addEventListener('click', () => bidSheet(b.dataset.buy)));
   $app.querySelector('[data-support]').addEventListener('click', () => supportSheet());
+  bindLaunch($app);
   $app.querySelector('[data-notify]')?.addEventListener('change', async (e) => {
     const on = e.target.checked;
     haptic(on ? 'medium' : 'soft');
