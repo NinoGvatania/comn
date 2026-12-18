@@ -1844,3 +1844,24 @@ test('миграция: старые анкеты получают список 
   const fs = await import('node:fs');
   for (const f of [file, file + '-wal', file + '-shm']) fs.rmSync(f, { force: true });
 });
+
+test('отметки интерфейса на аккаунте: онбординг один раз, перенос со старого устройства, только известные ключи', async () => {
+  const { server, port, db } = await setup();
+  try {
+    const masha = client(port, { id: 10, first_name: 'Маша' });
+    assert.deepEqual((await masha('GET', '/api/me')).data.flags, {}, 'новый аккаунт: онбординг ещё не показан');
+    let r = await masha('PUT', '/api/me/flags', { flags: { onboarded: true, hacked: true } });
+    assert.deepEqual(r.data.flags, { onboarded: 1 });
+    await masha('PUT', '/api/me/flags', { flags: { launchHidden: 1 } });
+    assert.deepEqual((await masha('GET', '/api/me')).data.flags, { onboarded: 1, launchHidden: 1 });
+    // Старый аккаунт: отметки с устройства переносятся один раз, legacy снимается
+    db.prepare(`UPDATE users SET ui_flags = '{"legacy":1}' WHERE id = 10`).run();
+    r = await masha('PUT', '/api/me/flags', { flags: { warned: 1 }, migrated: true });
+    assert.deepEqual(r.data.flags, { warned: 1 });
+    // Обнулённый аккаунт начинает с чистого листа
+    db.prepare('DELETE FROM users WHERE id = 10').run();
+    assert.deepEqual((await masha('GET', '/api/me')).data.flags, {});
+  } finally {
+    server.close();
+  }
+});

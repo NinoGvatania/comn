@@ -350,6 +350,22 @@ const state = {
   reqQuery: '',
 };
 const set = (k, v) => localStorage.setItem(k, v);
+// Отметки интерфейса хранятся на аккаунте: онбординг один раз на аккаунт, на любом устройстве
+const flag = (k) => !!state.me?.flags?.[k];
+const setFlag = (k) => {
+  if (flag(k)) return;
+  state.me.flags = { ...state.me.flags, [k]: 1 };
+  apiFetch('/api/me/flags', 'PUT', { flags: { [k]: 1 } }).catch(() => {});
+};
+// Старые аккаунты: один раз переносим отметки, которые раньше лежали в localStorage этого устройства
+const FLAG_KEYS = ['onboarded', 'launchHidden', 'launchReqHidden', 'warned'];
+async function migrateFlags() {
+  if (!state.me.flags?.legacy) return;
+  const flags = Object.fromEntries(FLAG_KEYS.filter((k) => localStorage.getItem(k)).map((k) => [k, 1]));
+  try {
+    state.me.flags = (await apiFetch('/api/me/flags', 'PUT', { flags, migrated: true })).flags;
+  } catch {}
+}
 
 async function loadMe(fresh = false) {
   state.me = await api('/api/me', { fresh });
@@ -574,13 +590,13 @@ async function contact(userId, requestId) {
       toast(e.message);
     }
   };
-  if (localStorage.getItem('warned')) return doIt();
+  if (flag('warned')) return doIt();
   openSheet(
     'Перед тем как написать',
     `<div class="warn">Платформа не участвует в расчётах. Не плати 100% вперёд незнакомым людям: договаривайтесь о предоплате частями или оплате по готовности.</div>
      <p class="sub">Если тебя обманули, нажми «Пожаловаться» в профиле пользователя, и мы его заблокируем.</p>
      <button class="btn block" data-ok>Понятно, написать</button>`,
-    (s) => s.querySelector('[data-ok]').addEventListener('click', () => (set('warned', '1'), closeSheet(), doIt())),
+    (s) => s.querySelector('[data-ok]').addEventListener('click', () => (setFlag('warned'), closeSheet(), doIt())),
   );
 }
 
@@ -853,7 +869,7 @@ function renderWelcome() {
   };
   track.addEventListener('scroll', paint, { passive: true });
   paint();
-  const finish = (to = 'executors') => (set('onboarded', '1'), go(to));
+  const finish = (to = 'executors') => (setFlag('onboarded'), go(to));
   next.addEventListener('click', () => (cur === last ? finish() : track.scrollTo({ left: (cur + 1) * track.clientWidth, behavior: 'smooth' })));
   skip.addEventListener('click', () => finish());
   form.addEventListener('click', (e) => (e.stopPropagation(), finish('executor/edit')));
@@ -931,7 +947,7 @@ const LAUNCH = {
 const launchCard = (kind = 'executors') => {
   const l = state.me.launch;
   const k = LAUNCH[kind];
-  if (!l?.banner || localStorage.getItem(k.hide)) return '';
+  if (!l?.banner || flag(k.hide)) return '';
   const main = k.main();
   const invite = l.invite_url ? `<button class="btn small${main ? ' soft' : ''}" data-invite>${k.invite}</button>` : '';
   if (!main && !invite) return '';
@@ -946,7 +962,7 @@ const bindLaunch = (root) => {
   const card = root.querySelector('.launch-card');
   const k = card && LAUNCH[card.dataset.kind];
   card?.querySelector('[data-launch-x]').addEventListener('click', () => {
-    set(k.hide, '1');
+    setFlag(k.hide);
     card.remove();
   });
   card?.querySelector('[data-invite]')?.addEventListener('click', () =>
@@ -2307,6 +2323,7 @@ async function boot() {
   }
   try {
     await loadMe();
+    await migrateFlags();
   } catch (e) {
     // 401 и 403 (не из Telegram, блокировка) повтором не лечатся, а обрыв связи лечится
     $app.innerHTML = emptyState({
@@ -2321,7 +2338,7 @@ async function boot() {
   const m = sp.match(/^(user|request)_(\d+)$/);
   if (m && !location.hash) history.replaceState(null, '', `#${m[1]}/${m[2]}`);
   else if (sp === 'earn' && !location.hash) history.replaceState(null, '', '#earn');
-  else if (!location.hash && !localStorage.getItem('onboarded') && !state.me.executor) history.replaceState(null, '', '#welcome');
+  else if (!location.hash && !flag('onboarded') && !state.me.executor) history.replaceState(null, '', '#welcome');
   window.addEventListener('hashchange', router);
   router();
 }

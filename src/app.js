@@ -551,6 +551,24 @@ export function createApp({ db, bot, config, log = console }) {
     return { banner: config.launchBanner, community_url: config.communityUrl, invite_url: inviteUrl };
   };
 
+  // Отметки интерфейса на аккаунте (см. ui_flags в db.js). Ставятся только известные ключи и только «да»
+  const UI_FLAGS = ['onboarded', 'launchHidden', 'launchReqHidden', 'warned'];
+  const flagsOf = (user) => {
+    try {
+      return JSON.parse(user.ui_flags || '{}') || {};
+    } catch {
+      return {};
+    }
+  };
+  route('PUT', '/api/me/flags', ({ user, body }) => {
+    const flags = flagsOf(getUser(user.id));
+    for (const k of UI_FLAGS) if (body?.flags?.[k]) flags[k] = 1;
+    // Перенос с устройства сделан один раз: дальше localStorage не читаем
+    if (body?.migrated) delete flags.legacy;
+    q('UPDATE users SET ui_flags = ? WHERE id = ?').run(JSON.stringify(flags), user.id);
+    return { flags };
+  });
+
   route('GET', '/api/me', ({ user }) => {
     const ex = getExecutor(user.id);
     return {
@@ -560,6 +578,7 @@ export function createApp({ db, bot, config, log = console }) {
       ratings: { executor: ratingOf(user.id, 'executor'), customer: ratingOf(user.id, 'customer') },
       stats: statsOf(user, true),
       league: leagueOf(user.id, ex),
+      flags: flagsOf(user),
       // Лестница лиг и правила очков: экран «Как работают лиги» рисуется по ним
       leagues: { list: LEAGUES.map(({ key, title, points }) => ({ key, title, points })), top: LEGEND_TOP, points: POINTS },
       affiliate: affiliateCard(user.id),

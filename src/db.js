@@ -204,6 +204,17 @@ export function openDb(file) {
   if (!userCols.includes('privacy_checked_at')) db.exec('ALTER TABLE users ADD COLUMN privacy_checked_at INTEGER');
   // Последнее нажатие «Написать» (contacts.id), которое человек уже видел в разделе «Кто нажал»: всё после него новое
   if (!userCols.includes('contacts_seen_id')) db.exec('ALTER TABLE users ADD COLUMN contacts_seen_id INTEGER NOT NULL DEFAULT 0');
+  // Отметки интерфейса на аккаунте, а не на устройстве: онбординг показан, плашки скрыты, предупреждение
+  // перед «Написать» прочитано. JSON {"onboarded":1,...}. Раньше они жили в localStorage. Тем, кто уже что-то
+  // делал в приложении, ставим legacy: приложение один раз перенесёт их отметки с устройства. Новые и
+  // обнулённые аккаунты начинают с чистого листа, онбординг им показывается, что бы ни лежало в localStorage
+  if (!userCols.includes('ui_flags')) {
+    db.exec(`ALTER TABLE users ADD COLUMN ui_flags TEXT;
+      UPDATE users SET ui_flags = '{"legacy":1}' WHERE
+        EXISTS (SELECT 1 FROM requests WHERE customer_id = users.id) OR EXISTS (SELECT 1 FROM responses WHERE executor_id = users.id)
+        OR EXISTS (SELECT 1 FROM executor_profiles WHERE user_id = users.id) OR EXISTS (SELECT 1 FROM contacts WHERE from_user = users.id)
+        OR EXISTS (SELECT 1 FROM favorites WHERE user_id = users.id) OR EXISTS (SELECT 1 FROM reviews WHERE author_id = users.id);`);
+  }
   // Воронка в админке. Когда человек впервые открыл мини-приложение (бот /start заводит пользователя раньше).
   // До этой колонки открытия не записывались: тем, кто уже что-то сделал в приложении, ставим дату прихода.
   if (!userCols.includes('app_opened_at')) {
