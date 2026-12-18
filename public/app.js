@@ -363,8 +363,9 @@ async function loadMe(fresh = false) {
 // ---------- роутинг ----------
 const routes = [
   [/^welcome$/, renderWelcome],
-  [/^(requests)?$/, renderRequests],
-  [/^executors$/, renderExecutors],
+  // Без адреса (кнопка «Открыть Comn Course» в боте, кнопка меню) открывается первая вкладка: «Исполнители»
+  [/^(executors)?$/, renderExecutors],
+  [/^requests$/, renderRequests],
   [/^my$/, renderMy],
   [/^my-requests$/, renderMyRequests],
   [/^profile$/, renderProfile],
@@ -379,7 +380,7 @@ const routes = [
   [/^earn$/, renderEarn],
   [/^rules$/, renderRules],
 ];
-const TABS = { requests: 'requests', '': 'requests', executors: 'executors', my: 'my', profile: 'profile' };
+const TABS = { requests: 'requests', '': 'executors', executors: 'executors', my: 'my', profile: 'profile' };
 const go = (hash) => (location.hash = hash);
 let renderSeq = 0;
 
@@ -390,7 +391,7 @@ async function router() {
   if (!hash.startsWith('request/')) state.editResponse = null;
   const tab = TABS[hash];
   $tabbar.hidden = hash === 'welcome';
-  document.documentElement.dataset.screen = tab || hash.split('/')[0] || 'requests';
+  document.documentElement.dataset.screen = tab || hash.split('/')[0] || 'executors';
   for (const b of $tabbar.querySelectorAll('button')) b.classList.toggle('on', b.dataset.tab === (tab || ''));
   if (tg) {
     if (tab !== undefined || hash === 'welcome') tg.BackButton.hide();
@@ -418,7 +419,7 @@ async function router() {
       return;
     }
   }
-  go('requests');
+  go('executors');
 }
 
 $app.addEventListener('click', async (e) => {
@@ -2070,7 +2071,7 @@ async function boot() {
     };
     paint();
     tg.onEvent?.('themeChanged', paint);
-    tg.BackButton.onClick(() => (history.length > 1 ? history.back() : go('requests')));
+    tg.BackButton.onClick(() => (history.length > 1 ? history.back() : go('executors')));
   }
   try {
     await loadMe();
