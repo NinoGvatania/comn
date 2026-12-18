@@ -1625,3 +1625,26 @@ test('«Отклики»: мои запросы по последнему отк
     server.close();
   }
 });
+
+test('отклик можно отозвать, пока заказчик не выбрал тебя исполнителем', async () => {
+  const { server, port } = await setup();
+  try {
+    const cust = client(port, { id: 80, first_name: 'Заказчик' });
+    const ex = client(port, { id: 81, first_name: 'Исполнитель' });
+    const other = client(port, { id: 82, first_name: 'Чужой' });
+    await ex('PUT', '/api/executor', { university: 'МГУ', subjects: ['Физика'] });
+    const mk = async (title) => { const d = (await cust('POST', '/api/requests', { category: 'work', title, subject: 'Физика' })).data; return d.id ?? d.request?.id; };
+    const a = await mk('Запрос А');
+    await ex('POST', `/api/requests/${a}/responses`, { message: 'Помогу' });
+    assert.equal((await other('DELETE', `/api/requests/${a}/responses`)).status, 404, 'чужой отклик не удалить');
+    assert.equal((await ex('DELETE', `/api/requests/${a}/responses`)).status, 200);
+    assert.equal((await cust('GET', `/api/requests/${a}`)).data.responses.length, 0, 'у заказчика отклик пропал');
+    assert.equal((await ex('GET', '/api/requests?scope=responded')).data.items.length, 0, 'и из «Моих откликов»');
+    assert.equal((await ex('POST', `/api/requests/${a}/responses`, { message: 'Передумал' })).status, 200, 'можно откликнуться заново');
+    // Выбран исполнителем: отозвать нельзя
+    await cust('POST', `/api/requests/${a}/close`, { executor_id: 81 });
+    assert.equal((await ex('DELETE', `/api/requests/${a}/responses`)).status, 400);
+  } finally {
+    server.close();
+  }
+});

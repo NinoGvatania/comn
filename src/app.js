@@ -912,6 +912,17 @@ export function createApp({ db, bot, config, log = console }) {
     return { ok: true };
   });
 
+  // Отозвать свой отклик: он пропадает у заказчика и из «Моих откликов». Нельзя, если заказчик уже выбрал тебя исполнителем
+  route('DELETE', '/api/requests/:id/responses', ({ user, params }) => {
+    const r = q('SELECT * FROM requests WHERE id = ?').get(params.id);
+    if (!r) throw new HttpError(404, 'Запрос не найден');
+    const mine = q('SELECT * FROM responses WHERE request_id = ? AND executor_id = ?').get(r.id, user.id);
+    if (!mine) throw new HttpError(404, 'Отклик не найден');
+    if (r.chosen_executor_id === user.id) throw bad('Заказчик уже выбрал тебя исполнителем, отклик нельзя отозвать');
+    q('DELETE FROM responses WHERE id = ?').run(mine.id);
+    return { ok: true };
+  });
+
   // ---------- избранное ----------
   route('GET', '/api/favorites', ({ user }) => {
     const t = now();

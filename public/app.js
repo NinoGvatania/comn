@@ -1213,7 +1213,8 @@ async function renderRequest([, id], alive) {
     const mr = data.my_response;
     action = `<div class="card"><div class="row between"><span class="badge ok">Отклик отправлен ${ago(mr.created_at)}</span>${r.status === 'open' ? '<button class="btn ghost small" data-edit-resp>Изменить</button>' : ''}</div><div style="white-space:pre-wrap;margin-top:8px">${esc(mr.message)}</div>${mr.price ? `<div class="sub" style="margin-top:6px">Цена: ${fmtNum(mr.price)} ₽</div>` : ''}${mr.updated_at ? `<div class="sub">изменён ${ago(mr.updated_at)}</div>` : ''}</div>
       <p class="sub">Заказчик получил уведомление. Если он напишет, ответь ему в личке. Можно написать первым:</p>
-      <button class="btn block soft" data-contact>Написать заказчику</button>`;
+      <button class="btn block soft" data-contact>Написать заказчику</button>
+      ${data.chosen_executor_id === state.me.user.id ? '' : '<button class="btn block outline" data-del-resp style="margin-top:8px">Отозвать отклик</button>'}`;
   } else if (r.status !== 'open') {
     action = emptyState({ icon: 'lock', color: 'var(--c-sky)', title: 'Запрос закрыт', text: 'Заказчик уже нашёл помощь или снял запрос.', actions: ['<button class="btn small soft" data-href="requests">К ленте запросов</button>'] });
   } else if (!data.has_executor_profile) {
@@ -1226,6 +1227,30 @@ async function renderRequest([, id], alive) {
     <div style="margin-top:12px">${action}</div>`;
   $app.querySelector('[data-contact]')?.addEventListener('click', () => contact(c.id, r.id));
   $app.querySelector('[data-edit-resp]')?.addEventListener('click', () => ((state.editResponse = r.id), router()));
+  // Отозвать отклик: сначала шторка с подтверждением, чтобы не удалить случайно
+  $app.querySelector('[data-del-resp]')?.addEventListener('click', () =>
+    openSheet(
+      'Отозвать отклик?',
+      `<p class="sub">Заказчик больше не увидит твой отклик. Если передумаешь, откликнешься заново, пока запрос открыт.</p>
+       <div class="row" style="margin-top:14px"><button class="btn soft grow" data-no>Оставить</button><button class="btn grow" data-yes>Отозвать</button></div>`,
+      (sh) => {
+        sh.querySelector('[data-no]').addEventListener('click', closeSheet);
+        sh.querySelector('[data-yes]').addEventListener('click', async (e) => {
+          e.target.disabled = true;
+          try {
+            await api(`/api/requests/${r.id}/responses`, { method: 'DELETE' });
+            for (const k of cache.keys()) if (k.startsWith('/api/requests')) cache.delete(k);
+            closeSheet();
+            toast('Отклик отозван');
+            router();
+          } catch (err) {
+            e.target.disabled = false;
+            toast(err.message);
+          }
+        });
+      },
+    ),
+  );
   $app.querySelector('[data-cancel-edit]')?.addEventListener('click', () => ((state.editResponse = null), router()));
   $app.querySelector('[data-respond]')?.addEventListener('click', async (e) => {
     const message = $app.querySelector('[data-msg]').value.trim();
