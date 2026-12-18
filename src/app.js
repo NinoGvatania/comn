@@ -719,9 +719,24 @@ export function createApp({ db, bot, config, log = console }) {
     if (query.scope === 'mine') {
       return { items: q(`${REQ_SELECT} WHERE rq.customer_id = ? ORDER BY rq.status = 'open' DESC, rq.created_at DESC LIMIT 100`).all(user.id).map((r) => withNew(r, withFav(r))) };
     }
+    // «Отклики» → «Мне откликнулись»: все мои запросы, и с откликами, и без. Наверху тот, на который откликнулись последним;
+    // запрос без откликов стоит по времени публикации. Отклики заблокированных не двигают запрос вверх
+    if (query.scope === 'inbox') {
+      return {
+        items: q(`SELECT * FROM (${REQ_SELECT.replace(' FROM requests rq', `,
+            (SELECT MAX(r.created_at) FROM responses r JOIN users a ON a.id = r.executor_id
+              WHERE r.request_id = rq.id AND a.is_banned = 0) AS last_response_at
+          FROM requests rq`)} WHERE rq.customer_id = ?) ORDER BY COALESCE(last_response_at, created_at) DESC, id DESC LIMIT 100`)
+          .all(user.id)
+          .map((r) => ({ ...withNew(r, withFav(r)), last_response_at: r.last_response_at || null })),
+      };
+    }
+    // «Мои» → «Мои отклики»: запросы, на которые я откликнулся, по времени моего отклика, свежие сверху
     if (query.scope === 'responded') {
       return {
-        items: q(`${REQ_SELECT} JOIN responses me ON me.request_id = rq.id AND me.executor_id = ? ORDER BY me.created_at DESC LIMIT 100`).all(user.id).map(withFav),
+        items: q(`${REQ_SELECT.replace(' FROM requests rq', ', me.created_at AS my_response_at FROM requests rq')} JOIN responses me ON me.request_id = rq.id AND me.executor_id = ? ORDER BY me.created_at DESC, me.id DESC LIMIT 100`)
+          .all(user.id)
+          .map((r) => ({ ...withFav(r), my_response_at: r.my_response_at })),
       };
     }
     // Своих запросов в ленте нет совсем: они открываются отдельной кнопкой рядом с фильтрами (scope=mine)
@@ -754,7 +769,7 @@ export function createApp({ db, bot, config, log = console }) {
     return { items: rows.map((r) => ({ ...withFav(r), i_responded: mineResp.has(r.id) })) };
   });
 
-  // «Мои» → отклики на мои запросы: свежие сверху. Новый, пока автор не открыл запрос; от заблокированных не показываем
+  // «Отклики» → отклики на мои запросы: свежие сверху. Новый, пока автор не открыл запрос; от заблокированных не показываем
   route('GET', '/api/responses/incoming', ({ user }) => ({
     items: q(`SELECT r.id, r.message, r.price, r.created_at, r.updated_at, r.executor_id,
           rq.id AS rid, rq.title, rq.subject, rq.status, rq.responses_seen_id, rq.chosen_executor_id,
@@ -877,7 +892,9 @@ export function createApp({ db, bot, config, log = console }) {
     if (!getExecutor(user.id)) throw bad('Сначала заполни анкету исполнителя в профиле');
     const message = str(body.message, 1000, 'Сообщение', { required: true });
     const price = optInt(body.price, 'Цена');
-    const dayCount = q('SELECT COUNT(*) AS c FROM responses WHERE executor_id = ? AND created_at > ?').get(user.id, now() - DAY).c;
+    // Отозванные за сутки тоже в счёте, иначе «откликнулся, отозвал» обходит лимит
+    const dayCount = q(`SELECT (SELECT COUNT(*) FROM responses WHERE executor_id = :u AND created_at > :t)
+      + (SELECT COUNT(*) FROM response_withdrawals WHERE executor_id = :u AND response_created_at > :t) AS c`).get({ u: user.id, t: now() - DAY }).c;
     if (dayCount >= 30) throw new HttpError(429, 'Не больше 30 откликов в сутки');
     try {
       q('INSERT INTO responses (request_id, executor_id, message, price, created_at) VALUES (?, ?, ?, ?, ?)').run(r.id, user.id, message, price, now());
@@ -885,6 +902,8 @@ export function createApp({ db, bot, config, log = console }) {
       if (String(e.message).includes('UNIQUE')) throw bad('Отклик на этот запрос уже отправлен');
       throw e;
     }
+    // Повторный отклик после отзыва: заказчику уже приходило уведомление по этому запросу, второй раз не шлём
+    if (q('SELECT 1 FROM response_withdrawals WHERE request_id = ? AND executor_id = ?').get(r.id, user.id)) return { ok: true };
     // Кто откликнулся: имя, рейтинг и цена одной строкой, сообщение цитатой
     const who = [`<b>${escapeHtml(displayName(user))}</b>`, ratingText(ratingOf(user.id, 'executor')), price ? `${money(price)} ₽` : ''].filter(Boolean).join(' · ');
     notify(r.customer_id, `📩 <b>Новый отклик</b>\nна запрос «${escapeHtml(r.title)}»\n\n${who}${quote(message)}`, [appButton('Посмотреть отклик', `request/${r.id}`)]);
@@ -905,6 +924,18 @@ export function createApp({ db, bot, config, log = console }) {
       const who = [`<b>${escapeHtml(displayName(user))}</b>`, price ? `${money(price)} ₽` : ''].filter(Boolean).join(' · ');
       notify(r.customer_id, `✏️ <b>Отклик изменён</b>\nна запрос «${escapeHtml(r.title)}»\n\n${who}${quote(message)}`, [appButton('Посмотреть отклик', `request/${r.id}`)]);
     }
+    return { ok: true };
+  });
+
+  // Отозвать свой отклик: он пропадает у заказчика и из «Моих откликов». Нельзя, если заказчик уже выбрал тебя исполнителем
+  route('DELETE', '/api/requests/:id/responses', ({ user, params }) => {
+    const r = q('SELECT * FROM requests WHERE id = ?').get(params.id);
+    if (!r) throw new HttpError(404, 'Запрос не найден');
+    const mine = q('SELECT * FROM responses WHERE request_id = ? AND executor_id = ?').get(r.id, user.id);
+    if (!mine) throw new HttpError(404, 'Отклик не найден');
+    if (r.chosen_executor_id === user.id) throw bad('Заказчик уже выбрал тебя исполнителем, отклик нельзя отозвать');
+    q('INSERT INTO response_withdrawals (request_id, executor_id, response_created_at, created_at) VALUES (?, ?, ?, ?)').run(r.id, user.id, mine.created_at, now());
+    q('DELETE FROM responses WHERE id = ?').run(mine.id);
     return { ok: true };
   });
 

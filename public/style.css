@@ -632,7 +632,7 @@ html.typing .tabbar, html.typing .fab { display: none; }
 .contact-where .link { color: var(--accent-text); cursor: pointer; text-decoration: underline; text-underline-offset: 2px; }
 
 /* Новые отклики на мои запросы: маленькая оранжевая точка в углу, без числа.
-   Одна и та же на нижней вкладке «Мои» и на переключателе «Мне откликнулись» */
+   Одна и та же на нижней вкладке «Отклики» и на переключателе «Мне откликнулись» */
 .tabbar button { position: relative; }
 .new-dot { position: absolute; top: 5px; right: 5px; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); }
 .tabbar .new-dot { top: 6px; right: auto; left: calc(50% + 10px); width: 8px; height: 8px; box-shadow: 0 0 0 2px var(--surface); }
