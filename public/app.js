@@ -2113,8 +2113,7 @@ async function renderEarn(_, alive) {
   state.earnLink = d.link || null;
   $app.querySelector('[data-join]')?.addEventListener('click', () => {
     haptic();
-    state.earnJoinOpened = true; // когда вернётся в приложение, подсветим «Вставить»
-    openTg(d.join_url);
+    joinGuide(d);
   });
   // Ссылку сохраняем сами, как только она оказалась в поле: кнопкой «Вставить», вставкой или вводом
   const input = $app.querySelector('[data-link]');
@@ -2197,6 +2196,28 @@ async function renderEarn(_, alive) {
     openTg(`https://t.me/share/url?url=${encodeURIComponent(d.link)}&text=${encodeURIComponent(d.share_text)}`);
   });
   $app.querySelector('[data-copy]').addEventListener('click', async () => toast((await copyText(d.link)) ? 'Ссылка скопирована' : 'Не получилось скопировать, выдели ссылку в поле выше'));
+}
+
+// Прямой ссылки на экран партнёрки бота у Telegram нет: ведём в профиль бота
+// и заранее показываем, куда там нажать. Картинки нарисованы вёрсткой, чтобы не зависеть от языка и темы
+function joinGuide(d) {
+  const mock = (body) => `<div class="tg-mock">${body}</div>`;
+  const step = (n, text, pic) => `<div class="guide-step"><span class="step-n">${n}</span><div class="grow"><div>${text}</div>${pic}</div></div>`;
+  openSheet(
+    'Как получить ссылку',
+    `<p class="sub" style="margin:0 0 12px">Ссылку выдаёт сам Telegram, это 3 нажатия.</p>
+     ${step(1, 'В профиле бота нажми <b>«Партнёрская программа»</b>', mock(`<div class="tg-row">Уведомления</div><div class="tg-row hot">⭐ Партнёрская программа<span>${fmtNum(d.percent)}%</span></div><div class="tg-row">Поделиться</div>`))}
+     ${step(2, 'Нажми <b>«Участвовать»</b>', mock(`<div class="tg-title">${fmtNum(d.percent)}% с каждой оплаты</div><div class="tg-btn hot">Участвовать</div>`))}
+     ${step(3, 'Нажми <b>«Копировать»</b>, вернись сюда и нажми <b>«Вставить»</b>', mock(`<div class="tg-link">t.me/${esc(d.bot || 'bot')}?start=_tgr_…</div><div class="tg-btn hot">Копировать</div>`))}
+     <p class="sub" style="margin:4px 0 12px">Нет пункта «Партнёрская программа»? Обнови Telegram.</p>
+     <button class="btn block" data-go>Открыть профиль бота</button>`,
+    (sh) =>
+      sh.querySelector('[data-go]').addEventListener('click', () => {
+        closeSheet();
+        state.earnJoinOpened = true; // когда вернётся в приложение, подсветим «Вставить»
+        openTg(d.join_url);
+      }),
+  );
 }
 
 // Вернулись в приложение (свернули его ради профиля бота или чата с ботом).
