@@ -470,7 +470,8 @@ export function createAdmin({ db, bot, config, getUser, photoOf = () => null, lo
         // Несколько вузов в анкете: «НИУ ВШЭ +1»
         university: (() => {
           const l = JSON.parse(u.exec_universities || '[]');
-          return l.length ? l[0] + (l.length > 1 ? ` +${l.length - 1}` : '') : u.exec_university || u.university || '';
+          // Своего вуза у пользователя нет: показываем вузы анкеты исполнителя
+          return l.length ? l[0] + (l.length > 1 ? ` +${l.length - 1}` : '') : u.exec_university || '';
         })(),
         is_executor: !!u.is_executor,
         requests: u.requests,
@@ -505,7 +506,6 @@ export function createAdmin({ db, bot, config, getUser, photoOf = () => null, lo
         ...person(u),
         first_name: u.first_name,
         last_name: u.last_name,
-        university: u.university,
         created_at: u.created_at,
         last_seen_at: u.last_seen_at,
         start_param: u.start_param,

@@ -353,6 +353,8 @@ const set = (k, v) => localStorage.setItem(k, v);
 
 async function loadMe(fresh = false) {
   state.me = await api('/api/me', { fresh });
+  // «Мои вузы» включается с первого входа только у исполнителя (вузы из анкеты). У остальных своего вуза нет:
+  // новичок сразу видит всю ленту, без фильтров
   if (myUnisOf(state.me).length && state.feedFilters.my_uni === undefined) state.feedFilters.my_uni = '1';
   // Исполнитель с первого входа видит ленту по своим предметам из анкеты. Снял фильтр: больше не ставим
   if (state.me.executor?.subjects.length && state.feedFilters.my_subjects === undefined) state.feedFilters.my_subjects = '1';
@@ -786,7 +788,7 @@ const ONB_SLIDES = [
   {
     color: 'var(--c-sky)', icon: 'search', title: 'Смотри, кто уже помогает',
     points: [
-      ['uni', 'Анкеты студентов из твоего вуза: предметы, цены и отзывы.'],
+      ['uni', 'Анкеты студентов из разных вузов: предметы, цены и отзывы.'],
       ['star', 'Лиги показывают, кому чаще ставят пятёрки.'],
       ['send', 'Понравился человек? Нажми «Написать», и откроется чат в Telegram.'],
     ],
@@ -863,7 +865,7 @@ const fmtDeadline = (s) => String(s || '').replace(/^(сегодня|завтр�
 const reqKind = (r) => r.work_type || catTitle(r.category);
 // Факты под заголовком: вуз, срок, вид помощи. У каждого своя иконка, на новую строку факт уходит целиком
 const reqFacts = (r) =>
-  [[ICON.uni, r.university], [ICON.calendar, fmtDeadline(r.deadline)], [ICON.tag, r.subject ? reqKind(r) : '']]
+  [[ICON.uni, r.university || 'Любой вуз'], [ICON.calendar, fmtDeadline(r.deadline)], [ICON.tag, r.subject ? reqKind(r) : '']]
     .filter(([, v]) => v)
     .map(([ic, v]) => `<span>${ic}<span>${esc(v)}</span></span>`)
     .join('');
@@ -951,12 +953,13 @@ const unisShort = (ex) => {
   const l = unisOf(ex);
   return l.length ? `<span class="ellipsis">${esc(l[0])}</span>${l.length > 1 ? `<span class="uni-more">+${l.length - 1}</span>` : ''}` : '';
 };
-// Шапка профиля: «НИУ ВШЭ +1» текстом; без анкеты вуз из профиля
-const uniHead = (ex, fallback) => { const l = unisOf(ex); return l.length ? l[0] + (l.length > 1 ? ` +${l.length - 1}` : '') : fallback || ''; };
+// Шапка профиля: «НИУ ВШЭ +1» текстом; без анкеты вуза нет
+const uniHead = (ex) => { const l = unisOf(ex); return l.length ? l[0] + (l.length > 1 ? ` +${l.length - 1}` : '') : ''; };
 // Для фраз после «в»: «НИУ ВШЭ», «НИУ ВШЭ и МФТИ», «3 вузах из анкеты»
 const unisText = (ex) => { const l = unisOf(ex); return l.length > 2 ? `${l.length} вузах из анкеты` : l.join(' и '); };
-// «Мой вуз» в ленте: вуз из профиля и все вузы из анкеты исполнителя, без повторов
-const myUnisOf = (me) => [...new Set([me.user.university, ...unisOf(me.executor)].filter(Boolean))];
+// «Мой вуз» в ленте: вузы из анкеты исполнителя. Своего вуза у пользователя нет,
+// поэтому без анкеты быстрого фильтра по вузу нет и лента сразу показывает всё
+const myUnisOf = (me) => unisOf(me.executor);
 function filterSheet({ fields, draft, top = () => '', extra = () => '', onExtra, onApply, onReset }) {
   const d = { ...draft };
   const quickOn = (x) => !!(x.quick && d[x.quick.key]);
@@ -1000,7 +1003,7 @@ async function renderRequests(_, alive) {
   const f = state.feedFilters;
   const cats = me.catalog.categories;
   const catLabel = (id) => cats.find((c) => c.id === id)?.title || id;
-  // Быстрые фильтры «Мои предметы» (из анкеты) и «Мой вуз» стоят с первого входа и так и называются.
+  // Быстрые фильтры «Мои предметы» и «Мой вуз» берутся из анкеты исполнителя и стоят у него с первого входа.
   // Выбрал предметы или вузы руками: быстрый фильтр снимается, а в ленте плашки с самими названиями
   const myUnis = myUnisOf(me);
   const myUni = myUnis.join('|');
@@ -1165,7 +1168,7 @@ async function renderMyRequests(_, alive) {
 
 async function renderRequestForm([, editId] = [], alive = () => true) {
   const me = state.me;
-  const d = { category: 'work', title: '', description: '', subject: '', work_type: '', university: me.user.university || '', deadline: '', budget: '' };
+  const d = { category: 'work', title: '', description: '', subject: '', work_type: '', university: '', deadline: '', budget: '' };
   if (editId) {
     const data = await api('/api/requests/' + editId);
     if (!alive()) return;
@@ -1180,7 +1183,8 @@ async function renderRequestForm([, editId] = [], alive = () => true) {
       <label class="field"><span>Коротко о задаче</span><input type="text" data-k="title" maxlength="120" placeholder="Например: разобрать билеты по матану" value="${esc(d.title)}" /></label>
       <label class="field"><span>Предмет</span><button class="picker" data-pick="subject"><span class="val ${d.subject ? '' : 'ph'}">${esc(d.subject || 'Выбери предмет')}</span>${CHEV}</button></label>
       <label class="field"><span>Тип работы</span><button class="picker" data-pick="work_type"><span class="val ${d.work_type ? '' : 'ph'}">${esc(d.work_type || 'Не важно')}</span>${CHEV}</button></label>
-      <label class="field"><span>Вуз (исполнители из него увидят запрос первыми)</span><button class="picker" data-pick="university"><span class="val ${d.university ? '' : 'ph'}">${esc(d.university || 'Выбери вуз')}</span>${CHEV}</button></label>
+      <label class="field"><span>Вуз (необязательно)</span><button class="picker" data-pick="university"><span class="val ${d.university ? '' : 'ph'}">${esc(d.university || 'Любой вуз')}</span>${CHEV}</button>
+        <div class="field-hint" style="margin:7px 4px 0">${d.university ? 'Бот сразу напишет исполнителям из этого вуза, а в ленте запрос увидят все.' : 'Без вуза бот напишет всем исполнителям по этому предмету.'}</div></label>
       <label class="field"><span>Подробности</span><textarea data-k="description" maxlength="3000" placeholder="Тема, преподаватель, требования, что уже есть">${esc(d.description)}</textarea></label>
       <div class="row"><label class="field grow"><span>Срок</span><button class="picker" data-date><span class="val ${d.deadline ? '' : 'ph'}">${esc(d.deadlineDate ? fmtDay(d.deadlineDate) : fmtDeadline(d.deadline) || 'Без срока')}</span><svg class="cal-ic" viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="15" rx="4"/><path d="M3.5 10h17M8 3v4M16 3v4"/></svg></button></label>
       <label class="field grow"><span>Бюджет, ₽</span><input type="number" inputmode="numeric" data-k="budget" min="0" placeholder="договорная" value="${esc(d.budget)}" /></label></div>
@@ -1197,7 +1201,7 @@ async function renderRequestForm([, editId] = [], alive = () => true) {
         e.preventDefault();
         const k = b.dataset.pick;
         const opts = { subject: me.catalog.subjects, work_type: me.catalog.work_types, university: me.catalog.universities }[k];
-        pickFrom({ title: { subject: 'Предмет', work_type: 'Тип работы', university: 'Вуз' }[k], options: opts, selected: d[k], allowNone: k === 'work_type', onDone: (v) => ((d[k] = v), draw()) });
+        pickFrom({ title: { subject: 'Предмет', work_type: 'Тип работы', university: 'Вуз' }[k], options: opts, selected: d[k], allowNone: k !== 'subject', ...(k === 'university' ? { noneLabel: 'Любой вуз' } : {}), onDone: (v) => ((d[k] = v), draw()) });
       }),
     );
     $app.querySelector('[data-save]').addEventListener('click', async (e) => {
@@ -1215,7 +1219,6 @@ async function renderRequestForm([, editId] = [], alive = () => true) {
         }
         const { id } = await api('/api/requests', { method: 'POST', body });
         tg?.HapticFeedback?.notificationOccurred?.('success');
-        if (d.university) state.me.user.university = d.university;
         state.justPublished = id; // на странице запроса шторка «Запрос опубликован» сразу предложит поднять его в топ
         history.replaceState(null, '', '#request/' + id);
         router();
@@ -1239,7 +1242,7 @@ async function renderRequest([, id], alive) {
       <div class="chips">${[r.subject, r.work_type].filter(Boolean).map((x) => `<span class="chip accent">${esc(x)}</span>`).join('')}</div>
       ${r.description ? `<div class="req-desc">${esc(r.description)}</div>` : ''}
       <div class="facts">${fact('Бюджет', r.budget ? `до&nbsp;${fmtNum(r.budget)}&nbsp;₽` : 'договорной')}${fact('Срок', r.deadline ? esc(fmtDeadline(r.deadline)) : 'без срока')}</div>
-      <div class="foot">${[r.university, 'опубликован ' + ago(r.created_at), r.updated_at ? 'изменён ' + ago(r.updated_at) : ''].filter(Boolean).map(esc).join(' · ')}</div>
+      <div class="foot">${[r.university || 'Любой вуз', 'опубликован ' + ago(r.created_at), r.updated_at ? 'изменён ' + ago(r.updated_at) : ''].filter(Boolean).map(esc).join(' · ')}</div>
     </div>`;
 
   if (data.is_owner) {
@@ -1637,7 +1640,7 @@ async function renderUser([, id, tab, side], alive) {
     const ex = d.executor;
     // В шапке коротко: основной вуз и «+N», все вузы списком в карточке анкеты
     const unis = unisOf(ex);
-    const where = uniHead(ex, u.university);
+    const where = uniHead(ex);
     $app.innerHTML = `
     <div class="profile-head">${leagueAvatar(u, d.league)}<div class="name" style="--w:${nameW(u.name)}">${esc(u.name)}</div>
       <div class="sub meta">${[u.username ? '@' + esc(u.username) : '', where ? esc(where) : ''].filter(Boolean).join(' · ')}</div>
@@ -1791,7 +1794,7 @@ async function renderProfile(_, alive) {
       </div>`
     : '';
   $app.innerHTML = `
-    <div class="profile-head">${leagueAvatar(u, me.league)}<div class="name" style="--w:${nameW(u.name)}">${esc(u.name)}</div><div class="sub meta">${[u.username ? '@' + esc(u.username) : '', uniHead(me.executor, u.university) ? esc(uniHead(me.executor, u.university)) : ''].filter(Boolean).join(' · ')}</div></div>
+    <div class="profile-head">${leagueAvatar(u, me.league)}<div class="name" style="--w:${nameW(u.name)}">${esc(u.name)}</div><div class="sub meta">${[u.username ? '@' + esc(u.username) : '', uniHead(me.executor) ? esc(uniHead(me.executor)) : ''].filter(Boolean).join(' · ')}</div></div>
     ${!u.can_open_chat ? '<div class="warn" style="margin:10px 0">У тебя скрыт профиль в настройках приватности Telegram и нет юзернейма, поэтому открыть чат с тобой нельзя. Когда кто-то захочет связаться, бот пришлёт тебе кнопку «Написать».</div>' : ''}
     ${affBlock ? `<div style="margin-top:14px">${affBlock}</div>` : ''}
     <div style="margin:${affBlock ? 10 : 16}px 0 10px">${profileTiles({ ratings: me.ratings, stats: me.stats, ex, uid: u.id, own: true })}</div>
@@ -1846,7 +1849,7 @@ function renderExecutorForm() {
   const ex = me.executor;
   const d = ex
     ? { universities: unisOf(ex), subjects: [...ex.subjects], work_types: [...ex.work_types], about: ex.about, price_from: ex.price_from ?? '', notify_new: ex.notify_new }
-    : { universities: me.user.university ? [me.user.university] : [], subjects: [], work_types: [], about: '', price_from: '', notify_new: true };
+    : { universities: [], subjects: [], work_types: [], about: '', price_from: '', notify_new: true };
   const draw = () => {
     $app.innerHTML = `<h1>${ex ? 'Анкета исполнителя' : 'Стать исполнителем'}</h1>
       <label class="field"><span>Вузы, где можешь помочь</span><button class="picker" data-p="universities"><span class="val ${d.universities.length ? '' : 'ph'}">${esc(d.universities.join(', ') || 'Выбери вузы')}</span>${CHEV}</button>

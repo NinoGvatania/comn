@@ -1673,27 +1673,52 @@ test('отклик можно отозвать, пока заказчик не �
   }
 });
 
-test('запуск: плашка «собираем первых авторов», сколько анкет в вузе, ссылка на общий чат', async () => {
+test('запуск: плашка «собираем первых авторов» одна для всех, ссылка на общий чат', async () => {
   const { server, port } = await setup({ cfg: { ...config, launchBanner: true, communityUrl: 'https://t.me/comncourse_chat' } });
   try {
     const masha = client(port, { id: 10, first_name: 'Маша' });
     const petya = client(port, { id: 20, first_name: 'Петя' });
-    let me = (await masha('GET', '/api/me')).data;
-    assert.deepEqual(me.launch, { banner: true, community_url: 'https://t.me/comncourse_chat', invite_url: '', university: '', uni_executors: null }, 'вуз не выбран');
-    await masha('PUT', '/api/me', { university: 'МГУ' });
-    me = (await masha('GET', '/api/me', undefined)).data;
-    assert.equal(me.launch.uni_executors, 0, 'в МГУ пока нет авторов');
+    const launch = { banner: true, community_url: 'https://t.me/comncourse_chat', invite_url: '' };
+    assert.deepEqual((await masha('GET', '/api/me')).data.launch, launch);
     await petya('PUT', '/api/executor', { university: 'МГУ', subjects: ['Физика'] });
-    assert.equal((await masha('GET', '/api/me')).data.launch.uni_executors, 1);
-    // Себя не считаем: первый автор вуза видит ноль других
-    assert.equal((await petya('GET', '/api/me')).data.launch.uni_executors, 0);
-    assert.equal((await petya('GET', '/api/me')).data.launch.university, 'МГУ');
-    // Автор, у которого МГУ вторым вузом анкеты, тоже считается
-    await client(port, { id: 30, first_name: 'Вася' })('PUT', '/api/executor', { universities: ['МФТИ', 'МГУ'], subjects: ['Физика'] });
-    assert.equal((await masha('GET', '/api/me')).data.launch.uni_executors, 2);
-    // Скрытую анкету не считаем, как и каталог
-    await petya('PUT', '/api/executor/visibility', { hidden: true });
-    assert.equal((await masha('GET', '/api/me')).data.launch.uni_executors, 1, 'скрытая анкета не в счёт');
+    assert.deepEqual((await petya('GET', '/api/me')).data.launch, launch, 'и у исполнителя та же');
+  } finally {
+    server.close();
+  }
+});
+
+test('своего вуза у пользователя нет: вуз только у запроса и в анкете, новичок видит всё', async () => {
+  const { db, sent, server, port } = await setup();
+  try {
+    const masha = client(port, { id: 10, first_name: 'Маша' });
+    const petya = client(port, { id: 20, first_name: 'Петя' });
+    const vasya = client(port, { id: 30, first_name: 'Вася' });
+    const userUni = (id) => db.prepare('SELECT university FROM users WHERE id = ?').get(id).university;
+    assert.equal((await masha('PUT', '/api/me', { university: 'МГУ' })).status, 404, 'свой вуз больше не сохраняется');
+    assert.equal('university' in (await masha('GET', '/api/me')).data.user, false);
+
+    // Анкета и запрос не записывают вуз человеку
+    await petya('PUT', '/api/executor', { universities: ['МФТИ'], subjects: ['Физика'] });
+    await vasya('PUT', '/api/executor', { universities: ['МГУ'], subjects: ['Физика'] });
+    sent.length = 0;
+    const anyUni = (await masha('POST', '/api/requests', { category: 'exam', title: 'Билеты', subject: 'Физика' })).data.id;
+    assert.deepEqual(['20', '30'].filter((id) => sent.some((x) => String(x.body?.chat_id) === id)), ['20', '30'], 'без вуза пуш всем по предмету');
+    const mgu = (await masha('POST', '/api/requests', { category: 'exam', title: 'Ещё билеты', subject: 'Физика', university: 'МГУ' })).data.id;
+    assert.equal(userUni(10), null);
+    assert.equal(userUni(20), null);
+    assert.equal('university' in (await masha('GET', '/api/users/20')).data.user, false);
+
+    // Каталог не подстраивается под вуз из запросов: у Маши тот же порядок, что у новичка
+    const order = async (who) => (await who('GET', '/api/executors')).data.items.map((x) => x.user.id);
+    assert.deepEqual(await order(masha), await order(client(port, { id: 40, first_name: 'Новичок' })));
+
+    // Запрос без вуза адресован всем: виден и при фильтре по вузу, и при «Моих вузах» исполнителя
+    let r = await petya('GET', '/api/requests?scope=feed&university=' + encodeURIComponent('МФТИ'));
+    assert.deepEqual(r.data.items.map((x) => x.id), [anyUni]);
+    r = await vasya('GET', '/api/requests?scope=feed&university=' + encodeURIComponent('МФТИ|МГУ'));
+    assert.deepEqual(r.data.items.map((x) => x.id).sort(), [anyUni, mgu].sort());
+    r = await vasya('GET', '/api/requests?scope=feed');
+    assert.equal(r.data.items.length, 2, 'без фильтров видно всё');
   } finally {
     server.close();
   }
