@@ -913,14 +913,16 @@ const emptyState = ({ icon, color, title = '', text = '', actions = [], center =
 const LAUNCH = {
   executors: {
     hide: 'launchHidden',
-    text: 'Собираем первых авторов: заполни анкету и стань первым в своём вузе или позови однокурсников, которые хорошо знают свои предметы.',
+    title: 'Собираем первых авторов',
+    text: 'Заполни анкету и стань первым в своём вузе или позови однокурсников, которые хорошо знают свои предметы.',
     main: () => (state.me.executor ? '' : '<button class="btn small" data-href="executor/edit">Стать автором</button>'),
     invite: 'Позвать друзей',
     share: 'Comn Course: студенты помогают студентам с учёбой. Мы только запускаемся и собираем первых авторов, присоединяйся!',
   },
   requests: {
     hide: 'launchReqHidden',
-    text: 'Собираем первые запросы. Нужна помощь с учёбой? Опиши задачу, и студенты откликнутся. Знаешь, кому она нужна? Поделись с ним Comn Course.',
+    title: 'Собираем первые запросы',
+    text: 'Нужна помощь с учёбой? Опиши задачу, и студенты откликнутся. Знаешь, кому она нужна? Поделись с ним Comn Course.',
     main: () => '<button class="btn small" data-href="request/new">Создать запрос</button>',
     invite: 'Поделиться',
     share: 'Comn Course: опиши задачу по учёбе, и откликнутся студенты, которые уже сдали этот предмет. Бесплатно и без комиссии.',
@@ -935,7 +937,7 @@ const launchCard = (kind = 'executors') => {
   if (!main && !invite) return '';
   return `<div class="launch-card" data-kind="${kind}">
     <button class="launch-x" data-launch-x aria-label="Скрыть">✕</button>
-    <div class="launch-title">Мы только запускаемся</div>
+    <div class="launch-title">${k.title}</div>
     <div class="launch-text">${k.text}</div>
     <div class="launch-foot">${main}${invite}</div>
   </div>`;
