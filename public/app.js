@@ -713,6 +713,21 @@ async function bidSheet(product, extra = {}) {
   );
 }
 
+// Сразу после публикации: запрос уже в ленте бесплатно, а кому срочно, тот может поднять его в топ
+function publishedSheet(r) {
+  const min = fmtNum(state.me.config.prices.bumpMinStars);
+  openSheet(
+    'Запрос опубликован',
+    `<p class="sub" style="margin:0 0 12px">Он уже в ленте, бесплатно. Бот напишет, когда кто-то откликнется.</p>
+     <div class="card" style="margin-bottom:12px"><b>Нужно быстрее?</b><p class="sub" style="margin:6px 0 0">Подними запрос в топ ленты, и его первым увидят исполнители. Ставка от ${min} ⭐ на ${state.me.config.prices.bumpHours} ч.</p></div>
+     <div class="stack"><button class="btn block" data-up>${ICON.flame}Поднять в топ от ${min} ⭐</button><button class="btn block soft" data-later>Не сейчас</button></div>`,
+    (s) => {
+      s.querySelector('[data-up]').addEventListener('click', () => (closeSheet(), bidSheet('request_bump', { request_id: r.id })));
+      s.querySelector('[data-later]').addEventListener('click', () => closeSheet());
+    },
+  );
+}
+
 // Выбор даты: быстрые варианты и календарь
 const MONTHS = ['январь', 'февраль', 'март', 'апрель', 'май', 'июнь', 'июль', 'август', 'сентябрь', 'октябрь', 'ноябрь', 'декабрь'];
 const dayStart = (dt) => new Date(dt.getFullYear(), dt.getMonth(), dt.getDate());
@@ -1139,6 +1154,7 @@ async function renderRequestForm([, editId] = [], alive = () => true) {
         tg?.HapticFeedback?.notificationOccurred?.('success');
         if (d.university) state.me.user.university = d.university;
         toast('Запрос опубликован');
+        state.justPublished = id; // на странице запроса сразу предложим поднять его в топ
         history.replaceState(null, '', '#request/' + id);
         router();
       } catch (err) {
@@ -1200,6 +1216,10 @@ async function renderRequest([, id], alive) {
       </div>`;
     $app.querySelectorAll('[data-contact]').forEach((b) => b.addEventListener('click', () => contact(Number(b.dataset.contact), r.id)));
     $app.querySelector('[data-bump-req]')?.addEventListener('click', () => bidSheet('request_bump', { request_id: r.id }));
+    if (state.justPublished === r.id) {
+      state.justPublished = null;
+      if (r.status === 'open' && !r.is_bumped) publishedSheet(r);
+    }
     $app.querySelector('[data-reopen]')?.addEventListener('click', async () => {
       await api(`/api/requests/${r.id}/reopen`, { method: 'POST' });
       router();
@@ -1691,8 +1711,8 @@ async function renderProfile(_, alive) {
   const affBlock = aff
     ? `<div class="card tap earn-card" data-href="earn">
         ${percentSticker(fmtNum(aff.percent) + '%')}
-        <div class="earn-card-title">Звёзды за друзей</div>
-        <div class="earn-card-text">Зови однокурсников по своей ссылке: Telegram переведёт тебе ${fmtNum(aff.percent)}% звёзд с их продвижения.</div>
+        <div class="earn-card-title">Пригласи друзей</div>
+        <div class="earn-card-text">Зови однокурсников и авторов по своей ссылке: Telegram переведёт тебе ${fmtNum(aff.percent)}% от всего, что они потратят на продвижение.</div>
         <div class="earn-card-foot${affStat.length ? ' has-stat' : ''}"><span class="btn small">${affStat.length ? 'Позвать ещё' : 'Позвать друзей'}${ICON.arrow}</span>${
           affStat.length ? `<span class="earn-card-stat">${affStat.map((x) => `<span>${x}</span>`).join('')}</span>` : ''
         }</div>
@@ -1701,10 +1721,10 @@ async function renderProfile(_, alive) {
   $app.innerHTML = `
     <div class="profile-head">${leagueAvatar(u, me.league)}<div class="name" style="--w:${nameW(u.name)}">${esc(u.name)}</div><div class="sub meta">${[u.username ? '@' + esc(u.username) : '', u.university ? esc(u.university) : ''].filter(Boolean).join(' · ')}</div></div>
     ${!u.can_open_chat ? '<div class="warn" style="margin:10px 0">У тебя скрыт профиль в настройках приватности Telegram и нет юзернейма, поэтому открыть чат с тобой нельзя. Когда кто-то захочет связаться, бот пришлёт тебе кнопку «Написать».</div>' : ''}
+    ${affBlock ? `<div style="margin-top:14px">${affBlock}</div>` : ''}
     <div style="margin:16px 0 10px">${profileTiles({ ratings: me.ratings, stats: me.stats, ex, uid: u.id, own: true })}</div>
     ${me.league ? `<div style="margin-bottom:10px">${leagueCard(me.league)}</div>` : ''}
     ${execBlock}
-    ${affBlock}
     <h2>Ещё</h2>
     <div class="menu">
       <button class="chev" data-href="my-requests"><span class="grow">Мои запросы</span>${menuNew(me.stats.requests_new)}</button>
