@@ -779,29 +779,79 @@ function pickDate({ selected, onDone }) {
 const skeleton = (n = 3) => Array.from({ length: n }, () => '<div class="card skel"><i style="width:45%"></i><i style="width:85%;height:16px"></i><i style="width:60%"></i></div>').join('');
 
 // ---------- экраны ----------
+// Первое открытие: несколько листаемых слайдов «как это работает». Ничего публиковать не заставляем:
+// в конце можно просто посмотреть исполнителей, а запрос или анкету оставить когда захочется
+const ONB_SLIDES = [
+  {
+    color: 'var(--c-sky)', icon: 'search', title: 'Смотри, кто уже помогает',
+    points: [
+      ['uni', 'Анкеты студентов из твоего вуза: предметы, цены и отзывы.'],
+      ['star', 'Лиги показывают, кому чаще ставят пятёрки.'],
+      ['send', 'Понравился человек? Нажми «Написать», и откроется чат в Telegram.'],
+    ],
+  },
+  {
+    color: 'var(--c-pink)', icon: 'hand', title: 'Или опиши задачу',
+    points: [
+      ['pencil', 'Оставь запрос: предмет, срок и бюджет.'],
+      ['inbox', 'Исполнители откликнутся сами, выбирай по отзывам.'],
+      ['heart', 'Бесплатно и без комиссии: обо всём договариваетесь напрямую.'],
+    ],
+  },
+  {
+    color: 'var(--c-yellow)', icon: 'cap', title: 'Разбираешься в предмете?',
+    points: [
+      ['book', 'Заполни анкету, и тебе будут приходить запросы по твоим предметам.'],
+      ['flame', 'Мы только запускаемся: стань одним из первых авторов в своём вузе.'],
+      ['reset', 'Роли можно совмещать: у заказчика и исполнителя свой рейтинг.'],
+    ],
+  },
+];
 function renderWelcome() {
-  $app.innerHTML = `
-    <div class="poster">
+  const poster = `
+    <div class="onb-slide poster">
       <svg class="sun" viewBox="0 0 300 300" aria-hidden="true"><g fill="#141413">${Array.from({ length: 9 }, (_, i) => `<rect x="139" y="-6" width="22" height="92" rx="11" transform="rotate(${i * 40 + 8} 150 150)" />`).join('')}</g><circle cx="150" cy="150" r="80" fill="#ffd84d" stroke="#141413" stroke-width="6" /><path d="M104 122a52 52 0 0 1 34-30" stroke="#fff" stroke-width="9" stroke-linecap="round" fill="none" opacity=".8" /><circle cx="128" cy="146" r="7" fill="#141413" /><circle cx="170" cy="146" r="7" fill="#141413" /><circle cx="112" cy="166" r="9" fill="#f7b9b2" /><circle cx="186" cy="166" r="9" fill="#f7b9b2" /><path d="M130 170q20 18 40 0" stroke="#141413" stroke-width="6.5" fill="none" stroke-linecap="round" /></svg>
       <h1>Студенты помогают студентам</h1>
       <p>Находи тех, кто уже сдал этот предмет в&nbsp;твоём вузе.</p>
       <div class="tags"><span>взаимопомощь</span><span>comn course</span></div>
-    </div>
-    <div class="stack" style="margin-top:14px">
-      <button class="cat role" data-role="customer"><span class="ic" style="--g:var(--c-orange)">${ICON.hand}</span><span><b>Мне нужна помощь</b><span class="sub">Опиши задачу, и студенты откликнутся. Бесплатно.</span></span></button>
-      <button class="cat role" data-role="executor"><span class="ic" style="--g:var(--c-sky)">${ICON.cap}</span><span><b>Хочу помогать</b><span class="sub">Мы только запускаемся: стань одним из первых авторов в своём вузе.</span></span></button>
-    </div>
-    <p class="sub" style="text-align:center;margin-top:18px">Роли можно совмещать: у заказчика и исполнителя свой рейтинг и свои отзывы.</p>`;
-  $app.querySelectorAll('[data-role]').forEach((b) =>
-    b.addEventListener('click', () => {
-      set('onboarded', '1');
-      if (b.dataset.role === 'executor') {
-        go('executor/edit');
-      } else {
-        go('request/new');
-      }
-    }),
-  );
+    </div>`;
+  const slides = [poster, ...ONB_SLIDES.map((x) => `
+    <div class="onb-slide onb-card" style="--onb:${x.color}">
+      ${sticker(x.icon, '#fff')}
+      <h1>${x.title}</h1>
+      <ul>${x.points.map(([ic, t]) => `<li><span class="ic">${ICON[ic] || ''}</span><span>${t}</span></li>`).join('')}</ul>
+      <span class="deco" aria-hidden="true">${ICON[x.icon]}</span>
+    </div>`)];
+  const last = slides.length - 1;
+  $app.innerHTML = `
+    <div class="onb">
+      <button class="onb-skip" data-skip>Пропустить</button>
+      <div class="onb-track" data-track>${slides.join('')}</div>
+      <div class="onb-dots">${slides.map((_, i) => `<i data-dot="${i}"></i>`).join('')}</div>
+      <div class="onb-foot">
+        <button class="btn block" data-next>Дальше</button>
+        <button class="btn block soft" data-done hidden>Заполнить анкету</button>
+      </div>
+    </div>`;
+  const track = $app.querySelector('[data-track]');
+  const next = $app.querySelector('[data-next]');
+  const form = $app.querySelector('[data-done]');
+  let cur = -1;
+  const paint = () => {
+    const i = Math.round(track.scrollLeft / track.clientWidth);
+    if (i === cur) return;
+    cur = i;
+    $app.querySelectorAll('[data-dot]').forEach((d) => d.classList.toggle('on', Number(d.dataset.dot) === i));
+    next.textContent = i === last ? 'Посмотреть исполнителей' : 'Дальше';
+    form.hidden = i !== last;
+  };
+  track.addEventListener('scroll', paint, { passive: true });
+  paint();
+  const finish = (to = 'executors') => (set('onboarded', '1'), go(to));
+  next.addEventListener('click', () => (cur === last ? finish() : track.scrollTo({ left: (cur + 1) * track.clientWidth, behavior: 'smooth' })));
+  $app.querySelector('[data-skip]').addEventListener('click', () => finish());
+  form.addEventListener('click', (e) => (e.stopPropagation(), finish('executor/edit')));
+  $app.querySelectorAll('[data-dot]').forEach((d) => d.addEventListener('click', () => track.scrollTo({ left: Number(d.dataset.dot) * track.clientWidth, behavior: 'smooth' })));
 }
 
 // Срок раньше сохранялся со словом «сегодня» или «завтра», и назавтра оно уже врало: показываем только дату
