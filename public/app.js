@@ -825,17 +825,18 @@ function renderWelcome() {
   const last = slides.length - 1;
   $app.innerHTML = `
     <div class="onb">
-      <button class="onb-skip" data-skip>Пропустить</button>
       <div class="onb-track" data-track>${slides.join('')}</div>
       <div class="onb-dots">${slides.map((_, i) => `<i data-dot="${i}"></i>`).join('')}</div>
       <div class="onb-foot">
         <button class="btn block" data-next>Дальше</button>
+        <button class="btn block soft" data-skip>Пропустить</button>
         <button class="btn block soft" data-done hidden>Заполнить анкету</button>
       </div>
     </div>`;
   const track = $app.querySelector('[data-track]');
   const next = $app.querySelector('[data-next]');
   const form = $app.querySelector('[data-done]');
+  const skip = $app.querySelector('[data-skip]');
   let cur = -1;
   const paint = () => {
     const i = Math.round(track.scrollLeft / track.clientWidth);
@@ -844,12 +845,13 @@ function renderWelcome() {
     $app.querySelectorAll('[data-dot]').forEach((d) => d.classList.toggle('on', Number(d.dataset.dot) === i));
     next.textContent = i === last ? 'Посмотреть исполнителей' : 'Дальше';
     form.hidden = i !== last;
+    skip.hidden = i === last;
   };
   track.addEventListener('scroll', paint, { passive: true });
   paint();
   const finish = (to = 'executors') => (set('onboarded', '1'), go(to));
   next.addEventListener('click', () => (cur === last ? finish() : track.scrollTo({ left: (cur + 1) * track.clientWidth, behavior: 'smooth' })));
-  $app.querySelector('[data-skip]').addEventListener('click', () => finish());
+  skip.addEventListener('click', () => finish());
   form.addEventListener('click', (e) => (e.stopPropagation(), finish('executor/edit')));
   $app.querySelectorAll('[data-dot]').forEach((d) => d.addEventListener('click', () => track.scrollTo({ left: Number(d.dataset.dot) * track.clientWidth, behavior: 'smooth' })));
 }
@@ -900,28 +902,18 @@ const sticker = (icon, color = 'var(--c-yellow)') => `<div class="em" style="--e
 // Пустой экран: наклейка, заголовок, пояснение и не больше двух действий
 const emptyState = ({ icon, color, title = '', text = '', actions = [], center = false }) =>
   `<div class="empty${center ? ' center' : ''}">${sticker(icon, color)}${title ? `<b>${title}</b>` : ''}${text ? `<p>${text}</p>` : ''}${actions.length ? `<div class="empty-actions">${actions.join('')}</div>` : ''}</div>`;
-// Платформа только запускается: плашка над списком исполнителей. Кто ещё без анкеты, зовём стать первым автором
-// в своём вузе (если там пока никого, так и говорим). Исполнителю плашка нужна только ради общего чата.
-// Крестик прячет её на этом устройстве
+// Платформа только запускается: одна плашка для всех над списком исполнителей. Зовём стать первым автором
+// в своём вузе и в общий чат. У кого анкета уже есть, кнопки «Стать автором» нет. Крестик прячет плашку на этом устройстве
 const launchCard = () => {
   const l = state.me.launch;
   if (!l?.banner || localStorage.getItem('launchHidden')) return '';
-  const ex = !!state.me.executor;
+  const join = state.me.executor ? '' : '<button class="btn small" data-href="executor/edit">Стать автором</button>';
   const chat = l.community_url ? `<button class="btn small soft" data-community>${ICON.chat}Чат Comn Course</button>` : '';
-  if (ex && !chat) return '';
-  const noneInUni = !ex && l.university && l.uni_executors === 0;
-  const title = ex ? 'Ты среди первых авторов' : noneInUni ? `В ${esc(l.university)} пока нет авторов` : 'Мы только запускаемся';
-  const text = ex
-    ? 'Мы только запускаемся. Заходи в общий чат: расскажи, что улучшить, и задай вопросы команде.'
-    : noneInUni
-      ? 'Мы только запускаемся и собираем первых авторов. Заполни анкету и стань первым в своём вузе: запросы однокурсников будешь видеть первым.'
-      : 'Собираем первых авторов. Заполни анкету и стань одним из первых в своём вузе, пока авторов мало.';
   return `<div class="launch-card">
     <button class="launch-x" data-launch-x aria-label="Скрыть">✕</button>
-    ${sticker(ex ? 'chat' : 'cap', '#fff')}
-    <div class="launch-title">${title}</div>
-    <div class="launch-text">${text}</div>
-    <div class="launch-foot">${ex ? '' : '<button class="btn small" data-href="executor/edit">Стать автором</button>'}${chat}</div>
+    <div class="launch-title">Мы только запускаемся</div>
+    <div class="launch-text">Собираем первых авторов: заполни анкету и стань первым в своём вузе. Идеи и вопросы неси в общий чат Comn Course.</div>
+    <div class="launch-foot">${join}${chat}</div>
   </div>`;
 };
 const bindLaunch = (root) => {
@@ -1783,6 +1775,7 @@ async function renderProfile(_, alive) {
       <button class="chev" data-href="user/${u.id}">Как меня видят другие</button>
       <button class="chev" data-href="payments">История оплат</button>
       ${me.launch?.community_url ? '<button class="chev" data-community><span class="grow">Чат Comn Course</span></button>' : ''}
+      <button class="chev" data-href="welcome">Как это работает</button>
       <button class="chev" data-support>Написать команде</button>
       <button class="chev" data-href="rules">Правила</button>
     </div>
