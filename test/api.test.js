@@ -616,7 +616,7 @@ test('лиги: очки только за отзывы на 5★, откат н
     r = await exec('GET', '/api/me');
     assert.equal(r.data.league.points, 5, '15 − 5 (плохой отзыв) − 5 (заблокированный)');
 
-    // Новый сезон: всё сдвигаем на полгода назад. Прошлый сезон закончился Старостой → сейчас Студент
+    // Новый сезон: всё сдвигаем на полгода назад. Прошлый сезон закончился Магистром → сейчас Бакалавр
     const half = 200 * 86400;
     db.prepare('UPDATE users SET is_banned = 0').run();
     for (let id = 30; id < 36; id++) {
@@ -629,7 +629,7 @@ test('лиги: очки только за отзывы на 5★, откат н
     db.prepare('UPDATE executor_profiles SET created_at = created_at - ?').run(half);
     r = await exec('GET', '/api/me');
     assert.equal(r.data.league.points, 0);
-    assert.equal(r.data.league.key, 'student', 'было Староста (40 очков), в новом сезоне на одну ниже');
+    assert.equal(r.data.league.key, 'student', 'был Магистр (40 очков), в новом сезоне на одну ниже');
     assert.equal(r.data.league.carried, true);
 
     // Ректор: топ-10 вуза среди набравших очки Профессора

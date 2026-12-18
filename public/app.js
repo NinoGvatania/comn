@@ -89,11 +89,11 @@ const ICON = {
 // ---------- лиги исполнителей ----------
 // Порядок, названия и пороги берём с сервера (/api/me → leagues), тут только запасной вариант
 const LEAGUE_KEYS = ['applicant', 'student', 'headman', 'postgrad', 'professor', 'rector'];
-const LEAGUE_FALLBACK = [['applicant', 'Абитуриент', 0], ['student', 'Студент', 15], ['headman', 'Староста', 40], ['postgrad', 'Аспирант', 80], ['professor', 'Профессор', 150], ['rector', 'Ректор', 150]].map(([key, title, points]) => ({ key, title, points }));
+const LEAGUE_FALLBACK = [['applicant', 'Студент', 0], ['student', 'Бакалавр', 15], ['headman', 'Магистр', 40], ['postgrad', 'Аспирант', 80], ['professor', 'Профессор', 150], ['rector', 'Ректор', 150]].map(([key, title, points]) => ({ key, title, points }));
 const leagueList = () => state.me?.leagues?.list || LEAGUE_FALLBACK;
 const leagueTop = () => state.me?.leagues?.top || 10;
 // Родительный падеж: «До Профессора»
-const LEAGUE_GEN = { applicant: 'Абитуриента', student: 'Студента', headman: 'Старосты', postgrad: 'Аспиранта', professor: 'Профессора', rector: 'Ректора' };
+const LEAGUE_GEN = { applicant: 'Студента', student: 'Бакалавра', headman: 'Магистра', postgrad: 'Аспиранта', professor: 'Профессора', rector: 'Ректора' };
 // Линейные значки лиг: те же предметы, что нарисованы на аватарке
 const LEAGUE_ICONS = {
   applicant: '<path d="M4 20l1.2-4.6L15.6 5a2 2 0 0 1 2.8 0l.6.6a2 2 0 0 1 0 2.8L8.6 18.8z"/><path d="m13.8 6.8 3.4 3.4"/>',

@@ -12,9 +12,9 @@
 export const POINTS = { review5: 5, reviewLow: -5 };
 
 export const LEAGUES = [
-  { key: 'applicant', title: 'Абитуриент', emoji: '✏️', points: 0 },
-  { key: 'student', title: 'Студент', emoji: '📚', points: 15 },
-  { key: 'headman', title: 'Староста', emoji: '🏅', points: 40 },
+  { key: 'applicant', title: 'Студент', emoji: '✏️', points: 0 },
+  { key: 'student', title: 'Бакалавр', emoji: '📚', points: 15 },
+  { key: 'headman', title: 'Магистр', emoji: '🏅', points: 40 },
   { key: 'postgrad', title: 'Аспирант', emoji: '⚛️', points: 80 },
   { key: 'professor', title: 'Профессор', emoji: '🎓', points: 150 },
   { key: 'rector', title: 'Ректор', emoji: '👑', points: 150 }, // + топ-10 вуза
