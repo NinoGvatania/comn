@@ -1,9 +1,15 @@
 # Comn Course (github.com/NinoGvatania/comn)
-comncourse.com, www.comncourse.com {
+# Один адрес сайта для поисковиков: www уводим на comncourse.com
+www.comncourse.com {
+	redir https://comncourse.com{uri} permanent
+}
+
+comncourse.com {
 	encode zstd gzip
-	# Mini App доступна и по адресу comncourse.com/app/
+	# Mini App доступна и по адресу comncourse.com/app/, но в поиск не попадает
 	redir /app /app/
 	handle_path /app/* {
+		header X-Robots-Tag "noindex, nofollow"
 		reverse_proxy comncourse-app:3000
 	}
 	handle /api/* {
@@ -12,6 +18,11 @@ comncourse.com, www.comncourse.com {
 	handle /tg/* {
 		reverse_proxy comncourse-app:3000
 	}
+	# Служебные файлы из папки лендинга наружу не отдаём
+	@private path /README.md /apps-script.gs /fonts/README.md
+	handle @private {
+		respond 404
+	}
 	handle {
 		reverse_proxy comncourse-landing:80
 	}
@@ -19,11 +30,13 @@ comncourse.com, www.comncourse.com {
 
 app.comncourse.com {
 	encode zstd gzip
+	header X-Robots-Tag "noindex, nofollow"
 	reverse_proxy comncourse-app:3000
 }
 
 # Админка: та же программа, на поддомене корень сайта открывает панель. Вход через /admin в боте
 admin.comncourse.com {
 	encode zstd gzip
+	header X-Robots-Tag "noindex, nofollow"
 	reverse_proxy comncourse-app:3000
 }
