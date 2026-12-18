@@ -903,17 +903,19 @@ const sticker = (icon, color = 'var(--c-yellow)') => `<div class="em" style="--e
 const emptyState = ({ icon, color, title = '', text = '', actions = [], center = false }) =>
   `<div class="empty${center ? ' center' : ''}">${sticker(icon, color)}${title ? `<b>${title}</b>` : ''}${text ? `<p>${text}</p>` : ''}${actions.length ? `<div class="empty-actions">${actions.join('')}</div>` : ''}</div>`;
 // Платформа только запускается: одна плашка для всех над списком исполнителей. Зовём стать первым автором
-// в своём вузе и в общий чат. У кого анкета уже есть, кнопки «Стать автором» нет. Крестик прячет плашку на этом устройстве
+// в своём вузе или позвать друзей. У кого анкета уже есть, кнопки «Стать автором» нет. Крестик прячет плашку на этом устройстве
 const launchCard = () => {
   const l = state.me.launch;
   if (!l?.banner || localStorage.getItem('launchHidden')) return '';
   const join = state.me.executor ? '' : '<button class="btn small" data-href="executor/edit">Стать автором</button>';
-  const chat = l.community_url ? `<button class="btn small soft" data-community>${ICON.chat}Чат Comn Course</button>` : '';
+  // «Позвать друзей» ведёт на экран партнёрской ссылки. Если программа выключена, кнопки нет
+  const invite = state.me.affiliate ? `<button class="btn small${join ? ' soft' : ''}" data-href="earn">Позвать друзей</button>` : '';
+  if (!join && !invite) return '';
   return `<div class="launch-card">
     <button class="launch-x" data-launch-x aria-label="Скрыть">✕</button>
     <div class="launch-title">Мы только запускаемся</div>
-    <div class="launch-text">Собираем первых авторов: заполни анкету и стань первым в своём вузе. Идеи и вопросы неси в общий чат Comn Course.</div>
-    <div class="launch-foot">${join}${chat}</div>
+    <div class="launch-text">Собираем первых авторов: заполни анкету и стань первым в своём вузе или позови однокурсников, которые хорошо знают свои предметы.</div>
+    <div class="launch-foot">${join}${invite}</div>
   </div>`;
 };
 const bindLaunch = (root) => {
