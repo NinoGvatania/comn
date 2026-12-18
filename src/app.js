@@ -533,6 +533,16 @@ export function createApp({ db, bot, config, log = console }) {
     routes.push({ method, re, keys, handler });
   };
 
+  // Платформа только запускается: в приложении плашка «собираем первых авторов» и вход в общий чат.
+  // uni_executors: сколько анкет уже есть в вузе человека, чтобы при нуле сказать «стань первым»
+  const launchInfo = (user, ex) => {
+    const uni = ex?.university || user.university || '';
+    const uniExecutors = uni
+      ? q('SELECT COUNT(*) AS c FROM executor_profiles p JOIN users u ON u.id = p.user_id WHERE p.university = ? AND u.is_banned = 0 AND p.user_id != ?').get(uni, user.id).c
+      : null;
+    return { banner: config.launchBanner, community_url: config.communityUrl, university: uni, uni_executors: uniExecutors };
+  };
+
   route('GET', '/api/me', ({ user }) => {
     const ex = getExecutor(user.id);
     return {
@@ -544,6 +554,7 @@ export function createApp({ db, bot, config, log = console }) {
       // Лестница лиг и правила очков: экран «Как работают лиги» рисуется по ним
       leagues: { list: LEAGUES.map(({ key, title, points }) => ({ key, title, points })), top: LEGEND_TOP, points: POINTS },
       affiliate: affiliateCard(user.id),
+      launch: launchInfo(user, ex),
       config: {
         prices: config.prices,
         is_admin: config.adminIds.includes(user.id),

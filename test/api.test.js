@@ -1592,3 +1592,23 @@ test('админка: воронка заказчиков, исполнител�
     server.close();
   }
 });
+
+test('запуск: плашка «собираем первых авторов», сколько анкет в вузе, ссылка на общий чат', async () => {
+  const { server, port } = await setup({ cfg: { ...config, launchBanner: true, communityUrl: 'https://t.me/comncourse_chat' } });
+  try {
+    const masha = client(port, { id: 10, first_name: 'Маша' });
+    const petya = client(port, { id: 20, first_name: 'Петя' });
+    let me = (await masha('GET', '/api/me')).data;
+    assert.deepEqual(me.launch, { banner: true, community_url: 'https://t.me/comncourse_chat', university: '', uni_executors: null }, 'вуз не выбран');
+    await masha('PUT', '/api/me', { university: 'МГУ' });
+    me = (await masha('GET', '/api/me', undefined)).data;
+    assert.equal(me.launch.uni_executors, 0, 'в МГУ пока нет авторов');
+    await petya('PUT', '/api/executor', { university: 'МГУ', subjects: ['Физика'] });
+    assert.equal((await masha('GET', '/api/me')).data.launch.uni_executors, 1);
+    // Себя не считаем: первый автор вуза видит ноль других
+    assert.equal((await petya('GET', '/api/me')).data.launch.uni_executors, 0);
+    assert.equal((await petya('GET', '/api/me')).data.launch.university, 'МГУ');
+  } finally {
+    server.close();
+  }
+});
