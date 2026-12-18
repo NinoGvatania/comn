@@ -1672,7 +1672,72 @@ test('запуск: плашка «собираем первых авторов�
     // Себя не считаем: первый автор вуза видит ноль других
     assert.equal((await petya('GET', '/api/me')).data.launch.uni_executors, 0);
     assert.equal((await petya('GET', '/api/me')).data.launch.university, 'МГУ');
+    // Автор, у которого МГУ вторым вузом анкеты, тоже считается
+    await client(port, { id: 30, first_name: 'Вася' })('PUT', '/api/executor', { universities: ['МФТИ', 'МГУ'], subjects: ['Физика'] });
+    assert.equal((await masha('GET', '/api/me')).data.launch.uni_executors, 2);
   } finally {
     server.close();
   }
+});
+
+test('несколько вузов в анкете: каталог, пуши, «Мой вуз», старые анкеты', async () => {
+  const { sent, server, port } = await setup();
+  try {
+    const customer = client(port, { id: 10, first_name: 'Маша' });
+    const exec = client(port, { id: 20, first_name: 'Петя' });
+    assert.equal((await exec('PUT', '/api/executor', { universities: [], subjects: ['Физика'] })).status, 400, 'хотя бы один вуз');
+    assert.equal((await exec('PUT', '/api/executor', { universities: ['А', 'Б', 'В', 'Г', 'Д', 'Е'], subjects: ['Физика'] })).status, 400, 'не больше 5');
+    let r = await exec('PUT', '/api/executor', { universities: ['НИУ ВШЭ', 'МФТИ', 'НИУ ВШЭ'], subjects: ['Физика'] });
+    assert.equal(r.status, 200);
+    assert.deepEqual(r.data.executor.universities, ['НИУ ВШЭ', 'МФТИ'], 'без повторов, порядок сохраняется');
+    assert.equal(r.data.executor.university, 'НИУ ВШЭ', 'первый вуз основной');
+    assert.equal((await exec('GET', '/api/me')).data.league.university, 'НИУ ВШЭ', 'лига по основному вузу');
+
+    // Поиск исполнителей находит по любому вузу анкеты
+    for (const uni of ['НИУ ВШЭ', 'МФТИ']) {
+      r = await customer('GET', '/api/executors?university=' + encodeURIComponent(uni));
+      assert.deepEqual(r.data.items.map((x) => x.user.id), [20], uni);
+    }
+    assert.equal((await customer('GET', '/api/executors?university=' + encodeURIComponent('МГУ'))).data.items.length, 0);
+
+    // Пуш о новом запросе приходит из любого вуза анкеты
+    sent.length = 0;
+    await customer('POST', '/api/requests', { category: 'exam', title: 'Билеты', subject: 'Физика', university: 'МФТИ' });
+    assert.ok(sent.some((s) => s.body?.chat_id === 20), 'запрос из второго вуза');
+    sent.length = 0;
+    await customer('POST', '/api/requests', { category: 'exam', title: 'Билеты', subject: 'Физика', university: 'МГУ' });
+    assert.ok(!sent.some((s) => s.body?.chat_id === 20), 'чужой вуз');
+
+    // «Мои вузы» в ленте: клиент шлёт все вузы анкеты через «|»
+    r = await exec('GET', '/api/requests?scope=feed&university=' + encodeURIComponent('НИУ ВШЭ|МФТИ'));
+    assert.deepEqual(r.data.items.map((x) => x.university), ['МФТИ']);
+
+    // Старый клиент с одним university по-прежнему работает
+    r = await exec('PUT', '/api/executor', { university: 'МГУ', subjects: ['Физика'] });
+    assert.deepEqual(r.data.executor.universities, ['МГУ']);
+  } finally {
+    server.close();
+  }
+});
+
+test('миграция: старые анкеты получают список из своего вуза', async () => {
+  const { DatabaseSync } = await import('node:sqlite');
+  const os = await import('node:os');
+  const path = await import('node:path');
+  const file = path.join(os.tmpdir(), `comn-unis-${process.pid}-${Date.now()}.db`);
+  const old = new DatabaseSync(file);
+  old.exec(`CREATE TABLE users (id INTEGER PRIMARY KEY, first_name TEXT NOT NULL DEFAULT '', created_at INTEGER NOT NULL, last_seen_at INTEGER NOT NULL);
+    CREATE TABLE executor_profiles (user_id INTEGER PRIMARY KEY, university TEXT NOT NULL, subjects TEXT NOT NULL DEFAULT '[]', work_types TEXT NOT NULL DEFAULT '[]',
+      about TEXT NOT NULL DEFAULT '', price_from INTEGER, notify_new INTEGER NOT NULL DEFAULT 1, published_until INTEGER NOT NULL DEFAULT 0,
+      bumped_until INTEGER NOT NULL DEFAULT 0, trial_used INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL);
+    INSERT INTO users (id, created_at, last_seen_at) VALUES (1, 0, 0), (2, 0, 0);
+    INSERT INTO executor_profiles (user_id, university, created_at, updated_at) VALUES (1, 'НИУ ВШЭ', 0, 0), (2, '', 0, 0);`);
+  old.close();
+  const db = openDb(file);
+  const rows = db.prepare('SELECT user_id, university, universities FROM executor_profiles ORDER BY user_id').all();
+  assert.deepEqual(rows.map((r) => [r.university, JSON.parse(r.universities)]), [['НИУ ВШЭ', ['НИУ ВШЭ']], ['', []]]);
+  db.close();
+  openDb(file).close(); // повторный запуск ничего не ломает
+  const fs = await import('node:fs');
+  for (const f of [file, file + '-wal', file + '-shm']) fs.rmSync(f, { force: true });
 });

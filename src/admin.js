@@ -262,7 +262,7 @@ export function createAdmin({ db, bot, config, getUser, photoOf = () => null, lo
     const sources = q(`SELECT CASE WHEN substr(start_param, 1, 5) = '_tgr_' THEN 'партнёрские ссылки' WHEN start_param LIKE 'user%' THEN 'ссылки на профили'
         WHEN start_param LIKE 'request%' THEN 'ссылки на запросы' ELSE start_param END AS s, COUNT(*) AS c
       FROM users WHERE start_param IS NOT NULL AND created_at > ? GROUP BY s ORDER BY c DESC LIMIT 8`).all(t - 30 * DAY);
-    const universities = q(`SELECT university AS name, COUNT(*) AS c FROM executor_profiles GROUP BY university ORDER BY c DESC LIMIT 8`).all();
+    const universities = q(`SELECT j.value AS name, COUNT(*) AS c FROM executor_profiles p, json_each(p.universities) j GROUP BY j.value ORDER BY c DESC LIMIT 8`).all();
     return {
       totals,
       today,
@@ -513,7 +513,7 @@ export function createAdmin({ db, bot, config, getUser, photoOf = () => null, lo
       },
       executor: p
         ? {
-            university: p.university,
+            university: parse(p.universities).join(', ') || p.university,
             subjects: parse(p.subjects),
             work_types: parse(p.work_types),
             about: p.about,
