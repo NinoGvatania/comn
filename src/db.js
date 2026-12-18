@@ -214,6 +214,14 @@ export function openDb(file) {
       day INTEGER NOT NULL,              -- номер дня по Москве: floor((unix + 3 ч) / сутки)
       PRIMARY KEY (user_id, day)
     ) WITHOUT ROWID`);
+  // Отозванные отклики: по ним считается суточный лимит, и повторный отклик на тот же запрос не шлёт заказчику уведомление
+  db.exec(`CREATE TABLE IF NOT EXISTS response_withdrawals (
+      request_id INTEGER NOT NULL,
+      executor_id INTEGER NOT NULL,
+      response_created_at INTEGER NOT NULL,  -- когда был отправлен отозванный отклик
+      created_at INTEGER NOT NULL
+    )`);
+  db.exec('CREATE INDEX IF NOT EXISTS response_withdrawals_executor ON response_withdrawals(executor_id, response_created_at)');
   db.exec('CREATE INDEX IF NOT EXISTS users_created ON users(created_at)');
   db.exec('CREATE INDEX IF NOT EXISTS responses_executor ON responses(executor_id, created_at)');
   db.exec('CREATE INDEX IF NOT EXISTS requests_customer ON requests(customer_id, created_at)');

@@ -811,7 +811,7 @@ const responsesMark = (n, fresh = 0) =>
 // when: время справа вверху (во «Мне откликнулись» это время последнего отклика)
 const requestCard = (r, { showCustomer = true, when = 0 } = {}) => `
   <div class="card tap req-card${!showCustomer && r.responses_new ? ' is-new' : ''}" data-href="request/${r.id}">
-    <div class="row between req-top"><span class="ellipsis">${esc(r.subject || reqKind(r))}</span><span class="row" style="gap:6px;flex:none">${when ? `<span class="sub nowrap">${ago(when)}</span>` : ''}${r.is_bumped && r.status === 'open' ? `<span class="badge top">${ICON.flame}Топ</span>` : ''}${r.status === 'closed' && showCustomer ? '<span class="badge grey">Закрыт</span>' : ''}${r.is_favorite !== undefined && showCustomer && !r.is_mine ? favBtn('request', r.id, r.is_favorite) : ''}</span></div>
+    <div class="row between req-top"><span class="ellipsis">${esc(r.subject || reqKind(r))}</span><span class="row" style="gap:6px;flex:none">${when ? `<span class="nowrap">${ago(when)}</span>` : ''}${r.is_bumped && r.status === 'open' ? `<span class="badge top">${ICON.flame}Топ</span>` : ''}${r.status === 'closed' && showCustomer ? '<span class="badge grey">Закрыт</span>' : ''}${r.is_favorite !== undefined && showCustomer && !r.is_mine ? favBtn('request', r.id, r.is_favorite) : ''}</span></div>
     <div class="title">${esc(r.title)}</div>
     <div class="req-facts">${reqFacts(r)}</div>
     <div class="row between req-bottom">

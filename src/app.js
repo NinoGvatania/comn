@@ -881,7 +881,9 @@ export function createApp({ db, bot, config, log = console }) {
     if (!getExecutor(user.id)) throw bad('Сначала заполни анкету исполнителя в профиле');
     const message = str(body.message, 1000, 'Сообщение', { required: true });
     const price = optInt(body.price, 'Цена');
-    const dayCount = q('SELECT COUNT(*) AS c FROM responses WHERE executor_id = ? AND created_at > ?').get(user.id, now() - DAY).c;
+    // Отозванные за сутки тоже в счёте, иначе «откликнулся, отозвал» обходит лимит
+    const dayCount = q(`SELECT (SELECT COUNT(*) FROM responses WHERE executor_id = :u AND created_at > :t)
+      + (SELECT COUNT(*) FROM response_withdrawals WHERE executor_id = :u AND response_created_at > :t) AS c`).get({ u: user.id, t: now() - DAY }).c;
     if (dayCount >= 30) throw new HttpError(429, 'Не больше 30 откликов в сутки');
     try {
       q('INSERT INTO responses (request_id, executor_id, message, price, created_at) VALUES (?, ?, ?, ?, ?)').run(r.id, user.id, message, price, now());
@@ -889,6 +891,8 @@ export function createApp({ db, bot, config, log = console }) {
       if (String(e.message).includes('UNIQUE')) throw bad('Отклик на этот запрос уже отправлен');
       throw e;
     }
+    // Повторный отклик после отзыва: заказчику уже приходило уведомление по этому запросу, второй раз не шлём
+    if (q('SELECT 1 FROM response_withdrawals WHERE request_id = ? AND executor_id = ?').get(r.id, user.id)) return { ok: true };
     // Кто откликнулся: имя, рейтинг и цена одной строкой, сообщение цитатой
     const who = [`<b>${escapeHtml(displayName(user))}</b>`, ratingText(ratingOf(user.id, 'executor')), price ? `${money(price)} ₽` : ''].filter(Boolean).join(' · ');
     notify(r.customer_id, `📩 <b>Новый отклик</b>\nна запрос «${escapeHtml(r.title)}»\n\n${who}${quote(message)}`, [appButton('Посмотреть отклик', `request/${r.id}`)]);
@@ -919,6 +923,7 @@ export function createApp({ db, bot, config, log = console }) {
     const mine = q('SELECT * FROM responses WHERE request_id = ? AND executor_id = ?').get(r.id, user.id);
     if (!mine) throw new HttpError(404, 'Отклик не найден');
     if (r.chosen_executor_id === user.id) throw bad('Заказчик уже выбрал тебя исполнителем, отклик нельзя отозвать');
+    q('INSERT INTO response_withdrawals (request_id, executor_id, response_created_at, created_at) VALUES (?, ?, ?, ?)').run(r.id, user.id, mine.created_at, now());
     q('DELETE FROM responses WHERE id = ?').run(mine.id);
     return { ok: true };
   });

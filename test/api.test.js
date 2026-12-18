@@ -1627,7 +1627,7 @@ test('«Отклики»: мои запросы по последнему отк
 });
 
 test('отклик можно отозвать, пока заказчик не выбрал тебя исполнителем', async () => {
-  const { server, port } = await setup();
+  const { db, sent, server, port } = await setup();
   try {
     const cust = client(port, { id: 80, first_name: 'Заказчик' });
     const ex = client(port, { id: 81, first_name: 'Исполнитель' });
@@ -1640,7 +1640,15 @@ test('отклик можно отозвать, пока заказчик не �
     assert.equal((await ex('DELETE', `/api/requests/${a}/responses`)).status, 200);
     assert.equal((await cust('GET', `/api/requests/${a}`)).data.responses.length, 0, 'у заказчика отклик пропал');
     assert.equal((await ex('GET', '/api/requests?scope=responded')).data.items.length, 0, 'и из «Моих откликов»');
+    const notes = () => sent.filter((m) => m.body?.chat_id === 80 && textOf(m).includes('Новый отклик')).length;
+    assert.equal(notes(), 1);
     assert.equal((await ex('POST', `/api/requests/${a}/responses`, { message: 'Передумал' })).status, 200, 'можно откликнуться заново');
+    assert.equal(notes(), 1, 'повторный отклик после отзыва не шлёт заказчику второе уведомление');
+    // Отозванные считаются в суточный лимит
+    for (let i = 0; i < 29; i++) db.prepare('INSERT INTO response_withdrawals (request_id, executor_id, response_created_at, created_at) VALUES (?, 81, ?, ?)').run(a, Math.floor(Date.now() / 1000), Math.floor(Date.now() / 1000));
+    const b = await mk('Запрос Б');
+    assert.equal((await ex('POST', `/api/requests/${b}/responses`, { message: 'Ещё' })).status, 429, 'лимит учитывает отозванные');
+    db.prepare('DELETE FROM response_withdrawals WHERE executor_id = 81').run();
     // Выбран исполнителем: отозвать нельзя
     await cust('POST', `/api/requests/${a}/close`, { executor_id: 81 });
     assert.equal((await ex('DELETE', `/api/requests/${a}/responses`)).status, 400);
