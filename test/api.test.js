@@ -1618,6 +1618,12 @@ test('«Отклики»: мои запросы по последнему отк
     assert.equal(items[0].responses_new, 1);
     assert.ok(items[0].last_response_at > 5000);
     assert.equal((await ex1('GET', '/api/requests?scope=inbox')).data.items.length, 0, 'чужие запросы не видны');
+    // Кнопки «Мои запросы» в ленте больше нет: всё, что она показывала, есть тут, закрытые запросы тоже
+    await cust('POST', `/api/requests/${b}/close`, {});
+    const all = (await cust('GET', '/api/requests?scope=inbox')).data.items;
+    assert.equal(all.find((x) => x.id === b)?.status, 'closed', 'закрытый запрос остаётся в «Мне откликнулись»');
+    const ids = (list) => list.map((x) => x.id).sort((x, y) => x - y);
+    assert.deepEqual(ids(all), ids((await cust('GET', '/api/requests?scope=mine')).data.items), 'те же запросы, что в «Моих запросах»');
     // Мои отклики: по времени моего отклика
     db.prepare('UPDATE responses SET created_at = 100 WHERE request_id = ? AND executor_id = 72').run(c);
     assert.deepEqual((await ex2('GET', '/api/requests?scope=responded')).data.items.map((x) => x.id), [b, c]);

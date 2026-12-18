@@ -741,7 +741,7 @@ export function createApp({ db, bot, config, log = console }) {
           .map((r) => ({ ...withFav(r), my_response_at: r.my_response_at })),
       };
     }
-    // Своих запросов в ленте нет совсем: они открываются отдельной кнопкой рядом с фильтрами (scope=mine)
+    // Своих запросов в ленте нет совсем: они во вкладке «Отклики», в «Мне откликнулись» (scope=inbox)
     const where = ["rq.status = 'open'", 'u.is_banned = 0', 'rq.customer_id != ?'];
     const args = [user.id];
     for (const k of ['category', 'work_type']) {
