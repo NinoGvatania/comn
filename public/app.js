@@ -1105,8 +1105,9 @@ async function renderRequests(_, alive) {
 async function renderMy(_, alive) {
   const seg = state.inboxSeg === 'responded' ? 'responded' : 'incoming';
   const fresh = state.me?.stats?.requests_new || 0;
+  // Переключатель в шапке, как поиск в ленте: при прокрутке остаётся сверху на фоне экрана, карточки уходят под него
   $app.innerHTML = `
-    <div class="seg"><button data-seg="incoming">Мне откликнулись${fresh ? '<span class="new-dot" role="img" aria-label="есть новые отклики"></span>' : ''}</button><button data-seg="responded">Мои отклики</button></div>
+    <div class="list-head"><div class="seg"><button data-seg="incoming">Мне откликнулись${fresh ? '<span class="new-dot" role="img" aria-label="есть новые отклики"></span>' : ''}</button><button data-seg="responded">Мои отклики</button></div></div>
     <div data-list class="list-gap">${skeleton()}</div>`;
   $app.querySelectorAll('[data-seg]').forEach((b) => {
     b.classList.toggle('on', b.dataset.seg === seg);

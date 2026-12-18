@@ -168,8 +168,8 @@ html.dark .seg button.on { background: var(--surface-3); box-shadow: none; }
 .search { display: flex; gap: 8px; margin-bottom: 12px; }
 /* Чипы фильтров под поиском: те же 12px сверху и снизу, что между карточками (2px даёт padding ленты чипов) */
 .search + .chips.scroll { margin-top: -2px; margin-bottom: 10px; }
-/* Поиск и фильтры над лентой и каталогом остаются сверху при прокрутке. Шапка заходит под системную
-   панель Telegram (safe area), чтобы карточки не просвечивали над поиском; снизу мягкий переход в фон */
+/* Поиск и фильтры над лентой и каталогом, переключатель в «Откликах» остаются сверху при прокрутке. Шапка заходит
+   под системную панель Telegram (safe area), чтобы карточки не просвечивали над ней; снизу мягкий переход в фон */
 .list-head { position: sticky; top: 0; z-index: 6; margin: calc(-14px - var(--safe-top)) -16px 0; padding: calc(14px + var(--safe-top)) 16px 0; background: var(--bg); }
 .list-head::after { content: ''; position: absolute; left: 0; right: 0; top: 100%; height: 10px; background: linear-gradient(var(--bg), transparent); pointer-events: none; }
 .search input { flex: 1; }
