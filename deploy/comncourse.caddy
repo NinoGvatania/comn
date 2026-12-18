@@ -18,6 +18,8 @@ comncourse.com {
 	handle /tg/* {
 		reverse_proxy comncourse-app:3000
 	}
+	# Журнал: статические страницы из landing/media (собираются media/build.mjs)
+	redir /media /media/
 	# Служебные файлы из папки лендинга наружу не отдаём
 	@private path /README.md /apps-script.gs /fonts/README.md
 	handle @private {
@@ -26,6 +28,11 @@ comncourse.com {
 	handle {
 		reverse_proxy comncourse-landing:80
 	}
+}
+
+# Поддомен журнала ведёт в раздел основного сайта: так весь поисковый вес остаётся у comncourse.com
+media.comncourse.com {
+	redir https://comncourse.com/media{uri} permanent
 }
 
 app.comncourse.com {

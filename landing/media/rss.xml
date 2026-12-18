@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0">
+<channel>
+  <title>Журнал Comn Course</title>
+  <link>https://comncourse.com/media/</link>
+  <description>Как сдать сессию, подготовиться к экзамену и разобраться в сложном предмете</description>
+  <language>ru</language>
+  <item>
+    <title>Как сдать сессию, если почти ничего не учил: план на 3–5 дней</title>
+    <link>https://comncourse.com/media/kak-sdat-sessiyu-za-neskolko-dney/</link>
+    <guid>https://comncourse.com/media/kak-sdat-sessiyu-za-neskolko-dney/</guid>
+    <pubDate>Fri, 18 Dec 2026 06:00:00 GMT</pubDate>
+    <description>Что делать, если до экзамена несколько дней, а в голове пусто. Пошаговый план: как отобрать главное, учить по билетам и не выгореть к утру экзамена.</description>
+  </item>
+  <item>
+    <title>Как найти репетитора по вузовскому предмету и не ошибиться с выбором</title>
+    <link>https://comncourse.com/media/repetitor-po-vuzovskomu-predmetu/</link>
+    <guid>https://comncourse.com/media/repetitor-po-vuzovskomu-predmetu/</guid>
+    <pubDate>Fri, 18 Dec 2026 06:00:00 GMT</pubDate>
+    <description>Где искать помощь с матанализом, сопроматом или эконометрикой, почему старшекурсник часто полезнее школьного репетитора и как проверить человека до первой оплаты.</description>
+  </item>
+  <item>
+    <title>Завалил экзамен: что делать, сколько пересдач и когда отчисляют</title>
+    <link>https://comncourse.com/media/zavalil-ekzamen-chto-delat/</link>
+    <guid>https://comncourse.com/media/zavalil-ekzamen-chto-delat/</guid>
+    <pubDate>Fri, 18 Dec 2026 06:00:00 GMT</pubDate>
+    <description>Сколько раз можно пересдать экзамен по закону, что такое комиссия, что будет со стипендией и как подготовиться к пересдаче, чтобы сдать с первого раза.</description>
+  </item>
+</channel>
+</rss>
