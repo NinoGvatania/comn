@@ -649,3 +649,6 @@ html.typing .tabbar, html.typing .fab { display: none; }
 .notify-row b { font-weight: 600; font-size: 15px; }
 .notify-row .sub { font-size: 13px; }
 .notify-row.off { opacity: .6; }
+
+/* Быстрые фильтры ленты: «Мои предметы» и «Мой вуз» в шторке фильтров */
+.chips.quick { margin-top: 8px; margin-bottom: 6px; }

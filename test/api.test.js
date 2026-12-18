@@ -142,6 +142,10 @@ test('полный сценарий: запрос → отклик → конт�
     await customer('POST', '/api/requests', { category: 'work', title: 'Курсовая по физике', subject: 'Физика', university: 'НИУ ВШЭ' });
     r = await exec('GET', '/api/requests?scope=feed&my_subjects=1');
     assert.ok(r.data.items.length >= 2 && r.data.items.every((x) => x.subject === 'Математический анализ'), 'только мои предметы');
+    r = await exec('GET', '/api/requests?scope=feed&university=' + encodeURIComponent('МФТИ|НИУ ВШЭ'));
+    assert.ok(r.data.items.length >= 2 && r.data.items.every((x) => ['МФТИ', 'НИУ ВШЭ'].includes(x.university)), 'несколько вузов сразу');
+    r = await exec('GET', '/api/requests?scope=feed&university=' + encodeURIComponent('МФТИ'));
+    assert.equal(r.data.items.length, 0, 'в МФТИ запросов нет');
     r = await exec2('GET', '/api/requests?scope=feed&my_subjects=1');
     assert.deepEqual(r.data.items.map((x) => x.subject), ['Физика']);
     db.prepare("UPDATE requests SET status = 'closed' WHERE id = ? OR subject = 'Физика'").run(quietId);

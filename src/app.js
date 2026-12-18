@@ -716,9 +716,12 @@ export function createApp({ db, bot, config, log = console }) {
     // Своих запросов в ленте нет совсем: они открываются отдельной кнопкой рядом с фильтрами (scope=mine)
     const where = ["rq.status = 'open'", 'u.is_banned = 0', 'rq.customer_id != ?'];
     const args = [user.id];
-    for (const k of ['university', 'subject', 'category', 'work_type']) {
+    for (const k of ['subject', 'category', 'work_type']) {
       if (query[k]) (where.push(`rq.${k} = ?`), args.push(String(query[k])));
     }
+    // Вузов может быть несколько: «НИУ ВШЭ|МФТИ»
+    const unis = [...new Set(String(query.university || '').split('|').map((x) => x.trim()).filter(Boolean))].slice(0, 20);
+    if (unis.length) (where.push(`rq.university IN (${unis.map(() => '?').join(', ')})`), args.push(...unis));
     // «Мои предметы»: только предметы из моей анкеты исполнителя (фильтр ленты по умолчанию)
     if (query.my_subjects) (where.push('rq.subject IN (SELECT value FROM executor_profiles p, json_each(p.subjects) WHERE p.user_id = ?)'), args.push(user.id));
     if (query.q) {
