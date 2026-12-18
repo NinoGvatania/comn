@@ -739,3 +739,9 @@ html.dark .onb-card { border-color: transparent; }
 .tg-link { padding: 9px 10px; border-radius: 10px; background: var(--line); font-family: ui-monospace, monospace; font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tg-btn { padding: 9px 10px; border-radius: 10px; text-align: center; font-weight: 600; }
 .tg-btn.hot { background: var(--accent); color: #fff; }
+
+/* Пустой экран вкладки стоит фоном строго по центру экрана, что бы ни было выше. Шапка с поиском,
+   плашки и заголовки идут слоем поверх и могут на него наезжать. Чуть выше середины: внизу таббар
+   и кнопка «Новый запрос», они не должны закрывать кнопки пустого экрана */
+#app .empty.center { position: fixed; z-index: 0; left: 50%; top: calc(50% - 36px + (var(--safe-top) - var(--safe-bottom)) / 2); transform: translate(-50%, -50%); width: min(calc(100% - 32px), 420px); min-height: 0; padding: 0; }
+#app > h1, #app .launch-card { position: relative; z-index: 1; }
