@@ -82,7 +82,7 @@ const ICON = {
   arrow: '<svg viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></svg>',
   cap: '<svg viewBox="0 0 24 24"><path d="M2.5 9.5 12 5l9.5 4.5L12 14z"/><path d="M6.5 11.6v4.2c3.3 2.3 7.7 2.3 11 0v-4.2"/><path d="M21.5 9.5v5"/></svg>',
   tag: '<svg viewBox="0 0 24 24"><path d="M3.5 12.4V5.5a2 2 0 0 1 2-2h6.9a2 2 0 0 1 1.4.6l6.1 6.1a2 2 0 0 1 0 2.8l-6.9 6.9a2 2 0 0 1-2.8 0l-6.1-6.1a2 2 0 0 1-.6-1.4Z"/><path d="M8.2 8.2h.01"/></svg>',
-  pin: '<svg viewBox="0 0 24 24"><path d="M8.5 3.5h7M9.5 3.5v5.3L6.5 12v2h11v-2l-3-3.2V3.5M12 14v6.5"/></svg>',
+  myreq: '<svg viewBox="0 0 24 24"><path d="M12 20H6a1.5 1.5 0 0 1-1.5-1.5v-13A1.5 1.5 0 0 1 6 4h10a1.5 1.5 0 0 1 1.5 1.5v5"/><path d="M8 8.5h6M8 12h3.5"/><circle cx="17.5" cy="14.3" r="2.1"/><path d="M13.6 20.5c.3-2 1.9-3.3 3.9-3.3s3.6 1.3 3.9 3.3"/></svg>',
   book: '<svg viewBox="0 0 24 24"><path d="M4 5.5c3-1 5.5-.6 8 1.2 2.5-1.8 5-2.2 8-1.2V19c-3-1-5.5-.6-8 1.2-2.5-1.8-5-2.2-8-1.2z"/><path d="M12 6.7v13.5"/></svg>',
 };
 
@@ -807,11 +807,9 @@ const responsesMark = (n, fresh = 0) =>
 // время публикации есть на экране запроса, а лента и так идёт от свежих к старым (выше только «Топ»).
 // В нижней строке всегда два элемента: кто слева и одно значение справа.
 // У своего запроса имя не нужно, на его месте стоит метка «Твой запрос».
-// pinned: свой открытый запрос, закреплённый наверху ленты. Вместо сердечка скрепка, как у закреплённого чата в Telegram
-const PIN = `<span class="pin" role="img" aria-label="Закреплено">${ICON.pin}</span>`;
-const requestCard = (r, { showCustomer = true, pinned = false } = {}) => `
-  <div class="card tap req-card${pinned ? ' pinned' : ''}" data-href="request/${r.id}">
-    <div class="row between req-top"><span class="ellipsis">${esc(r.subject || reqKind(r))}</span><span class="row" style="gap:6px;flex:none">${r.is_bumped && r.status === 'open' ? `<span class="badge top">${ICON.flame}Топ</span>` : ''}${r.status === 'closed' && showCustomer ? '<span class="badge grey">Закрыт</span>' : ''}${pinned ? PIN : r.is_favorite !== undefined && showCustomer && !r.is_mine ? favBtn('request', r.id, r.is_favorite) : ''}</span></div>
+const requestCard = (r, { showCustomer = true } = {}) => `
+  <div class="card tap req-card" data-href="request/${r.id}">
+    <div class="row between req-top"><span class="ellipsis">${esc(r.subject || reqKind(r))}</span><span class="row" style="gap:6px;flex:none">${r.is_bumped && r.status === 'open' ? `<span class="badge top">${ICON.flame}Топ</span>` : ''}${r.status === 'closed' && showCustomer ? '<span class="badge grey">Закрыт</span>' : ''}${r.is_favorite !== undefined && showCustomer && !r.is_mine ? favBtn('request', r.id, r.is_favorite) : ''}</span></div>
     <div class="title">${esc(r.title)}</div>
     <div class="req-facts">${reqFacts(r)}</div>
     <div class="row between req-bottom">
@@ -844,6 +842,9 @@ const growAll = (root) => root.querySelectorAll('textarea').forEach(grow);
 document.addEventListener('input', (e) => e.target.matches?.('textarea') && grow(e.target));
 // Стрелка «дальше» в строках выбора: та же, что в меню профиля
 const CHEV = '<i class="chev-r"></i>';
+// Свои запросы в ленте не показываются, они открываются этой кнопкой рядом с фильтрами.
+// Точка, пока есть отклики, которые автор ещё не видел
+const myRequestsIcon = () => `<button class="icon-btn" data-href="my-requests" aria-label="Мои запросы">${ICON.myreq}${state.me?.stats?.requests_new ? '<span class="dot"></span>' : ''}</button>`;
 const filterIcon = (active) => `<button class="icon-btn" data-filters aria-label="Фильтры"><svg viewBox="0 0 24 24"><path d="M4 6h16M7 12h10M10 18h4"/></svg>${active ? '<span class="dot"></span>' : ''}</button>`;
 
 // Шторка фильтров: поля задаются списком, общий код для запросов и исполнителей не нужен
@@ -880,11 +881,13 @@ async function renderRequests(_, alive) {
   const chipsFor = ['my_subjects', 'university', 'subject', 'category', 'work_type'].filter((k) => f[k]);
   const chipText = (k) => (k === 'my_subjects' ? 'Мои предметы' : k === 'category' ? catLabel(f[k]) : f[k]);
   $app.innerHTML = `
-    <div class="search"><input type="search" placeholder="Поиск по запросам" value="${esc(state.reqQuery)}" data-q />${filterIcon(chipsFor.length)}</div>
-    ${chipsFor.length ? `<div class="chips scroll" style="margin-bottom:12px">${chipsFor.map((k) => `<button class="chip on" data-clear="${k}">${esc(chipText(k))} ✕</button>`).join('')}</div>` : ''}
+    <div class="list-head">
+    <div class="search"><input type="search" placeholder="Поиск по запросам" value="${esc(state.reqQuery)}" data-q />${filterIcon(chipsFor.length)}${myRequestsIcon()}</div>
+    ${chipsFor.length ? `<div class="chips scroll">${chipsFor.map((k) => `<button class="chip on" data-clear="${k}">${esc(chipText(k))} ✕</button>`).join('')}</div>` : ''}</div>
     <div data-list class="list-gap">${skeleton()}</div>
     <button class="btn fab" data-new><span class="plus">${ICON.plus}</span>Новый запрос</button>`;
   $app.querySelector('[data-new]').addEventListener('click', () => go('request/new'));
+  bindHrefs($app.querySelector('.search'));
   $app.querySelectorAll('[data-clear]').forEach((b) => b.addEventListener('click', () => ((f[b.dataset.clear] = ''), router())));
   let t;
   $app.querySelector('[data-q]').addEventListener('input', (e) => {
@@ -911,24 +914,22 @@ async function renderRequests(_, alive) {
 
   async function load() {
     const qs = new URLSearchParams(Object.entries({ scope: 'feed', ...f, q: state.reqQuery }).filter(([, v]) => v));
-    const { items, pinned = [] } = await api('/api/requests?' + qs);
+    const { items } = await api('/api/requests?' + qs);
     if (!alive()) return;
     const list = $app.querySelector('[data-list]');
-    // Свои открытые запросы закреплены наверху и с чужими не смешиваются. Пока идёт поиск, они мешают, прячем
-    const top = state.reqQuery ? [] : pinned;
-    const head = top.map((r) => requestCard(r, { pinned: true })).join('');
-    if (items.length) list.innerHTML = head + items.map((r) => requestCard(r)).join('');
+    // Своих запросов в ленте нет: они открываются кнопкой рядом с фильтрами
+    if (items.length) list.innerHTML = items.map((r) => requestCard(r)).join('');
     else if (state.reqQuery || chipsFor.length) {
       // чаще всего мешают фильтры по своему вузу и своим предметам, которые стоят с первого входа
       const onlyDefault = !state.reqQuery && chipsFor.every((k) => k === 'university' || k === 'my_subjects');
       const mineOn = chipsFor.includes('my_subjects');
       const uniOn = chipsFor.includes('university');
       const where = [mineOn ? 'по твоим предметам' : '', uniOn ? `из «${esc(f.university)}»` : ''].filter(Boolean).join(' ');
-      list.innerHTML = head + emptyState({
-        icon: 'inbox', center: !top.length,
+      list.innerHTML = emptyState({
+        icon: 'inbox', center: true,
         title: !onlyDefault ? 'Ничего не нашлось' : mineOn ? 'По твоим предметам пока тихо' : 'В твоём вузе пока тихо',
         text: onlyDefault
-          ? `${top.length ? 'Других открытых' : 'Открытых'} запросов ${where} сейчас нет.${me.executor?.notify_new && mineOn ? ' Бот напишет, как только появится подходящий.' : ''}`
+          ? `Открытых запросов ${where} сейчас нет.${me.executor?.notify_new && mineOn ? ' Бот напишет, как только появится подходящий.' : ''}`
           : 'Попробуй убрать часть фильтров или изменить поиск.',
         actions: [`<button class="btn small" data-reset-all>${onlyDefault ? 'Показать все запросы' : 'Сбросить фильтры'}</button>`],
       });
@@ -938,9 +939,9 @@ async function renderRequests(_, alive) {
         router();
       });
     } else {
-      list.innerHTML = head + emptyState({
-        icon: 'inbox', center: !top.length,
-        title: top.length ? 'Других открытых запросов пока нет' : 'Открытых запросов пока нет',
+      list.innerHTML = emptyState({
+        icon: 'inbox', center: true,
+        title: 'Открытых запросов пока нет',
         text: me.executor ? 'Бот напишет, когда появится запрос по твоим предметам.' : 'Заполни анкету исполнителя, и бот напишет, когда появится запрос по твоим предметам.',
         actions: me.executor ? [] : ['<button class="btn small" data-href="executor/edit">Заполнить анкету</button>'],
       });
@@ -999,11 +1000,11 @@ async function renderMy(_, alive) {
   bindHrefs(list);
 }
 
-// «История запросов» из профиля: все свои запросы, открытые сверху. В ленте закреплены только открытые
+// «Мои запросы»: кнопка рядом с фильтрами ленты и пункт в профиле. Все свои запросы, открытые сверху
 async function renderMyRequests(_, alive) {
   const { items } = await api('/api/requests?scope=mine');
   if (!alive()) return;
-  $app.innerHTML = `<h1>История запросов</h1>${
+  $app.innerHTML = `<h1>Мои запросы</h1>${
     items.length
       ? `<div class="list-gap">${items.map((r) => requestCard(r, { showCustomer: false })).join('')}</div>`
       : emptyState({ icon: 'pencil', color: 'var(--c-lime)', center: true, title: 'Запросов пока нет', text: 'Опиши задачу во вкладке «Запросы», и студенты откликнутся. Это бесплатно.', actions: ['<button class="btn small" data-href="request/new">Создать запрос</button>'] })
@@ -1203,19 +1204,19 @@ async function renderRequest([, id], alive) {
 }
 
 // Карточка исполнителя: имя на всю ширину, лига и рейтинг строкой ниже, цена и «Написать» внизу.
-// pinned: своя анкета, закреплённая наверху каталога. Вместо сердечка скрепка, скрытую видно по пометке
-const executorCard = (x, { pinned = false } = {}) => {
+// Своя анкета стоит в общем списке на своём месте, с пометкой «это ты» и без сердечка
+const executorCard = (x) => {
   const ex = x.executor;
   const mine = x.user.id === state.me.user.id;
   const subj = ex.subjects.slice(0, 5).map((s) => `<span class="chip">${esc(s)}</span>`).join('') + (ex.subjects.length > 5 ? `<span class="chip">+${ex.subjects.length - 5}</span>` : '');
   return `
-  <div class="card tap ex-card${pinned ? ' pinned' : ''}" data-href="user/${x.user.id}">
+  <div class="card tap ex-card" data-href="user/${x.user.id}">
     <div class="ex-head">${listAvatar(x.user, x.league)}
       <div class="grow">
         <div class="ex-name">${esc(x.user.name)}${mine ? '<span class="me">это ты</span>' : ''}</div>
         <div class="ex-meta">${ex.is_hidden ? '<span class="badge grey">скрыта</span>' : ''}${ex.is_bumped ? `<span class="badge top">${ICON.flame}Топ</span>` : ''}${leagueTag(x.league)}${ratingLine(x.rating, '')}</div>
       </div>
-      ${pinned ? PIN : x.is_favorite !== undefined ? favBtn('executor', x.user.id, x.is_favorite) : ''}
+      ${!mine && x.is_favorite !== undefined ? favBtn('executor', x.user.id, x.is_favorite) : ''}
     </div>
     <div class="ex-uni">${ICON.uni}<span class="ellipsis">${esc(ex.university)}</span></div>
     <div class="chips">${subj}</div>
@@ -1232,9 +1233,10 @@ async function renderExecutors(_, alive) {
   const f = state.execFilters;
   const active = ['university', 'subject', 'work_type', 'min_rating'].filter((k) => f[k]).length;
   $app.innerHTML = `
+    <div class="list-head">
     <div class="search"><input type="search" placeholder="Поиск по имени, предмету" value="${esc(state.execQuery)}" data-q />
     <button class="icon-btn" data-filters><svg viewBox="0 0 24 24"><path d="M4 6h16M7 12h10M10 18h4"/></svg>${active ? '<span class="dot"></span>' : ''}</button></div>
-    ${active ? `<div class="chips scroll" style="margin-bottom:12px">${['university', 'subject', 'work_type'].filter((k) => f[k]).map((k) => `<button class="chip on" data-clear="${k}">${esc(f[k])} ✕</button>`).join('')}${f.min_rating ? '<button class="chip on" data-clear="min_rating">★ 4+ ✕</button>' : ''}</div>` : ''}
+    ${active ? `<div class="chips scroll">${['university', 'subject', 'work_type'].filter((k) => f[k]).map((k) => `<button class="chip on" data-clear="${k}">${esc(f[k])} ✕</button>`).join('')}${f.min_rating ? '<button class="chip on" data-clear="min_rating">★ 4+ ✕</button>' : ''}</div>` : ''}</div>
     <div data-list class="list-gap">${skeleton()}</div>`;
   let t;
   $app.querySelector('[data-q]').addEventListener('input', (e) => {
@@ -1286,16 +1288,14 @@ async function renderExecutors(_, alive) {
 
   async function load() {
     const qs = new URLSearchParams(Object.entries({ ...f, q: state.execQuery }).filter(([, v]) => v));
-    const { items, pinned } = await api('/api/executors?' + qs);
+    const { items } = await api('/api/executors?' + qs);
     if (!alive()) return;
     const list = $app.querySelector('[data-list]');
-    // Своя анкета закреплена наверху, чтобы всегда была под рукой, даже скрытая. Пока идёт поиск, прячем
-    const head = pinned && !state.execQuery ? executorCard(pinned, { pinned: true }) : '';
     if (!items.length) {
       const filtered = active || state.execQuery;
-      list.innerHTML = head + emptyState({
-        icon: 'search', color: 'var(--c-sky)', center: !head,
-        title: filtered ? 'Никого не нашлось' : head ? 'Других исполнителей пока нет' : 'Исполнителей пока нет',
+      list.innerHTML = emptyState({
+        icon: 'search', color: 'var(--c-sky)', center: true,
+        title: filtered ? 'Никого не нашлось' : 'Исполнителей пока нет',
         text: filtered ? 'Попробуй убрать часть фильтров или оставь запрос: исполнители откликнутся сами.' : 'Оставь запрос, и студенты, которые разбираются в предмете, откликнутся сами.',
         actions: [
           '<button class="btn small" data-href="request/new">Оставить запрос</button>',
@@ -1307,7 +1307,7 @@ async function renderExecutors(_, alive) {
         state.execQuery = '';
         router();
       });
-    } else list.innerHTML = head + items.map((x) => executorCard(x)).join('');
+    } else list.innerHTML = items.map((x) => executorCard(x)).join('');
     list.querySelectorAll('[data-contact]').forEach((b) => b.addEventListener('click', () => contact(Number(b.dataset.contact))));
     bindHrefs(list);
   }
@@ -1602,7 +1602,7 @@ async function renderProfile(_, alive) {
     ${affBlock}
     <h2>Ещё</h2>
     <div class="menu">
-      <button class="chev" data-href="my-requests"><span class="grow">История запросов</span>${menuNew(me.stats.requests_new)}</button>
+      <button class="chev" data-href="my-requests"><span class="grow">Мои запросы</span>${menuNew(me.stats.requests_new)}</button>
       ${ex || me.stats.inbox ? `<button class="chev" data-href="contacts"><span class="grow">Кто мне написал</span>${menuNew(me.stats.inbox_new)}</button>` : ''}
       <button class="chev" data-href="favorites">Избранное</button>
       <button class="chev" data-href="user/${u.id}">Как меня видят другие</button>
