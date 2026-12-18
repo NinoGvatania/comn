@@ -1468,6 +1468,11 @@ test('админка: вход по ссылке из /admin, доступ то�
     assert.equal((await adm('GET', '/users?q=@test')).data.total, 0);
     assert.equal((await adm('GET', '/users?q=Маша')).data.items[0].id, 10);
     assert.equal((await adm('GET', '/users?filter=executors')).data.items[0].id, 20);
+    // Несколько вузов: в списке «МГУ +1», в карточке полный список, в сводке считается каждый вуз
+    await exec('PUT', '/api/executor', { universities: ['МГУ', 'МФТИ'], subjects: ['Физика'] });
+    assert.equal((await adm('GET', '/users?filter=executors')).data.items[0].university, 'МГУ +1');
+    assert.deepEqual((await adm('GET', '/users/20')).data.executor.universities, ['МГУ', 'МФТИ']);
+    assert.deepEqual((await adm('GET', '/stats')).data.universities.map((x) => x.name).sort(), ['МГУ', 'МФТИ']);
     const card = (await adm('GET', '/users/10')).data;
     assert.equal(card.complaints_about.length, 1);
     assert.equal(card.support[0].text, 'Верните звёзды');

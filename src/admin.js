@@ -459,7 +459,7 @@ export function createAdmin({ db, bot, config, getUser, photoOf = () => null, lo
     const order = query.sort === 'seen' ? 'u.last_seen_at DESC' : 'u.created_at DESC';
     const sql = `FROM users u LEFT JOIN executor_profiles p ON p.user_id = u.id ${where.length ? 'WHERE ' + where.join(' AND ') : ''}`;
     const total = q(`SELECT COUNT(*) c ${sql}`).get(...args).c;
-    const rows = q(`SELECT u.*, p.user_id IS NOT NULL AS is_executor, p.university AS exec_university,
+    const rows = q(`SELECT u.*, p.user_id IS NOT NULL AS is_executor, p.university AS exec_university, p.universities AS exec_universities,
         (SELECT COUNT(*) FROM requests r WHERE r.customer_id = u.id) AS requests,
         (SELECT COUNT(*) FROM complaints c WHERE c.target_id = u.id) AS complaints
       ${sql} ORDER BY ${order} LIMIT ? OFFSET ?`).all(...args, limit, offset);
@@ -467,7 +467,11 @@ export function createAdmin({ db, bot, config, getUser, photoOf = () => null, lo
       total,
       items: rows.map((u) => ({
         ...person(u),
-        university: u.exec_university || u.university || '',
+        // Несколько вузов в анкете: «НИУ ВШЭ +1»
+        university: (() => {
+          const l = JSON.parse(u.exec_universities || '[]');
+          return l.length ? l[0] + (l.length > 1 ? ` +${l.length - 1}` : '') : u.exec_university || u.university || '';
+        })(),
         is_executor: !!u.is_executor,
         requests: u.requests,
         complaints: u.complaints,
@@ -514,6 +518,7 @@ export function createAdmin({ db, bot, config, getUser, photoOf = () => null, lo
       executor: p
         ? {
             university: parse(p.universities).join(', ') || p.university,
+            universities: parse(p.universities).length ? parse(p.universities) : [p.university].filter(Boolean),
             subjects: parse(p.subjects),
             work_types: parse(p.work_types),
             about: p.about,
