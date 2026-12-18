@@ -848,24 +848,33 @@ const myRequestsIcon = () => `<button class="icon-btn" data-href="my-requests" a
 const filterIcon = (active) => `<button class="icon-btn" data-filters aria-label="Фильтры"><svg viewBox="0 0 24 24"><path d="M4 6h16M7 12h10M10 18h4"/></svg>${active ? '<span class="dot"></span>' : ''}</button>`;
 
 // Шторка фильтров: поля задаются списком, общий код для запросов и исполнителей не нужен
-function filterSheet({ fields, draft, extra = () => '', onExtra, onApply, onReset }) {
+// multi: значение поля — список через «|», выбирать можно несколько. top: блок над полями (быстрые фильтры)
+const splitMulti = (v) => String(v || '').split('|').filter(Boolean);
+function filterSheet({ fields, draft, top = () => '', extra = () => '', onExtra, onApply, onReset }) {
   const d = { ...draft };
+  const shown = (x) => (x.multi ? splitMulti(d[x.key]).join(', ') : x.label ? x.label(d[x.key]) : d[x.key]);
   const draw = (s) => {
-    s.innerHTML = fields.map((x) => `<label class="field"><span>${x.title}</span><button class="picker" data-p="${x.key}"><span class="val ${d[x.key] ? '' : 'ph'}">${esc(d[x.key] ? (x.label ? x.label(d[x.key]) : d[x.key]) : x.any)}</span>${CHEV}</button></label>`).join('') +
+    s.innerHTML = top(d) + fields.map((x) => `<label class="field"><span>${x.title}</span><button class="picker" data-p="${x.key}"><span class="val ${d[x.key] ? '' : 'ph'}">${esc(d[x.key] ? shown(x) : x.any)}</span>${CHEV}</button></label>`).join('') +
       extra(d) +
       `<div class="row" style="margin-top:14px"><button class="btn soft grow" data-reset>Сбросить</button><button class="btn grow" data-apply>Применить</button></div>`;
     s.querySelectorAll('[data-p]').forEach((b) =>
       b.addEventListener('click', (e) => {
         e.preventDefault();
         const x = fields.find((ff) => ff.key === b.dataset.p);
+        if (x.multi) {
+          return pickFrom({
+            title: x.title, options: x.options, multi: true, selected: splitMulti(d[x.key]), allowCustom: false, allowNone: true,
+            onDone: (v) => ((d[x.key] = (Array.isArray(v) ? v : v ? [v] : []).join('|')), x.onChange?.(d), reopen()),
+          });
+        }
         pickFrom({
           title: x.title, options: x.options.map((o) => (x.label ? x.label(o) : o)),
           selected: d[x.key] ? (x.label ? x.label(d[x.key]) : d[x.key]) : '', allowCustom: false, allowNone: true,
-          onDone: (v) => ((d[x.key] = x.unlabel ? x.unlabel(v) : v), reopen()),
+          onDone: (v) => ((d[x.key] = x.unlabel ? x.unlabel(v) : v), x.onChange?.(d), reopen()),
         });
       }),
     );
-    onExtra?.(s, d);
+    onExtra?.(s, d, () => draw(s));
     s.querySelector('[data-reset]').addEventListener('click', () => (closeSheet(), onReset()));
     s.querySelector('[data-apply]').addEventListener('click', () => (closeSheet(), onApply(d)));
   };
@@ -879,16 +888,23 @@ async function renderRequests(_, alive) {
   const cats = me.catalog.categories;
   const catLabel = (id) => cats.find((c) => c.id === id)?.title || id;
   const chipsFor = ['my_subjects', 'university', 'subject', 'category', 'work_type'].filter((k) => f[k]);
-  const chipText = (k) => (k === 'my_subjects' ? 'Мои предметы' : k === 'category' ? catLabel(f[k]) : f[k]);
+  const myUni = me.user.university;
+  const hasMine = !!me.executor?.subjects.length;
+  // Вузов в фильтре может быть несколько: у каждого своя плашка с крестиком
+  const chipList = chipsFor.flatMap((k) => (k === 'university' ? splitMulti(f.university).map((v) => ({ k, v, text: v })) : [{ k, text: k === 'my_subjects' ? 'Мои предметы' : k === 'category' ? catLabel(f[k]) : f[k] }]));
   $app.innerHTML = `
     <div class="list-head">
     <div class="search"><input type="search" placeholder="Поиск по запросам" value="${esc(state.reqQuery)}" data-q />${filterIcon(chipsFor.length)}${myRequestsIcon()}</div>
-    ${chipsFor.length ? `<div class="chips scroll">${chipsFor.map((k) => `<button class="chip on" data-clear="${k}">${esc(chipText(k))} ✕</button>`).join('')}</div>` : ''}</div>
+    ${chipList.length ? `<div class="chips scroll">${chipList.map((c) => `<button class="chip on" data-clear="${c.k}"${c.v ? ` data-v="${esc(c.v)}"` : ''}>${esc(c.text)} ✕</button>`).join('')}</div>` : ''}</div>
     <div data-list class="list-gap">${skeleton()}</div>
     <button class="btn fab" data-new><span class="plus">${ICON.plus}</span>Новый запрос</button>`;
   $app.querySelector('[data-new]').addEventListener('click', () => go('request/new'));
   bindHrefs($app.querySelector('.search'));
-  $app.querySelectorAll('[data-clear]').forEach((b) => b.addEventListener('click', () => ((f[b.dataset.clear] = ''), router())));
+  $app.querySelectorAll('[data-clear]').forEach((b) => b.addEventListener('click', () => {
+    const k = b.dataset.clear;
+    f[k] = b.dataset.v ? splitMulti(f[k]).filter((x) => x !== b.dataset.v).join('|') : '';
+    router();
+  }));
   let t;
   $app.querySelector('[data-q]').addEventListener('input', (e) => {
     clearTimeout(t);
@@ -897,13 +913,27 @@ async function renderRequests(_, alive) {
   $app.querySelector('[data-filters]').addEventListener('click', () =>
     filterSheet({
       draft: f,
+      // Быстрые фильтры: «Мои предметы» из анкеты и свой вуз. Сняли случайно, здесь включаются обратно одним нажатием
+      top: (d) => (hasMine || myUni) ? `<div class="field"><span>Быстрые фильтры</span><div class="chips quick">${
+        hasMine ? `<button class="chip${d.my_subjects ? ' on' : ''}" data-quick="mine">${d.my_subjects ? '✓ ' : ''}Мои предметы</button>` : ''}${
+        myUni ? `<button class="chip${splitMulti(d.university).includes(myUni) ? ' on' : ''}" data-quick="uni">${splitMulti(d.university).includes(myUni) ? '✓ ' : ''}Мой вуз · ${esc(myUni)}</button>` : ''}</div></div>` : '',
+      onExtra: (s, d, redraw) => s.querySelectorAll('[data-quick]').forEach((b) => b.addEventListener('click', () => {
+        haptic('soft');
+        if (b.dataset.quick === 'mine') {
+          d.my_subjects = d.my_subjects ? '' : '1';
+          if (d.my_subjects) d.subject = '';
+        } else {
+          const list = splitMulti(d.university);
+          d.university = (list.includes(myUni) ? list.filter((x) => x !== myUni) : [myUni, ...list]).join('|');
+        }
+        redraw();
+      })),
       fields: [
-        { key: 'university', title: 'Вуз', any: 'Все вузы', options: me.catalog.universities },
-        { key: 'subject', title: 'Предмет', any: 'Все предметы', options: me.catalog.subjects },
+        { key: 'university', title: 'Вузы', any: 'Все вузы', options: me.catalog.universities, multi: true },
+        { key: 'subject', title: 'Предмет', any: 'Все предметы', options: me.catalog.subjects, onChange: (d) => d.subject && (d.my_subjects = '') },
         { key: 'category', title: 'Категория', any: 'Все категории', options: cats.map((c) => c.id), label: catLabel, unlabel: (v) => cats.find((c) => c.title === v)?.id || '' },
         { key: 'work_type', title: 'Тип работы', any: 'Все типы', options: me.catalog.work_types },
       ],
-      // Выбрал конкретный предмет: «Мои предметы» больше не нужны, иначе чужой предмет ничего не найдёт
       onApply: (d) => (Object.assign(f, d, d.subject ? { my_subjects: '' } : {}), router()),
       onReset: () => {
         for (const k of Object.keys(f)) f[k] = '';
@@ -924,7 +954,7 @@ async function renderRequests(_, alive) {
       const onlyDefault = !state.reqQuery && chipsFor.every((k) => k === 'university' || k === 'my_subjects');
       const mineOn = chipsFor.includes('my_subjects');
       const uniOn = chipsFor.includes('university');
-      const where = [mineOn ? 'по твоим предметам' : '', uniOn ? `из «${esc(f.university)}»` : ''].filter(Boolean).join(' ');
+      const where = [mineOn ? 'по твоим предметам' : '', uniOn ? `из ${splitMulti(f.university).map((x) => `«${esc(x)}»`).join(', ')}` : ''].filter(Boolean).join(' ');
       list.innerHTML = emptyState({
         icon: 'inbox', center: true,
         title: !onlyDefault ? 'Ничего не нашлось' : mineOn ? 'По твоим предметам пока тихо' : 'В твоём вузе пока тихо',
