@@ -913,7 +913,7 @@ const emptyState = ({ icon, color, title = '', text = '', actions = [], center =
 const LAUNCH = {
   executors: {
     hide: 'launchHidden',
-    title: 'Собираем первых исполнителей',
+    title: 'Ищем первых наставников',
     text: 'Заполни анкету и стань первым в своём вузе или позови однокурсников, которые хорошо знают свои предметы.',
     main: () => (state.me.executor ? '' : '<button class="btn small" data-href="executor/edit">Стать исполнителем</button>'),
     invite: 'Позвать друзей',
