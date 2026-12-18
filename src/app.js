@@ -330,8 +330,18 @@ export function createApp({ db, bot, config, log = console }) {
     can_open_chat: !!chatUrl(u),
   };
 
+  // Вузы анкеты: первый основной. Старые строки без списка: один их вуз
+  const unisOf = (p) => {
+    let list = [];
+    try { list = JSON.parse(p.universities || '[]'); } catch {}
+    return list.length ? list : p.university ? [p.university] : [];
+  };
+  // Условие «в анкете есть этот вуз» для SQL
+  const HAS_UNI = 'EXISTS (SELECT 1 FROM json_each(p.universities) WHERE value = ?)';
+
   const executorRow = (p, t = now()) => p && {
     university: p.university,
+    universities: unisOf(p),
     subjects: JSON.parse(p.subjects),
     work_types: JSON.parse(p.work_types),
     about: p.about,
@@ -534,11 +544,12 @@ export function createApp({ db, bot, config, log = console }) {
   };
 
   // Платформа только запускается: в приложении плашка «собираем первых авторов» и вход в общий чат.
-  // uni_executors: сколько анкет уже есть в вузе человека, чтобы при нуле сказать «стань первым»
+  // uni_executors: сколько анкет уже есть в вузе человека, чтобы при нуле сказать «стань первым».
+  // Считаем как каталог: скрытые анкеты и забаненных не считаем, иначе плашка обещает авторов, которых не видно
   const launchInfo = (user, ex) => {
     const uni = ex?.university || user.university || '';
     const uniExecutors = uni
-      ? q('SELECT COUNT(*) AS c FROM executor_profiles p JOIN users u ON u.id = p.user_id WHERE p.university = ? AND u.is_banned = 0 AND p.user_id != ?').get(uni, user.id).c
+      ? q(`SELECT COUNT(*) AS c FROM executor_profiles p JOIN users u ON u.id = p.user_id WHERE ${HAS_UNI} AND u.is_banned = 0 AND p.is_hidden = 0 AND p.user_id != ?`).get(uni, user.id).c
       : null;
     // Ссылка «Позвать друзей»: на бота с меткой friend, в админке такие новички видны отдельным источником
     const inviteUrl = config.botUsername ? `https://t.me/${config.botUsername}?start=friend` : '';
@@ -573,7 +584,12 @@ export function createApp({ db, bot, config, log = console }) {
 
   // Создать или обновить анкету исполнителя
   route('PUT', '/api/executor', ({ user, body }) => {
-    const university = str(body.university, 120, 'Вуз', { required: true });
+    // Вузов может быть несколько; старые клиенты присылают один university
+    const rawUnis = Array.isArray(body.universities) ? body.universities : [body.university];
+    const universities = [...new Set(rawUnis.map((x) => str(x, 120, 'Вуз')).filter(Boolean))];
+    if (universities.length > 5) throw bad('Вузов в анкете не больше 5');
+    if (!universities.length) throw bad('Выбери хотя бы один вуз');
+    const university = universities[0];
     const subjects = strList(body.subjects, 15, 'Предметы');
     if (!subjects.length) throw bad('Выбери хотя бы один предмет');
     const workTypes = strList(body.work_types, 15, 'Типы работ');
@@ -583,13 +599,13 @@ export function createApp({ db, bot, config, log = console }) {
     const t = now();
     const ex = getExecutor(user.id);
     if (!ex) {
-      q(`INSERT INTO executor_profiles (user_id, university, subjects, work_types, about, price_from, notify_new, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
-        user.id, university, JSON.stringify(subjects), JSON.stringify(workTypes), about, priceFrom, notifyNew, t, t,
+      q(`INSERT INTO executor_profiles (user_id, university, universities, subjects, work_types, about, price_from, notify_new, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
+        user.id, university, JSON.stringify(universities), JSON.stringify(subjects), JSON.stringify(workTypes), about, priceFrom, notifyNew, t, t,
       );
     } else {
-      q(`UPDATE executor_profiles SET university=?, subjects=?, work_types=?, about=?, price_from=?, notify_new=?, updated_at=? WHERE user_id=?`).run(
-        university, JSON.stringify(subjects), JSON.stringify(workTypes), about, priceFrom, notifyNew, t, user.id,
+      q(`UPDATE executor_profiles SET university=?, universities=?, subjects=?, work_types=?, about=?, price_from=?, notify_new=?, updated_at=? WHERE user_id=?`).run(
+        university, JSON.stringify(universities), JSON.stringify(subjects), JSON.stringify(workTypes), about, priceFrom, notifyNew, t, user.id,
       );
     }
     if (!user.university) q('UPDATE users SET university = ? WHERE id = ?').run(university, user.id);
@@ -616,7 +632,7 @@ export function createApp({ db, bot, config, log = console }) {
     const t = now();
     const where = ['u.is_banned = 0', 'p.is_hidden = 0'];
     const args = [];
-    if (query.university) (where.push('p.university = ?'), args.push(query.university));
+    if (query.university) (where.push(HAS_UNI), args.push(query.university));
     if (query.subject) (where.push('EXISTS (SELECT 1 FROM json_each(p.subjects) WHERE value = ?)'), args.push(query.subject));
     if (query.work_type) (where.push('EXISTS (SELECT 1 FROM json_each(p.work_types) WHERE value = ?)'), args.push(query.work_type));
     if (query.q) {
@@ -639,7 +655,7 @@ export function createApp({ db, bot, config, log = console }) {
     });
     const rows = q(`${SELECT}
       WHERE ${where.join(' AND ')}
-      ORDER BY (CASE WHEN p.bumped_until > ${t} THEN p.bump_stars ELSE 0 END) DESC, (p.bumped_until > ${t}) DESC, ${query.university ? '' : `(p.university = ${user.university ? '?' : "''"}) DESC,`}
+      ORDER BY (CASE WHEN p.bumped_until > ${t} THEN p.bump_stars ELSE 0 END) DESC, (p.bumped_until > ${t}) DESC, ${query.university ? '' : `(${user.university ? HAS_UNI : "''"}) DESC,`}
         COALESCE(avg_rating, 0) DESC, reviews_count DESC, p.updated_at DESC
       LIMIT 100`).all(...args, ...(query.university || !user.university ? [] : [user.university]));
     return { items: rows.filter((r) => !minRating || (r.avg_rating || 0) >= minRating).map(card) };
@@ -818,7 +834,7 @@ export function createApp({ db, bot, config, log = console }) {
     const targets = q(`SELECT p.user_id FROM executor_profiles p JOIN users u ON u.id = p.user_id
        WHERE p.notify_new = 1 AND p.is_hidden = 0 AND u.is_banned = 0 AND p.user_id != ?
          AND EXISTS (SELECT 1 FROM json_each(p.subjects) WHERE value = ?)
-         AND (? = '' OR p.university = ?)
+         AND (? = '' OR ${HAS_UNI})
        ORDER BY (CASE WHEN p.bumped_until > CAST(strftime('%s','now') AS INTEGER) THEN p.bump_stars ELSE 0 END) DESC, p.bumped_until DESC LIMIT 50`).all(user.id, subject, university, university);
     const terms = [budget ? `Бюджет: до ${money(budget)} ₽` : 'Цена договорная', deadline ? `срок: ${escapeHtml(cleanDeadline(deadline))}` : ''].filter(Boolean).join(' · ');
     const text = `🆕 <b>Новый запрос по твоему предмету</b>\n\n<b>${escapeHtml(title)}</b>\n${[subject, workType, university].filter(Boolean).map(escapeHtml).join(' · ')}\n${terms}${quote(description, 220)}`;
