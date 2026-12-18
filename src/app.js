@@ -708,9 +708,24 @@ export function createApp({ db, bot, config, log = console }) {
     if (query.scope === 'mine') {
       return { items: q(`${REQ_SELECT} WHERE rq.customer_id = ? ORDER BY rq.status = 'open' DESC, rq.created_at DESC LIMIT 100`).all(user.id).map((r) => withNew(r, withFav(r))) };
     }
+    // «Отклики» → «Мне откликнулись»: все мои запросы, и с откликами, и без. Наверху тот, на который откликнулись последним;
+    // запрос без откликов стоит по времени публикации. Отклики заблокированных не двигают запрос вверх
+    if (query.scope === 'inbox') {
+      return {
+        items: q(`SELECT * FROM (${REQ_SELECT.replace(' FROM requests rq', `,
+            (SELECT MAX(r.created_at) FROM responses r JOIN users a ON a.id = r.executor_id
+              WHERE r.request_id = rq.id AND a.is_banned = 0) AS last_response_at
+          FROM requests rq`)} WHERE rq.customer_id = ?) ORDER BY COALESCE(last_response_at, created_at) DESC, id DESC LIMIT 100`)
+          .all(user.id)
+          .map((r) => ({ ...withNew(r, withFav(r)), last_response_at: r.last_response_at || null })),
+      };
+    }
+    // «Мои» → «Мои отклики»: запросы, на которые я откликнулся, по времени моего отклика, свежие сверху
     if (query.scope === 'responded') {
       return {
-        items: q(`${REQ_SELECT} JOIN responses me ON me.request_id = rq.id AND me.executor_id = ? ORDER BY me.created_at DESC LIMIT 100`).all(user.id).map(withFav),
+        items: q(`${REQ_SELECT.replace(' FROM requests rq', ', me.created_at AS my_response_at FROM requests rq')} JOIN responses me ON me.request_id = rq.id AND me.executor_id = ? ORDER BY me.created_at DESC, me.id DESC LIMIT 100`)
+          .all(user.id)
+          .map((r) => ({ ...withFav(r), my_response_at: r.my_response_at })),
       };
     }
     // Своих запросов в ленте нет совсем: они открываются отдельной кнопкой рядом с фильтрами (scope=mine)
@@ -743,7 +758,7 @@ export function createApp({ db, bot, config, log = console }) {
     return { items: rows.map((r) => ({ ...withFav(r), i_responded: mineResp.has(r.id) })) };
   });
 
-  // «Мои» → отклики на мои запросы: свежие сверху. Новый, пока автор не открыл запрос; от заблокированных не показываем
+  // «Отклики» → отклики на мои запросы: свежие сверху. Новый, пока автор не открыл запрос; от заблокированных не показываем
   route('GET', '/api/responses/incoming', ({ user }) => ({
     items: q(`SELECT r.id, r.message, r.price, r.created_at, r.updated_at, r.executor_id,
           rq.id AS rid, rq.title, rq.subject, rq.status, rq.responses_seen_id, rq.chosen_executor_id,
