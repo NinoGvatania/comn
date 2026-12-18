@@ -652,3 +652,7 @@ html.typing .tabbar, html.typing .fab { display: none; }
 
 /* Быстрые фильтры ленты: «Мои предметы» и «Мой вуз» в шторке фильтров */
 .chips.quick { margin-top: 8px; margin-bottom: 6px; }
+/* Плашка фильтра в ленте: нажатие открывает фильтр, крестик снимает его */
+.chip.fchip { display: inline-flex; align-items: center; padding: 0; }
+.chip.fchip button { border: 0; background: transparent; color: inherit; font: inherit; cursor: pointer; padding: 8px 4px 8px 13px; }
+.chip.fchip button.x { padding: 8px 12px 8px 6px; opacity: .75; }

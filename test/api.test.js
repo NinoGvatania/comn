@@ -144,6 +144,8 @@ test('полный сценарий: запрос → отклик → конт�
     assert.ok(r.data.items.length >= 2 && r.data.items.every((x) => x.subject === 'Математический анализ'), 'только мои предметы');
     r = await exec('GET', '/api/requests?scope=feed&university=' + encodeURIComponent('МФТИ|НИУ ВШЭ'));
     assert.ok(r.data.items.length >= 2 && r.data.items.every((x) => ['МФТИ', 'НИУ ВШЭ'].includes(x.university)), 'несколько вузов сразу');
+    r = await exec2('GET', '/api/requests?scope=feed&subject=' + encodeURIComponent('Физика|Математический анализ'));
+    assert.deepEqual([...new Set(r.data.items.map((x) => x.subject))].sort(), ['Математический анализ', 'Физика'], 'несколько предметов сразу');
     r = await exec('GET', '/api/requests?scope=feed&university=' + encodeURIComponent('МФТИ'));
     assert.equal(r.data.items.length, 0, 'в МФТИ запросов нет');
     r = await exec2('GET', '/api/requests?scope=feed&my_subjects=1');
