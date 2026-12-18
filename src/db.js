@@ -21,7 +21,7 @@ export function openDb(file) {
       last_seen_at INTEGER NOT NULL
     );
 
-    -- Анкета исполнителя. Размещение бесплатное: видна в каталоге сразу.
+    -- Анкета наставника. Размещение бесплатное: видна в каталоге сразу.
     -- published_until и trial_used остались от платного размещения и больше не используются.
     CREATE TABLE IF NOT EXISTS executor_profiles (
       user_id INTEGER PRIMARY KEY REFERENCES users(id),
@@ -58,7 +58,7 @@ export function openDb(file) {
     );
     CREATE INDEX IF NOT EXISTS requests_status ON requests(status, created_at);
 
-    -- Отклик исполнителя на запрос
+    -- Отклик наставника на запрос
     CREATE TABLE IF NOT EXISTS responses (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       request_id INTEGER NOT NULL REFERENCES requests(id),
@@ -76,7 +76,7 @@ export function openDb(file) {
       to_user INTEGER NOT NULL REFERENCES users(id),
       request_id INTEGER REFERENCES requests(id),
       review_asked INTEGER NOT NULL DEFAULT 0,
-      role TEXT NOT NULL DEFAULT 'executor', -- кому писали: исполнителю (executor) или заказчику (customer)
+      role TEXT NOT NULL DEFAULT 'executor', -- кому писали: наставнику (executor) или заказчику (customer)
       created_at INTEGER NOT NULL
     );
     CREATE INDEX IF NOT EXISTS contacts_pair ON contacts(from_user, to_user);
@@ -114,7 +114,7 @@ export function openDb(file) {
       PRIMARY KEY (user_id, kind, target_id)
     );
 
-    -- Итоговая лига исполнителя за прошедший сезон (кэш, см. leagues.js)
+    -- Итоговая лига наставника за прошедший сезон (кэш, см. leagues.js)
     CREATE TABLE IF NOT EXISTS league_history (
       user_id INTEGER NOT NULL REFERENCES users(id),
       season TEXT NOT NULL,
@@ -175,8 +175,8 @@ export function openDb(file) {
     db.exec(`ALTER TABLE executor_profiles ADD COLUMN universities TEXT NOT NULL DEFAULT '[]';
       UPDATE executor_profiles SET universities = json_array(university) WHERE university != ''`);
   }
-  // Роль того, кому написали. В лигу и плитку «написали» идут только обращения к исполнителю.
-  // Старые записи: заказчик, если писали по его же запросу или до того, как он завёл анкету исполнителя.
+  // Роль того, кому написали. В лигу и плитку «написали» идут только обращения к наставнику.
+  // Старые записи: заказчик, если писали по его же запросу или до того, как он завёл анкету наставника.
   if (!cols('contacts').includes('role')) {
     db.exec(`ALTER TABLE contacts ADD COLUMN role TEXT NOT NULL DEFAULT 'executor';
       UPDATE contacts SET role = 'customer'

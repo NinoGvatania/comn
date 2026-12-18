@@ -94,7 +94,7 @@ test('полный сценарий: запрос → отклик → конт�
     const exec = client(port, { id: 20, first_name: 'Петя' }); // без юзернейма
     const exec2 = client(port, { id: 30, first_name: 'Оля', username: 'olya' });
 
-    // Анкеты исполнителей
+    // Анкеты наставников
     let r = await exec('PUT', '/api/executor', { university: 'НИУ ВШЭ', subjects: ['Математический анализ'], work_types: ['Решение задач'], about: 'ФКН, 3 курс', price_from: 500 });
     assert.equal(r.status, 200);
     assert.equal(r.data.executor.is_published, true, 'анкета сразу в каталоге бесплатно');
@@ -115,19 +115,19 @@ test('полный сценарий: запрос → отклик → конт�
     r = await exec('GET', '/api/executors?university=' + encodeURIComponent('МФТИ'));
     assert.deepEqual(r.data.items.map((x) => x.user.id), [30], 'и фильтры действуют на неё как на всех');
 
-    // Запрос: уходит пуш исполнителю ВШЭ по матану
+    // Запрос: уходит пуш наставнику ВШЭ по матану
     sent.length = 0;
     r = await customer('POST', '/api/requests', { category: 'exam', title: 'Разобрать билеты по матану', subject: 'Математический анализ', university: 'НИУ ВШЭ', budget: 1500 });
     assert.equal(r.status, 200);
     const reqId = r.data.id;
     const push = sent.find((s) => s.method === 'sendMessage' && s.body.chat_id === 20)?.body;
-    assert.ok(push, 'исполнитель получил пуш');
+    assert.ok(push, 'наставник получил пуш');
     assert.match(push.text, /Новый запрос по твоему предмету<\/b>/);
     assert.match(push.text, /Разобрать билеты по матану/);
     assert.match(push.text, /1[\s\u00a0]500 ₽/, 'бюджет с разрядами');
     assert.equal(appUrl(push), `https://app.example/#request/${reqId}`, 'кнопка ведёт сразу на запрос');
     assert.equal(push.reply_markup.inline_keyboard[0][0].style, 'primary', 'главная кнопка цветная');
-    assert.ok(!sent.some((s) => s.body?.chat_id === 30), 'исполнитель другого вуза пуш не получил');
+    assert.ok(!sent.some((s) => s.body?.chat_id === 30), 'наставник другого вуза пуш не получил');
     assert.equal((await customer('POST', '/api/requests', { category: 'bad', title: 'x', subject: 'y' })).status, 400);
 
     // Переключатель «Присылать новые запросы» в профиле: выключил, пуша нет; включил, снова приходят
@@ -152,7 +152,7 @@ test('полный сценарий: запрос → отклик → конт�
     assert.deepEqual(r.data.items.map((x) => x.subject), ['Физика']);
     db.prepare("UPDATE requests SET status = 'closed' WHERE id = ? OR subject = 'Физика'").run(quietId);
 
-    // Лента исполнителя
+    // Лента наставника
     r = await exec('GET', '/api/requests?scope=feed&university=' + encodeURIComponent('НИУ ВШЭ'));
     assert.equal(r.data.items.length, 1);
     r = await customer('GET', '/api/requests?scope=feed');
@@ -174,9 +174,9 @@ test('полный сценарий: запрос → отклик → конт�
     const gotResp = sent.find((s) => s.body?.chat_id === 10)?.body;
     assert.ok(gotResp, 'заказчик получил уведомление');
     assert.match(gotResp.text, /Новый отклик<\/b>\nна запрос «Разобрать билеты по матану»/);
-    // Как карточка отклика в приложении: шапка исполнителя (лига, рейтинг, вуз), его слова цитатой, цена
+    // Как карточка отклика в приложении: шапка наставника (лига, рейтинг, вуз), его слова цитатой, цена
     assert.match(gotResp.text, /\n\n<b>Петя<\/b>\n✏️ Студент · нет отзывов\n🏛 НИУ ВШЭ\n<blockquote>Сдавал у Иванова на 10<\/blockquote>\nЦена: <b>1[\s\u00a0]200 ₽<\/b>$/);
-    // «Написать» открывает приложение и сразу чат с исполнителем (нажатие засчитывается), «Открыть» — все отклики
+    // «Написать» открывает приложение и сразу чат с наставником (нажатие засчитывается), «Открыть» — все отклики
     assert.deepEqual(gotResp.reply_markup.inline_keyboard[0].map((b) => [b.text, b.web_app.url, b.style]), [
       ['✉️ Написать', `https://app.example/#request/${reqId}/write/20`, 'primary'],
       ['Открыть', `https://app.example/#request/${reqId}`, undefined],
@@ -191,7 +191,7 @@ test('полный сценарий: запрос → отклик → конт�
     r = await exec('GET', `/api/requests/${reqId}`);
     assert.equal(r.data.is_owner, false);
     assert.ok(r.data.my_response);
-    assert.equal(r.data.responses, undefined, 'исполнитель не видит чужие отклики');
+    assert.equal(r.data.responses, undefined, 'наставник не видит чужие отклики');
 
     // Контакт: у Пети нет юзернейма → упоминание в чат с ботом
     sent.length = 0;
@@ -212,8 +212,8 @@ test('полный сценарий: запрос → отклик → конт�
     sent.length = 0;
     assert.equal((await customer('POST', '/api/reviews', { target_id: 20, role: 'executor', rating: 5, text: 'Супер' })).status, 200);
     let rv = sent.find((m) => m.method === 'sendMessage' && m.body.chat_id === 20).body;
-    assert.match(rv.text, /Новый отзыв о тебе как об исполнителе<\/b>\n\n★★★★★ · Маша\n<blockquote>Супер<\/blockquote>/);
-    assert.equal(appUrl(rv), 'https://app.example/#user/20/executor', 'кнопка открывает отзывы об исполнителе');
+    assert.match(rv.text, /Новый отзыв о тебе как о наставнике<\/b>\n\n★★★★★ · Маша\n<blockquote>Супер<\/blockquote>/);
+    assert.equal(appUrl(rv), 'https://app.example/#user/20/executor', 'кнопка открывает отзывы о наставнике');
     assert.equal(appUrl(rv, 1), 'https://app.example/#user/10/review/customer', 'на добрый отзыв предлагаем ответить своей оценкой');
     sent.length = 0;
     assert.equal((await customer('POST', '/api/reviews', { target_id: 20, role: 'executor', rating: 4, text: 'Хорошо' })).status, 200, 'повтор обновляет');
@@ -229,16 +229,16 @@ test('полный сценарий: запрос → отклик → конт�
     assert.deepEqual(r.data.ratings.customer, { count: 0, avg: null });
     r = await exec('GET', '/api/users/10');
     assert.deepEqual(r.data.ratings.customer, { count: 1, avg: 5 });
-    assert.equal(r.data.reviews.customer.length, 1, 'исполнитель видит отзывы о заказчике');
+    assert.equal(r.data.reviews.customer.length, 1, 'наставник видит отзывы о заказчике');
     const stranger = client(port, { id: 40, first_name: 'Гость' });
     r = await stranger('GET', '/api/users/10');
-    assert.equal(r.data.reviews.customer, null, 'не-исполнитель не видит отзывы о заказчике');
+    assert.equal(r.data.reviews.customer, null, 'не-наставник не видит отзывы о заказчике');
 
-    // Закрытие с выбором исполнителя
+    // Закрытие с выбором наставника
     sent.length = 0;
     assert.equal((await customer('POST', `/api/requests/${reqId}/close`, { executor_id: 20 })).status, 200);
     const chosen = sent.find((s) => s.body?.chat_id === 20)?.body;
-    assert.match(chosen.text, /Тебя выбрали исполнителем/);
+    assert.match(chosen.text, /Тебя выбрали наставником/);
     assert.equal(appUrl(chosen), 'https://app.example/#user/10', 'заказчик уже оценён: кнопка на его профиль');
     r = await exec('GET', '/api/requests?scope=feed');
     assert.equal(r.data.items.length, 0, 'закрытый не в ленте');
@@ -271,7 +271,7 @@ test('полный сценарий: запрос → отклик → конт�
     r = await exec('GET', '/api/payments');
     assert.equal(r.data.items.length, 1);
 
-    // Поднятый исполнитель первый в каталоге
+    // Поднятый наставник первый в каталоге
     r = await stranger('GET', '/api/executors');
     assert.equal(r.data.items[0].user.id, 20);
 
@@ -292,15 +292,15 @@ test('полный сценарий: запрос → отклик → конт�
     // Напоминание об отзыве через 48 ч после контакта
     db.prepare('UPDATE contacts SET created_at = created_at - 49*3600').run();
     sent.length = 0;
-    assert.equal(app.tick(), 0, 'Маша уже оценила Петю как исполнителя, Петя Машу как заказчика: спрашивать некого');
+    assert.equal(app.tick(), 0, 'Маша уже оценила Петю как наставника, Петя Машу как заказчика: спрашивать некого');
     db.prepare("INSERT INTO users (id, first_name, created_at, last_seen_at) VALUES (50, 'Н', 0, 0)").run();
     db.prepare('INSERT INTO contacts (from_user, to_user, created_at) VALUES (50, 20, 0)').run();
     assert.equal(app.tick(), 2, 'напоминание получают оба');
     const ask = (id) => sent.find((s) => s.method === 'sendMessage' && s.body.chat_id === id).body;
-    assert.match(ask(50).text, /Как всё прошло\?<\/b>\n\nВы связались через Comn Course\. Исполнитель: <a href="tg:\/\/user\?id=20">Петя<\/a>\./);
-    assert.equal(appUrl(ask(50)), 'https://app.example/#user/20/review/executor', 'кнопка сразу открывает отзыв об исполнителе');
+    assert.match(ask(50).text, /Как всё прошло\?<\/b>\n\nВы связались через Comn Course\. Наставник: <a href="tg:\/\/user\?id=20">Петя<\/a>\./);
+    assert.equal(appUrl(ask(50)), 'https://app.example/#user/20/review/executor', 'кнопка сразу открывает отзыв о наставнике');
     assert.match(ask(20).text, /Заказчик: /);
-    assert.equal(appUrl(ask(20)), 'https://app.example/#user/50/review/customer', 'исполнителю кнопка на отзыв о заказчике');
+    assert.equal(appUrl(ask(20)), 'https://app.example/#user/50/review/customer', 'наставнику кнопка на отзыв о заказчике');
     assert.equal(app.tick(), 0, 'второй раз не спрашиваем');
     // Кто свою оценку уже поставил, того не беспокоим
     db.prepare("INSERT INTO users (id, first_name, created_at, last_seen_at) VALUES (60, 'К', 0, 0)").run();
@@ -522,36 +522,36 @@ test('сезоны: границы по сессиям', async () => {
   assert.equal(seasonAt(msk('2026-12-16T12:00:00')).end, msk('2027-02-01T00:00:00'));
 });
 
-test('лиги: обращения и отзывы к человеку как к заказчику не влияют на его рейтинг исполнителя', async () => {
+test('лиги: обращения и отзывы к человеку как к заказчику не влияют на его рейтинг наставника', async () => {
   const { db, server, port } = await setup();
   try {
-    // Петя и исполнитель, и заказчик: у него анкета и свой запрос
+    // Петя и наставник, и заказчик: у него анкета и свой запрос
     const petya = client(port, { id: 20, first_name: 'Петя', username: 'petya' });
     await petya('PUT', '/api/executor', { university: 'НИУ ВШЭ', subjects: ['Физика'] });
     const req = await petya('POST', '/api/requests', { category: 'work', title: 'Лаба по физике', subject: 'Физика' });
     const reqId = req.data.id ?? req.data.request?.id;
     assert.ok(reqId);
 
-    // Вася как исполнитель пишет Пете по его запросу и ставит ему 5★ как заказчику
+    // Вася как наставник пишет Пете по его запросу и ставит ему 5★ как заказчику
     const vasya = client(port, { id: 30, first_name: 'Вася', username: 'vasya' });
     await vasya('PUT', '/api/executor', { university: 'НИУ ВШЭ', subjects: ['Физика'] });
     await vasya('POST', '/api/contact', { user_id: 20, request_id: reqId });
     await vasya('POST', '/api/reviews', { target_id: 20, role: 'customer', rating: 5 });
-    // ...и плохой отзыв о заказчике тоже не отнимает очков исполнителя
+    // ...и плохой отзыв о заказчике тоже не отнимает очков наставника
     const kolya = client(port, { id: 31, first_name: 'Коля' });
     await kolya('POST', '/api/contact', { user_id: 20, request_id: reqId });
     await kolya('POST', '/api/reviews', { target_id: 20, role: 'customer', rating: 1 });
 
     let r = await petya('GET', '/api/me');
-    assert.equal(r.data.league.points, 0, 'очки лиги только за то, что связано с исполнителем');
-    assert.equal(r.data.stats.contacts, 0, 'плитка «написали» только про обращения к исполнителю');
+    assert.equal(r.data.league.points, 0, 'очки лиги только за то, что связано с наставником');
+    assert.equal(r.data.stats.contacts, 0, 'плитка «написали» только про обращения к наставнику');
     assert.equal(r.data.ratings.executor.count, 0);
     assert.equal(r.data.ratings.customer.count, 2);
     r = await vasya('GET', '/api/executors');
     const card = r.data.items.find((x) => x.id === 20 || x.user?.id === 20 || x.user_id === 20);
     if (card) assert.equal(card.rating.count, 0);
 
-    // Тот же Вася пишет Пете как исполнителю (из анкеты) и оценивает его работу: это уже в зачёт
+    // Тот же Вася пишет Пете как наставнику (из анкеты) и оценивает его работу: это уже в зачёт
     db.prepare('UPDATE contacts SET created_at = created_at - 7200').run();
     await vasya('POST', '/api/contact', { user_id: 20 });
     await vasya('POST', '/api/reviews', { target_id: 20, role: 'executor', rating: 5 });
@@ -671,7 +671,7 @@ test('лента запросов: запросы заказчиков с хор
     let r = await exec('GET', '/api/requests?scope=feed');
     assert.deepEqual(r.data.items.map((x) => x.id), [f, b, g], 'без отзывов — по свежести');
 
-    // Отзывы о заказчиках от разных исполнителей
+    // Отзывы о заказчиках от разных наставников
     const t = Math.floor(Date.now() / 1000);
     for (let i = 100; i < 105; i++) {
       db.prepare('INSERT INTO users (id, first_name, created_at, last_seen_at) VALUES (?, ?, ?, ?)').run(i, 'И' + i, t, t);
@@ -758,7 +758,7 @@ test('история «Написать»: кто нажал, по какому 
     db.prepare('UPDATE users SET is_banned = 1 WHERE id = 43').run();
 
     let stats = (await author('GET', '/api/me')).data.stats;
-    // Плитка «написали» в анкете: только обращения к исполнителю. «Кто мне написал»: все
+    // Плитка «написали» в анкете: только обращения к наставнику. «Кто мне написал»: все
     assert.deepEqual([stats.contacts, stats.contacts_new, stats.inbox, stats.inbox_new], [1, 1, 2, 2], 'заблокированный не считается');
     const { items, people } = (await author('GET', '/api/contacts')).data;
     assert.equal(people, 2);
@@ -814,7 +814,7 @@ test('новые отклики: видны автору запроса до п�
     r = await cust('GET', `/api/requests/${reqId}`);
     assert.deepEqual(r.data.responses.map((x) => x.is_new), [false, false]);
     assert.deepEqual(await incoming(), [[52, false, reqId], [51, false, reqId]], 'открыл запрос: во входящих тоже просмотрены');
-    // Исполнитель, открыв чужой запрос, ничего не сбрасывает
+    // Наставник, открыв чужой запрос, ничего не сбрасывает
     await ex3('POST', `/api/requests/${reqId}/responses`, { message: 'Тоже могу' });
     await ex1('GET', `/api/requests/${reqId}`);
     assert.deepEqual(await fresh(), [1, 1]);
@@ -827,7 +827,7 @@ test('новые отклики: видны автору запроса до п�
   }
 });
 
-test('отклик одной карточкой: у заказчика, у самого исполнителя и в сообщении бота', async () => {
+test('отклик одной карточкой: у заказчика, у самого наставника и в сообщении бота', async () => {
   const { db, sent, server, port } = await setup();
   try {
     const cust = client(port, { id: 60, first_name: 'Заказчик' });
@@ -843,7 +843,7 @@ test('отклик одной карточкой: у заказчика, у са
     }
     db.prepare('UPDATE executor_profiles SET bumped_until = ?, bump_stars = 100 WHERE user_id = 61').run(t + 3600);
 
-    // Сообщение бота: заголовок, шапка исполнителя, длинные слова свёрнуты, цена, «Написать» и «Открыть»
+    // Сообщение бота: заголовок, шапка наставника, длинные слова свёрнуты, цена, «Написать» и «Открыть»
     sent.length = 0;
     const long = 'Пишу курсовые по маркетингу третий год, сделаю анализ рынка и вторую главу. '.repeat(5).trim();
     assert.equal((await ex('POST', `/api/requests/${id}/responses`, { message: long })).status, 200);
@@ -852,7 +852,7 @@ test('отклик одной карточкой: у заказчика, у са
     assert.match(note.text, /<\/blockquote>\nЦена: договорная$/, 'без цены: договорная');
     assert.deepEqual(note.reply_markup.inline_keyboard.map((row) => row.map((b) => b.text)), [['✉️ Написать', 'Открыть']]);
 
-    // Свой отклик исполнитель видит той же карточкой, что и заказчик: одна галочка, пока заказчик не открыл запрос
+    // Свой отклик наставник видит той же карточкой, что и заказчик: одна галочка, пока заказчик не открыл запрос
     assert.equal((await ex('GET', `/api/requests/${id}`)).data.my_response.is_seen, false);
     const theirs = (await cust('GET', `/api/requests/${id}`)).data.responses[0];
     const mine = (await ex('GET', `/api/requests/${id}`)).data.my_response;
@@ -1350,7 +1350,7 @@ test('партнёрская программа: если Telegram платит 
   }
 });
 
-test('исполнитель может скрыть анкету из каталога и вернуть', async () => {
+test('наставник может скрыть анкету из каталога и вернуть', async () => {
   const { sent, server, port } = await setup();
   try {
     const customer = client(port, { id: 10, first_name: 'Маша' });
@@ -1596,7 +1596,7 @@ test('админка: вход по ссылке из /admin, доступ то�
   }
 });
 
-test('админка: воронка заказчиков, исполнителей и запросов', async () => {
+test('админка: воронка заказчиков, наставников и запросов', async () => {
   const cfg = { ...config, devAuth: true };
   const { db, botHandler, server, port } = await setup({ cfg });
   const adm = async (path) => {
@@ -1628,7 +1628,7 @@ test('админка: воронка заказчиков, исполнител�
     await exec('POST', `/api/requests/${rq.id}/responses`, { message: 'Помогу', price: 500 });
     await cust('POST', '/api/contact', { user_id: 20, request_id: rq.id });
     await cust('POST', '/api/reviews', { target_id: 20, role: 'executor', rating: 5, text: 'Супер' });
-    // Исполнителю 21 написали из каталога, без отклика и без запроса
+    // Наставнику 21 написали из каталога, без отклика и без запроса
     await idle('POST', '/api/contact', { user_id: 21 });
 
     assert.equal((await client(port, { id: 10, first_name: 'Маша' })('GET', '/api/admin/funnel')).status, 401);
@@ -1701,11 +1701,11 @@ test('«Отклики»: мои запросы по последнему отк
   }
 });
 
-test('отклик можно отозвать, пока заказчик не выбрал тебя исполнителем', async () => {
+test('отклик можно отозвать, пока заказчик не выбрал тебя наставником', async () => {
   const { db, sent, server, port } = await setup();
   try {
     const cust = client(port, { id: 80, first_name: 'Заказчик' });
-    const ex = client(port, { id: 81, first_name: 'Исполнитель' });
+    const ex = client(port, { id: 81, first_name: 'Наставник' });
     const other = client(port, { id: 82, first_name: 'Чужой' });
     await ex('PUT', '/api/executor', { university: 'МГУ', subjects: ['Физика'] });
     const mk = async (title) => { const d = (await cust('POST', '/api/requests', { category: 'work', title, subject: 'Физика' })).data; return d.id ?? d.request?.id; };
@@ -1724,7 +1724,7 @@ test('отклик можно отозвать, пока заказчик не �
     const b = await mk('Запрос Б');
     assert.equal((await ex('POST', `/api/requests/${b}/responses`, { message: 'Ещё' })).status, 429, 'лимит учитывает отозванные');
     db.prepare('DELETE FROM response_withdrawals WHERE executor_id = 81').run();
-    // Выбран исполнителем: отозвать нельзя
+    // Выбран наставником: отозвать нельзя
     await cust('POST', `/api/requests/${a}/close`, { executor_id: 81 });
     assert.equal((await ex('DELETE', `/api/requests/${a}/responses`)).status, 400);
   } finally {
@@ -1740,7 +1740,7 @@ test('запуск: плашка «собираем первых авторов�
     const launch = { banner: true, community_url: 'https://t.me/comncourse_chat', invite_url: '' };
     assert.deepEqual((await masha('GET', '/api/me')).data.launch, launch);
     await petya('PUT', '/api/executor', { university: 'МГУ', subjects: ['Физика'] });
-    assert.deepEqual((await petya('GET', '/api/me')).data.launch, launch, 'и у исполнителя та же');
+    assert.deepEqual((await petya('GET', '/api/me')).data.launch, launch, 'и у наставника та же');
   } finally {
     server.close();
   }
@@ -1771,7 +1771,7 @@ test('своего вуза у пользователя нет: вуз толь�
     const order = async (who) => (await who('GET', '/api/executors')).data.items.map((x) => x.user.id);
     assert.deepEqual(await order(masha), await order(client(port, { id: 40, first_name: 'Новичок' })));
 
-    // Запрос без вуза адресован всем: виден и при фильтре по вузу, и при «Моих вузах» исполнителя
+    // Запрос без вуза адресован всем: виден и при фильтре по вузу, и при «Моих вузах» наставника
     let r = await petya('GET', '/api/requests?scope=feed&university=' + encodeURIComponent('МФТИ'));
     assert.deepEqual(r.data.items.map((x) => x.id), [anyUni]);
     r = await vasya('GET', '/api/requests?scope=feed&university=' + encodeURIComponent('МФТИ|МГУ'));
@@ -1796,7 +1796,7 @@ test('несколько вузов в анкете: каталог, пуши, �
     assert.equal(r.data.executor.university, 'НИУ ВШЭ', 'первый вуз основной');
     assert.equal((await exec('GET', '/api/me')).data.league.university, 'НИУ ВШЭ', 'лига по основному вузу');
 
-    // Поиск исполнителей находит по любому вузу анкеты
+    // Поиск наставников находит по любому вузу анкеты
     for (const uni of ['НИУ ВШЭ', 'МФТИ']) {
       r = await customer('GET', '/api/executors?university=' + encodeURIComponent(uni));
       assert.deepEqual(r.data.items.map((x) => x.user.id), [20], uni);

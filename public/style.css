@@ -473,7 +473,7 @@ html.dark .lc-bar { background: rgba(255, 255, 255, .1); }
 .info-ic { width: 40px; height: 40px; border-radius: 12px; flex: none; display: grid; place-items: center; background: var(--surface-2); color: var(--text-2); }
 .info-ic svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
 
-/* карточка исполнителя в каталоге */
+/* карточка наставника в каталоге */
 .ex-card { padding: 14px 16px 14px; }
 .ex-head { display: flex; align-items: flex-start; gap: 12px; }
 .ex-head > .avatar, .ex-head > .league-ava { margin-top: 1px; }
@@ -550,7 +550,7 @@ html.dark .rate-stars button.on svg { filter: drop-shadow(0 0 1px rgba(255, 255,
 @keyframes star-pop { from { transform: scale(.55) rotate(-14deg); } to { transform: none; } }
 .sheet .rate-stars { margin: 8px 0 14px; }
 
-/* информация об исполнителе в профиле */
+/* информация о наставнике в профиле */
 .info-card .k { font-size: 12.5px; color: var(--hint); margin-bottom: 5px; }
 .info-card .v { margin-bottom: 14px; }
 .info-card .v:last-child { margin-bottom: 0; }
@@ -687,7 +687,7 @@ html.dark .rc-price { background: var(--surface-3); }
 .chip.fchip button { border: 0; background: transparent; color: inherit; font: inherit; cursor: pointer; padding: 8px 4px 8px 13px; }
 .chip.fchip button.x { padding: 8px 12px 8px 6px; opacity: .75; }
 
-/* Плашка запуска над списком исполнителей: «собираем первых авторов» */
+/* Плашка запуска над списком наставников: «ищем первых наставников» */
 .launch-card { position: relative; margin: 4px 0 12px; padding: 16px 16px 14px; border-radius: var(--radius); background: var(--c-yellow); color: var(--c-ink); border: 2px solid var(--c-ink); }
 .launch-title { font: 400 18px/1.15 var(--display); padding-right: 22px; }
 .launch-text { margin-top: 6px; font-size: 14px; line-height: 1.35; }

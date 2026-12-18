@@ -352,7 +352,7 @@ export function createAdmin({ db, bot, config, getUser, photoOf = () => null, lo
       { key: 'request', title: 'Создали запрос', at: (r) => r.req_at },
       { key: 'response', title: 'Получили отклик', at: (r) => r.got_resp_at },
       { key: 'contact', title: 'Связались', hint: 'кто-то нажал «Написать» по запросу', at: (r) => r.req_contact_at },
-      { key: 'review', title: 'Оценили исполнителя', at: (r) => r.rated_exec_at },
+      { key: 'review', title: 'Оценили наставника', at: (r) => r.rated_exec_at },
     ];
     const executorSteps = [
       { key: 'came', title: 'Пришли', hint: 'запустили бота или приложение', at: (r) => r.created_at },
@@ -364,9 +364,9 @@ export function createAdmin({ db, bot, config, getUser, photoOf = () => null, lo
     ];
     const isOpened = (r) => r.app_opened_at != null;
     const side = {
-      // Написали исполнителю прямо из каталога, без своего запроса
+      // Написали наставнику прямо из каталога, без своего запроса
       direct: cohort.filter((r) => isOpened(r) && r.direct_at && !r.req_at).length,
-      // Исполнителю написали, хотя он не откликался: нашли в каталоге
+      // Наставнику написали, хотя он не откликался: нашли в каталоге
       exec_contacted_no_response: cohort.filter((r) => r.profile_at && r.exec_contact_at && !r.responded_at).length,
       opened: cohort.filter(isOpened).length,
       returned: cohort.filter((r) => isOpened(r) && r.active_days >= 2).length,
@@ -385,7 +385,7 @@ export function createAdmin({ db, bot, config, getUser, photoOf = () => null, lo
       { key: 'created', title: 'Опубликованы', at: (r) => r.created_at },
       { key: 'response', title: 'Есть отклик', at: (r) => r.first_resp_at },
       { key: 'contact', title: 'Был контакт', hint: 'нажали «Написать» по запросу', at: (r) => r.contact_at },
-      { key: 'chosen', title: 'Выбран исполнитель', at: (r) => (r.chosen_executor_id ? r.closed_at ?? r.contact_at ?? r.first_resp_at : null) },
+      { key: 'chosen', title: 'Выбран наставник', at: (r) => (r.chosen_executor_id ? r.closed_at ?? r.contact_at ?? r.first_resp_at : null) },
       { key: 'review', title: 'Заказчик оценил', at: (r) => r.review_at },
     ];
     const answered = reqs.filter((r) => r.first_resp_at);
@@ -470,7 +470,7 @@ export function createAdmin({ db, bot, config, getUser, photoOf = () => null, lo
         // Несколько вузов в анкете: «НИУ ВШЭ +1»
         university: (() => {
           const l = JSON.parse(u.exec_universities || '[]');
-          // Своего вуза у пользователя нет: показываем вузы анкеты исполнителя
+          // Своего вуза у пользователя нет: показываем вузы анкеты наставника
           return l.length ? l[0] + (l.length > 1 ? ` +${l.length - 1}` : '') : u.exec_university || '';
         })(),
         is_executor: !!u.is_executor,
