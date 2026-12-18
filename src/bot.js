@@ -113,7 +113,7 @@ export function createBotHandler({ db, bot, app, config, log = console }) {
       'Опиши задачу, и откликнутся те, кто уже сдал этот предмет в твоём вузе.',
       '',
       '<b>Разбираешься в предмете?</b>',
-      'Заполни анкету наставника и получай запросы по своим предметам.',
+      'Заполни анкету исполнителя и получай запросы по своим предметам.',
       '',
       'Всё бесплатно и без комиссии: о цене и сроках договариваетесь напрямую в личке Telegram.',
     ].join('\n');
@@ -122,7 +122,7 @@ export function createBotHandler({ db, bot, app, config, log = console }) {
 
   // Обычное сообщение боту (не команда) читает команда: человеку не нужно знать про /support.
   // Текст уходит админам цитатой, фото, файл или голосовое пересылаются как есть.
-  const SUPPORT_OK = '✉️ <b>Сообщение у команды Comn Course</b>\n\nОтветим здесь или в личке. Наставникам и заказчикам пиши напрямую: кнопка «Написать» в приложении и под уведомлениями.';
+  const SUPPORT_OK = '✉️ <b>Сообщение у команды Comn Course</b>\n\nОтветим здесь или в личке. Исполнителям и заказчикам пиши напрямую: кнопка «Написать» в приложении и под уведомлениями.';
   async function passToTeam(msg, text, { topic = '' } = {}) {
     const user = app.getUser(msg.from.id) || msg.from;
     if (!config.adminIds.length) return reply(msg.chat.id, 'Команда сейчас не на связи. Попробуй написать позже.');
@@ -217,7 +217,7 @@ export function createBotHandler({ db, bot, app, config, log = console }) {
             '',
             'Всё происходит в приложении: открой его кнопкой под этим сообщением или кнопкой «Открыть» рядом с полем ввода.',
             '',
-            '• Нужна помощь: опиши задачу, наставники откликнутся сами.',
+            '• Нужна помощь: опиши задачу, исполнители откликнутся сами.',
             '• Хочешь помогать: заполни анкету и получай запросы.',
             '• Вопрос к команде: просто напиши его сюда обычным сообщением.',
             '',
@@ -310,7 +310,7 @@ export function createBotHandler({ db, bot, app, config, log = console }) {
         const one = (sql, ...a) => db.prepare(sql).get(...a).c;
         const lines = [
           `Пользователей: ${one('SELECT COUNT(*) c FROM users')} (за сутки новых ${one('SELECT COUNT(*) c FROM users WHERE created_at > ?', day)})`,
-          `Анкет наставников: ${one('SELECT COUNT(*) c FROM executor_profiles')}, в топе сейчас ${one('SELECT COUNT(*) c FROM executor_profiles WHERE bumped_until > ?', day + 86400)}`,
+          `Анкет исполнителей: ${one('SELECT COUNT(*) c FROM executor_profiles')}, в топе сейчас ${one('SELECT COUNT(*) c FROM executor_profiles WHERE bumped_until > ?', day + 86400)}`,
           `Запросов в топе сейчас: ${one('SELECT COUNT(*) c FROM requests WHERE bumped_until > ?', day + 86400)}`,
           `Запросов: ${one('SELECT COUNT(*) c FROM requests')} (за сутки ${one('SELECT COUNT(*) c FROM requests WHERE created_at > ?', day)})`,
           `Откликов за сутки: ${one('SELECT COUNT(*) c FROM responses WHERE created_at > ?', day)}`,

@@ -8,7 +8,7 @@ const SHEETS = {
   client:   ["ts", "vuz", "subject", "need", "when", "budget", "details", "contact", "utm_source", "utm_medium", "utm_campaign", "utm_content", "ref", "page"],
   executor: ["ts", "vuz", "course", "subjects", "help", "pay", "contact", "utm_source", "utm_medium", "utm_campaign", "utm_content", "ref", "page"],
 };
-const NAMES = { client: "Заказчики", executor: "Наставники" };
+const NAMES = { client: "Заказчики", executor: "Исполнители" };
 
 function doPost(e) {
   const lock = LockService.getScriptLock();

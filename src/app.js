@@ -241,7 +241,7 @@ export function createApp({ db, bot, config, log = console }) {
     const r = q('SELECT COUNT(*) AS count, AVG(rating) AS avg FROM reviews WHERE target_id = ? AND role = ?').get(userId, role);
     return { count: r.count, avg: r.count ? Math.round(r.avg * 10) / 10 : null };
   };
-  // Сколько человек нажали «Написать» этому человеку. role 'executor': только как наставнику (плитка «написали»
+  // Сколько человек нажали «Написать» этому человеку. role 'executor': только как исполнителю (плитка «написали»
   // в анкете), без role: все обращения, как в разделе «Кто мне написал». Заблокированные не считаются.
   // since: только нажатия новее этого contacts.id (то, что человек ещё не видел)
   const contactsCount = (userId, { role = null, since = 0 } = {}) =>
@@ -265,8 +265,8 @@ export function createApp({ db, bot, config, log = console }) {
     };
   };
 
-  // ---------- лиги наставников (см. leagues.js) ----------
-  // Очки всех наставников вуза за сезон одним запросом
+  // ---------- лиги исполнителей (см. leagues.js) ----------
+  // Очки всех исполнителей вуза за сезон одним запросом
   const POINTS_SQL = `
     SELECT p.user_id,
       ${POINTS.review5} * (SELECT COUNT(*) FROM reviews r JOIN users a ON a.id = r.author_id
@@ -306,12 +306,12 @@ export function createApp({ db, bot, config, log = console }) {
     q('INSERT OR REPLACE INTO league_history (user_id, season, rank, points) VALUES (?, ?, ?, ?)').run(ex.user_id, season.id, rank, pts);
     return rank;
   };
-  // Текущая лига наставника (null, если анкеты нет)
+  // Текущая лига исполнителя (null, если анкеты нет)
   const leagueOf = (userId, ex = getExecutor(userId)) => {
     if (!ex) return null;
     const season = seasonAt(now());
     const pts0 = seasonPoints(userId, season);
-    // Кэш рейтинга вуза устарел, если в нём другие очки этого наставника
+    // Кэш рейтинга вуза устарел, если в нём другие очки этого исполнителя
     const cached = universityBoard(ex.university, season).find((r) => r.user_id === userId);
     if (cached && cached.pts !== pts0) boardCache.delete(`${ex.university}|${season.id}`);
     const carry = Math.max(0, finalRank(ex, prevSeason(season)) - 1);
@@ -349,7 +349,7 @@ export function createApp({ db, bot, config, log = console }) {
     notify_new: !!p.notify_new,
     bumped_until: p.bumped_until,
     bump_stars: p.bumped_until > t ? p.bump_stars : 0,
-    is_published: !p.is_hidden, // размещение бесплатное; наставник может сам скрыть анкету
+    is_published: !p.is_hidden, // размещение бесплатное; исполнитель может сам скрыть анкету
     is_hidden: !!p.is_hidden,
     is_bumped: p.bumped_until > t,
   };
@@ -544,7 +544,7 @@ export function createApp({ db, bot, config, log = console }) {
   };
 
   // Платформа только запускается: в приложении плашка «собираем первых авторов» и вход в общий чат.
-  // Своего вуза у пользователя нет (вуз есть только у запроса и в анкете наставника), поэтому плашка общая для всех
+  // Своего вуза у пользователя нет (вуз есть только у запроса и в анкете исполнителя), поэтому плашка общая для всех
   const launchInfo = () => {
     // Ссылка «Позвать друзей»: на бота с меткой friend, в админке такие новички видны отдельным источником
     const inviteUrl = config.botUsername ? `https://t.me/${config.botUsername}?start=friend` : '';
@@ -554,7 +554,7 @@ export function createApp({ db, bot, config, log = console }) {
   route('GET', '/api/me', ({ user }) => {
     const ex = getExecutor(user.id);
     return {
-      // Своего вуза у пользователя нет: новичок видит всех без фильтров, вузы есть только у запросов и в анкете наставника
+      // Своего вуза у пользователя нет: новичок видит всех без фильтров, вузы есть только у запросов и в анкете исполнителя
       user: publicUser(user),
       executor: ex && { ...executorRow(ex), ...(ex.bumped_until > now() ? { bump_rank: bumpPlace('executor_profiles', 'user_id', user.id, ex.bump_stars) } : {}) },
       ratings: { executor: ratingOf(user.id, 'executor'), customer: ratingOf(user.id, 'customer') },
@@ -572,7 +572,7 @@ export function createApp({ db, bot, config, log = console }) {
     };
   });
 
-  // Создать или обновить анкету наставника
+  // Создать или обновить анкету исполнителя
   route('PUT', '/api/executor', ({ user, body }) => {
     // Вузов может быть несколько; старые клиенты присылают один university
     const rawUnis = Array.isArray(body.universities) ? body.universities : [body.university];
@@ -615,7 +615,7 @@ export function createApp({ db, bot, config, log = console }) {
     return { executor: executorRow(getExecutor(user.id)) };
   });
 
-  // Каталог наставников. Своя анкета стоит в общем списке на своём месте, как её видят другие:
+  // Каталог исполнителей. Своя анкета стоит в общем списке на своём месте, как её видят другие:
   // с теми же фильтрами и сортировкой, скрытой её нет. Наверх она не закрепляется
   route('GET', '/api/executors', ({ user, query }) => {
     const t = now();
@@ -673,7 +673,7 @@ export function createApp({ db, bot, config, log = console }) {
       ratings: { executor: ratingOf(target.id, 'executor'), customer: ratingOf(target.id, 'customer') },
       reviews: {
         executor: ex ? reviewsOf('executor') : [],
-        // Отзывы о заказчике видят только наставники и он сам
+        // Отзывы о заказчике видят только исполнители и он сам
         customer: viewerIsExecutor || user.id === target.id ? reviewsOf('customer') : null,
       },
       can_review: user.id !== target.id && areConnected(user.id, target.id),
@@ -763,7 +763,7 @@ export function createApp({ db, bot, config, log = console }) {
       where.push(k === 'university' ? `(${inList} OR rq.university = '')` : inList);
       args.push(...list);
     }
-    // «Мои предметы»: только предметы из моей анкеты наставника (фильтр ленты по умолчанию)
+    // «Мои предметы»: только предметы из моей анкеты исполнителя (фильтр ленты по умолчанию)
     if (query.my_subjects) (where.push('rq.subject IN (SELECT value FROM executor_profiles p, json_each(p.subjects) WHERE p.user_id = ?)'), args.push(user.id));
     if (query.q) {
       const like = `%${String(query.q).toLowerCase().slice(0, 60)}%`;
@@ -822,7 +822,7 @@ export function createApp({ db, bot, config, log = console }) {
     const { lastInsertRowid: id } = q(`INSERT INTO requests (customer_id, category, title, description, subject, work_type, university, deadline, budget, created_at)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(user.id, category, title, description, subject, workType, university, deadline, budget, t);
 
-    // Пуш наставникам того же вуза с этим предметом
+    // Пуш исполнителям того же вуза с этим предметом
     const targets = q(`SELECT p.user_id FROM executor_profiles p JOIN users u ON u.id = p.user_id
        WHERE p.notify_new = 1 AND p.is_hidden = 0 AND u.is_banned = 0 AND p.user_id != ?
          AND EXISTS (SELECT 1 FROM json_each(p.subjects) WHERE value = ?)
@@ -835,12 +835,12 @@ export function createApp({ db, bot, config, log = console }) {
   });
 
   // Отклик как сообщение: в приложении одна карточка на обе стороны (у заказчика в списке откликов и у автора
-  // на экране запроса), поэтому и данные у них одни: текст, цена, время и шапка наставника (лига, рейтинг, анкета)
+  // на экране запроса), поэтому и данные у них одни: текст, цена, время и шапка исполнителя (лига, рейтинг, анкета)
   const responseView = (x, u) => ({
     id: x.id, message: x.message, price: x.price, created_at: x.created_at, updated_at: x.updated_at || null,
     executor: { ...publicUser(u), rating: ratingOf(u.id, 'executor'), league: leagueOf(u.id), profile: executorRow(getExecutor(u.id)) },
   });
-  // Та же карточка в сообщении бота заказчику, насколько позволяет Telegram: шапка наставника (имя, «Топ», лига,
+  // Та же карточка в сообщении бота заказчику, насколько позволяет Telegram: шапка исполнителя (имя, «Топ», лига,
   // рейтинг, вуз), его слова цитатой (длинные сворачиваются), цена. «Написать» открывает приложение и сразу чат,
   // как кнопка на карточке: так нажатие засчитывается, и через пару дней бот позовёт обоих оценить друг друга
   const responseNote = (title, r, u, message, price) => {
@@ -874,7 +874,7 @@ export function createApp({ db, bot, config, log = console }) {
       // Автор открыл запрос: все отклики на нём теперь просмотрены
       q('UPDATE requests SET responses_seen_id = (SELECT COALESCE(MAX(id), 0) FROM responses WHERE request_id = ?) WHERE id = ?').run(r.id, r.id);
     } else {
-      // Свой отклик наставник видит той же карточкой, что заказчик. is_seen: заказчик открыл запрос уже после
+      // Свой отклик исполнитель видит той же карточкой, что заказчик. is_seen: заказчик открыл запрос уже после
       // отклика, в карточке это две галочки, как у прочитанного сообщения в Telegram
       const mine = q('SELECT * FROM responses WHERE request_id = ? AND executor_id = ?').get(r.id, user.id);
       out.my_response = mine ? { ...responseView(mine, user), is_seen: mine.id <= r.responses_seen_id } : null;
@@ -883,7 +883,7 @@ export function createApp({ db, bot, config, log = console }) {
     return out;
   });
 
-  // Редактирование своего запроса. Пуш наставникам повторно не шлём.
+  // Редактирование своего запроса. Пуш исполнителям повторно не шлём.
   route('PUT', '/api/requests/:id', ({ user, params, body }) => {
     const r = q('SELECT * FROM requests WHERE id = ?').get(params.id);
     if (!r || r.customer_id !== user.id) throw new HttpError(404, 'Запрос не найден');
@@ -899,14 +899,14 @@ export function createApp({ db, bot, config, log = console }) {
     if (!r || r.customer_id !== user.id) throw new HttpError(404, 'Запрос не найден');
     const chosen = body.executor_id ? Number(body.executor_id) : null;
     if (chosen && !q('SELECT 1 FROM responses WHERE request_id = ? AND executor_id = ?').get(r.id, chosen) && !areConnected(user.id, chosen))
-      throw bad('Этот наставник не связан с запросом');
+      throw bad('Этот исполнитель не связан с запросом');
     q("UPDATE requests SET status = 'closed', chosen_executor_id = ?, closed_at = ? WHERE id = ?").run(chosen, now(), r.id);
     if (chosen) {
-      // Наставника сразу зовём оценить заказчика; если отзыв уже есть, просто сообщаем
+      // Исполнителя сразу зовём оценить заказчика; если отзыв уже есть, просто сообщаем
       const reviewed = q("SELECT 1 FROM reviews WHERE author_id = ? AND target_id = ? AND role = 'customer'").get(chosen, user.id);
       notify(
         chosen,
-        `🤝 <b>Тебя выбрали наставником</b>\n\nЗапрос «${escapeHtml(r.title)}» закрыт. Заказчик: ${mention(user)}.${reviewed ? '' : '\n\nКогда закончите работу, оцени заказчика: отзыв увидят другие наставники.'}`,
+        `🤝 <b>Тебя выбрали исполнителем</b>\n\nЗапрос «${escapeHtml(r.title)}» закрыт. Заказчик: ${mention(user)}.${reviewed ? '' : '\n\nКогда закончите работу, оцени заказчика: отзыв увидят другие исполнители.'}`,
         [reviewed ? appButton('Профиль заказчика', `user/${user.id}`) : appButton('Оценить заказчика', `user/${user.id}/review/customer`)],
       );
     }
@@ -926,7 +926,7 @@ export function createApp({ db, bot, config, log = console }) {
     if (!r) throw new HttpError(404, 'Запрос не найден');
     if (r.status !== 'open') throw bad('Запрос уже закрыт');
     if (r.customer_id === user.id) throw bad('Нельзя откликнуться на свой запрос');
-    if (!getExecutor(user.id)) throw bad('Сначала заполни анкету наставника в профиле');
+    if (!getExecutor(user.id)) throw bad('Сначала заполни анкету исполнителя в профиле');
     const message = str(body.message, 1000, 'Сообщение', { required: true });
     const price = optInt(body.price, 'Цена');
     // Отозванные за сутки тоже в счёте, иначе «откликнулся, отозвал» обходит лимит
@@ -959,13 +959,13 @@ export function createApp({ db, bot, config, log = console }) {
     return { ok: true };
   });
 
-  // Отозвать свой отклик: он пропадает у заказчика и из «Моих откликов». Нельзя, если заказчик уже выбрал тебя наставником
+  // Отозвать свой отклик: он пропадает у заказчика и из «Моих откликов». Нельзя, если заказчик уже выбрал тебя исполнителем
   route('DELETE', '/api/requests/:id/responses', ({ user, params }) => {
     const r = q('SELECT * FROM requests WHERE id = ?').get(params.id);
     if (!r) throw new HttpError(404, 'Запрос не найден');
     const mine = q('SELECT * FROM responses WHERE request_id = ? AND executor_id = ?').get(r.id, user.id);
     if (!mine) throw new HttpError(404, 'Отклик не найден');
-    if (r.chosen_executor_id === user.id) throw bad('Заказчик уже выбрал тебя наставником, отклик нельзя отозвать');
+    if (r.chosen_executor_id === user.id) throw bad('Заказчик уже выбрал тебя исполнителем, отклик нельзя отозвать');
     q('INSERT INTO response_withdrawals (request_id, executor_id, response_created_at, created_at) VALUES (?, ?, ?, ?)').run(r.id, user.id, mine.created_at, now());
     q('DELETE FROM responses WHERE id = ?').run(mine.id);
     return { ok: true };
@@ -1006,7 +1006,7 @@ export function createApp({ db, bot, config, log = console }) {
   };
   // Себя и свои запросы тоже можно добавить в избранное: всё как с чужими
   favRoute('executor', (user, id) => {
-    if (!getExecutor(id)) throw new HttpError(404, 'Наставник не найден');
+    if (!getExecutor(id)) throw new HttpError(404, 'Исполнитель не найден');
   });
   favRoute('request', (user, id) => {
     if (!q('SELECT 1 FROM requests WHERE id = ?').get(id)) throw new HttpError(404, 'Запрос не найден');
@@ -1038,8 +1038,8 @@ export function createApp({ db, bot, config, log = console }) {
     const requestId = body.request_id ? Number(body.request_id) : null;
     const reqRow = requestId ? q('SELECT * FROM requests WHERE id = ?').get(requestId) : null;
     const recent = q('SELECT 1 FROM contacts WHERE from_user = ? AND to_user = ? AND created_at > ?').get(user.id, target.id, now() - 3600);
-    // Пишут заказчику, если это его запрос или у него нет анкеты наставника. В плитку «написали» в анкете
-    // идут только обращения к наставнику. Очков лиги нажатия не дают: лига растёт только от отзывов
+    // Пишут заказчику, если это его запрос или у него нет анкеты исполнителя. В плитку «написали» в анкете
+    // идут только обращения к исполнителю. Очков лиги нажатия не дают: лига растёт только от отзывов
     const role = (reqRow && reqRow.customer_id === target.id) || !getExecutor(target.id) ? 'customer' : 'executor';
     if (!recent) q('INSERT INTO contacts (from_user, to_user, request_id, role, created_at) VALUES (?, ?, ?, ?, ?)').run(user.id, target.id, reqRow ? reqRow.id : null, role, now());
 
@@ -1082,7 +1082,7 @@ export function createApp({ db, bot, config, log = console }) {
     if (targetId === user.id) throw bad('Нельзя оценить себя');
     const target = getUser(targetId);
     if (!target) throw new HttpError(404, 'Пользователь не найден');
-    if (role === 'executor' && !getExecutor(targetId)) throw bad('У пользователя нет анкеты наставника');
+    if (role === 'executor' && !getExecutor(targetId)) throw bad('У пользователя нет анкеты исполнителя');
     if (!areConnected(user.id, targetId)) throw new HttpError(403, 'Отзыв можно оставить только тому, с кем была связь через приложение');
     const t = now();
     const existed = q('SELECT 1 FROM reviews WHERE author_id = ? AND target_id = ? AND role = ?').get(user.id, targetId, role);
@@ -1099,9 +1099,9 @@ export function createApp({ db, bot, config, log = console }) {
         && !q('SELECT 1 FROM reviews WHERE author_id = ? AND target_id = ? AND role = ?').get(targetId, user.id, back);
       notify(
         targetId,
-        `⭐ <b>Новый отзыв о тебе как о${role === 'executor' ? ' наставнике' : ' заказчике'}</b>\n\n${starsLine(rating)} · ${escapeHtml(displayName(user))}${quote(text)}`,
+        `⭐ <b>Новый отзыв о тебе как о${role === 'executor' ? 'б исполнителе' : ' заказчике'}</b>\n\n${starsLine(rating)} · ${escapeHtml(displayName(user))}${quote(text)}`,
         [appButton('Посмотреть отзыв', `user/${targetId}/${role}`)],
-        canBack ? [appButton(back === 'customer' ? 'Оценить заказчика в ответ' : 'Оценить наставника в ответ', `user/${user.id}/review/${back}`, false)] : null,
+        canBack ? [appButton(back === 'customer' ? 'Оценить заказчика в ответ' : 'Оценить исполнителя в ответ', `user/${user.id}/review/${back}`, false)] : null,
       );
     }
     return { ok: true };
@@ -1172,7 +1172,7 @@ export function createApp({ db, bot, config, log = console }) {
     },
     request_bump: {
       title: (s) => `Запрос в топе: ставка ${s} ⭐`,
-      description: () => `Запрос ${config.prices.bumpHours} ч стоит в ленте выше всех, кто поставил меньше. Его увидит больше наставников.`,
+      description: () => `Запрос ${config.prices.bumpHours} ч стоит в ленте выше всех, кто поставил меньше. Его увидит больше исполнителей.`,
     },
   };
 
@@ -1190,7 +1190,7 @@ export function createApp({ db, bot, config, log = console }) {
       if (!(n >= min)) return `Минимальная ставка ${min} ⭐`;
       if (n > max) return `Максимальная ставка за один раз ${max} ⭐`;
     }
-    if (product === 'bump' && !getExecutor(userId)) return 'Сначала заполни анкету наставника';
+    if (product === 'bump' && !getExecutor(userId)) return 'Сначала заполни анкету исполнителя';
     if (product === 'bump' && getExecutor(userId).is_hidden) return 'Анкета скрыта из каталога. Сначала верни её';
     if (product === 'request_bump') {
       const r = q('SELECT customer_id, status FROM requests WHERE id = ?').get(Number(requestId) || 0);
@@ -1498,7 +1498,7 @@ export function createApp({ db, bot, config, log = console }) {
       const a = getUser(c.from_user);
       const b = getUser(c.to_user);
       if (!a || !b || a.is_banned || b.is_banned) continue;
-      // Кто в паре наставник: по запросу это тот, кто не заказчик; без запроса тот, кому написали из каталога
+      // Кто в паре исполнитель: по запросу это тот, кто не заказчик; без запроса тот, кому написали из каталога
       const req = c.request_id ? q('SELECT title, customer_id FROM requests WHERE id = ?').get(c.request_id) : null;
       const execId = req && req.customer_id === b.id ? a.id : req && req.customer_id === a.id ? b.id : getExecutor(b.id) ? b.id : a.id;
       if (!getExecutor(execId)) continue;
@@ -1508,8 +1508,8 @@ export function createApp({ db, bot, config, log = console }) {
         if (q('SELECT 1 FROM reviews WHERE author_id = ? AND target_id = ? AND role = ?').get(me.id, other.id, side)) continue;
         notify(
           me.id,
-          `⭐ <b>Как всё прошло?</b>\n\nВы связались ${about}. ${side === 'executor' ? 'Наставник' : 'Заказчик'}: ${mention(other)}.\n\nЕсли поработали вместе, поставь оценку: это полминуты, а другим студентам будет проще выбирать.`,
-          [appButton(side === 'executor' ? 'Оценить наставника' : 'Оценить заказчика', `user/${other.id}/review/${side}`)],
+          `⭐ <b>Как всё прошло?</b>\n\nВы связались ${about}. ${side === 'executor' ? 'Исполнитель' : 'Заказчик'}: ${mention(other)}.\n\nЕсли поработали вместе, поставь оценку: это полминуты, а другим студентам будет проще выбирать.`,
+          [appButton(side === 'executor' ? 'Оценить исполнителя' : 'Оценить заказчика', `user/${other.id}/review/${side}`)],
         );
         asked++;
       }

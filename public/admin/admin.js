@@ -327,8 +327,8 @@ function renderFunnel(f, params) {
     <p class="hint lead">Берём всех, кто пришёл ${f.period === 'all' ? 'за всё время' : `за последние ${f.period} дней`}, и смотрим, до какого шага они дошли к сегодняшнему дню. На каждом шаге только те, кто прошёл и все предыдущие.
       ${f.tracked_since ? `<br>Открытия приложения записываются с ${fmtDate(f.tracked_since, false)}. Кто пришёл раньше, считается открывшим, только если что-то сделал в приложении.` : ''}</p>
     <div class="grid two">
-      ${funnelCard('Заказчики', 'путь через запрос', f.customer, side.direct ? `Ещё <b>${num(side.direct)}</b> написали наставнику прямо из каталога, без своего запроса.` : '')}
-      ${funnelCard('Наставники', '', f.executor, side.exec_contacted_no_response ? `Ещё <b>${num(side.exec_contacted_no_response)}</b> с анкетой не откликались, но им написали из каталога.` : '')}
+      ${funnelCard('Заказчики', 'путь через запрос', f.customer, side.direct ? `Ещё <b>${num(side.direct)}</b> написали исполнителю прямо из каталога, без своего запроса.` : '')}
+      ${funnelCard('Исполнители', '', f.executor, side.exec_contacted_no_response ? `Ещё <b>${num(side.exec_contacted_no_response)}</b> с анкетой не откликались, но им написали из каталога.` : '')}
     </div>
     <h2>Что происходит с запросами</h2>
     <div class="grid tiles">
@@ -346,7 +346,7 @@ function renderFunnel(f, params) {
         <ul class="howto">
           <li><b>Открыли приложение</b>: человек запустил бота, но мини-приложение так и не открыл. Отвал тут значит, что приветствие в боте не зовёт дальше.</li>
           <li><b>Создали запрос</b> и <b>Заполнили анкету</b>: открыл, посмотрел и ушёл. Проверить, понятно ли с первого экрана, что делать.</li>
-          <li><b>Получили отклик</b>: запросы остаются без ответа, наставников по этому предмету или вузу мало.</li>
+          <li><b>Получили отклик</b>: запросы остаются без ответа, исполнителей по этому предмету или вузу мало.</li>
           <li><b>Связались</b>: отклики есть, но «Написать» не нажимают. Смотреть на цены и тексты откликов.</li>
           <li><b>Отзыв</b>: договорились, но не оценили. Здесь помогают напоминания.</li>
         </ul>
@@ -392,7 +392,7 @@ const VIEWS = {
         ${tile('Жалобы без ответа', num(s.inbox.complaints), 'разобрать', '#complaints', s.inbox.complaints > 0)}
         ${tile('Обращения без ответа', num(s.inbox.support), 'ответить', '#support', s.inbox.support > 0)}
         ${tile('Пользователи', num(T.users), `+${num(D.users)} за сутки · ${num(D.active)} заходили`, '#users')}
-        ${tile('Наставники', num(T.executors), `в каталоге ${num(T.executors_visible)}`)}
+        ${tile('Исполнители', num(T.executors), `в каталоге ${num(T.executors_visible)}`)}
         ${tile('Запросы', num(T.requests), `открыто ${num(T.requests_open)} · +${num(D.requests)} за сутки`, '#requests')}
         ${tile('Отклики', num(T.responses), `+${num(D.responses)} за сутки`)}
         ${tile('Нажали «Написать»', num(T.contacts), `+${num(D.contacts)} за сутки`)}
@@ -412,7 +412,7 @@ const VIEWS = {
       <h2>Откуда люди</h2>
       <div class="grid two">
         ${barsList('Источники новых пользователей за 30 дней', s.sources)}
-        ${barsList('Наставники по вузам', s.universities)}
+        ${barsList('Исполнители по вузам', s.universities)}
       </div>`;
   },
 
@@ -438,12 +438,12 @@ const VIEWS = {
       path: '/users',
       search: 'Имя, @ник или Telegram id',
       filters: [
-        ['filter', [['all', 'Все'], ['executors', 'Наставники'], ['new', 'Новые за неделю'], ['banned', 'Заблокированы']]],
+        ['filter', [['all', 'Все'], ['executors', 'Исполнители'], ['new', 'Новые за неделю'], ['banned', 'Заблокированы']]],
         ['sort', [['new', 'Сначала новые'], ['seen', 'Недавно заходили']]],
       ],
       columns: ['Пользователь', 'Вуз', 'Роль', 'Запросов ', 'Жалоб ', 'Пришёл', 'Заходил'],
       row: (u) => `<td>${person(u)}</td><td class="clip">${h(u.university || '—')}</td>
-        <td>${u.is_executor ? '<span class="badge green">наставник</span>' : '<span class="hint">заказчик</span>'}</td>
+        <td>${u.is_executor ? '<span class="badge green">исполнитель</span>' : '<span class="hint">заказчик</span>'}</td>
         <td class="num">${num(u.requests)}</td><td class="num">${u.complaints ? `<span class="badge red">${u.complaints}</span>` : '0'}</td>
         <td class="nowrap">${fmtDate(u.created_at, false)}${u.start_param ? `<div class="hint clip">${h(u.start_param)}</div>` : ''}</td><td class="nowrap">${ago(u.last_seen_at)}</td>`,
       onRow: (u) => (location.hash = `users/${u.id}`),
@@ -472,7 +472,7 @@ const VIEWS = {
       filters: [['rating', [['all', 'Все'], ['low', '1–2 ★'], ['text', 'С текстом']]]],
       columns: ['Оценка', 'Кто', 'Кого', 'Отзыв', 'Когда', ''],
       row: (r) => `<td class="stars">${starsLine(r.rating)}</td><td>${person(r.author)}</td>
-        <td>${person(r.target)}<div class="hint">как ${r.role === 'executor' ? 'наставника' : 'заказчика'}</div></td>
+        <td>${person(r.target)}<div class="hint">как ${r.role === 'executor' ? 'исполнителя' : 'заказчика'}</div></td>
         <td><div class="clip">${h(r.text) || '<span class="hint">без текста</span>'}</div></td><td class="nowrap">${fmtDate(r.created_at)}</td>
         <td><button class="btn small danger" data-del="${r.id}">Удалить</button></td>`,
       extra: (tbody, items, reload) => bindReviewDelete(tbody, reload),
@@ -616,7 +616,7 @@ async function userCard(main, id) {
   const table = (cols, rows) =>
     rows ? `<div class="table-wrap"><table><thead><tr>${cols.map((c) => `<th>${c}</th>`).join('')}</tr></thead><tbody>${rows}</tbody></table></div>` : '<div class="card hint">Пусто</div>';
   const reviewRows = (list, who) =>
-    list.map((r) => `<tr><td class="stars">${starsLine(r.rating)}</td><td>${person(r[who])}<div class="hint">как ${r.role === 'executor' ? 'наставник' : 'заказчик'}</div></td><td><div class="clip">${h(r.text) || '<span class="hint">без текста</span>'}</div></td><td class="nowrap">${fmtDate(r.created_at)}</td><td><button class="btn small danger" data-del="${r.id}">Удалить</button></td></tr>`).join('');
+    list.map((r) => `<tr><td class="stars">${starsLine(r.rating)}</td><td>${person(r[who])}<div class="hint">как ${r.role === 'executor' ? 'исполнитель' : 'заказчик'}</div></td><td><div class="clip">${h(r.text) || '<span class="hint">без текста</span>'}</div></td><td class="nowrap">${fmtDate(r.created_at)}</td><td><button class="btn small danger" data-del="${r.id}">Удалить</button></td></tr>`).join('');
   main.innerHTML = `<div class="crumbs"><a href="#users">← Пользователи</a></div>
     <h1>${person(u, { big: true, link: false })}</h1>
     <div class="actions" style="margin-bottom:18px">
@@ -636,17 +636,17 @@ async function userCard(main, id) {
         <div class="k">Откуда</div><div class="v">${h(u.start_param || '—')}</div>
         <div class="k">Пригласил</div><div class="v">${u.referrer ? person(u.referrer) : '—'}</div>
         <div class="k">Привёл людей</div><div class="v">${num(u.invited)}</div>
-        <div class="k">Как наставник</div><div class="v">${rating(d.ratings.executor)}</div>
+        <div class="k">Как исполнитель</div><div class="v">${rating(d.ratings.executor)}</div>
         <div class="k">Как заказчик</div><div class="v">${rating(d.ratings.customer)}</div>
         <div class="k">Активность</div><div class="v">запросов ${d.stats.requests} · откликов ${d.stats.responses} · ему написали ${d.stats.contacts_in} · он написал ${d.stats.contacts_out}</div>
       </div>
       <div class="card">
-        ${e ? `<div class="actions" style="margin-bottom:8px"><b>Анкета наставника</b>${e.is_hidden ? '<span class="badge">скрыта</span>' : '<span class="badge green">в каталоге</span>'}${e.bumped_until > Date.now() / 1000 ? `<span class="badge orange">в топе, ${num(e.bump_stars)} ⭐</span>` : ''}</div>
+        ${e ? `<div class="actions" style="margin-bottom:8px"><b>Анкета исполнителя</b>${e.is_hidden ? '<span class="badge">скрыта</span>' : '<span class="badge green">в каталоге</span>'}${e.bumped_until > Date.now() / 1000 ? `<span class="badge orange">в топе, ${num(e.bump_stars)} ⭐</span>` : ''}</div>
           <div class="kv"><div class="k">${(e.universities || []).length > 1 ? 'Вузы' : 'Вуз'}</div><div class="v">${h(e.university)}</div>
           <div class="k">Предметы</div><div class="v">${h(e.subjects.join(', ') || '—')}</div>
           <div class="k">Типы работ</div><div class="v">${h(e.work_types.join(', ') || '—')}</div>
           <div class="k">Цена от</div><div class="v">${e.price_from ? num(e.price_from) + ' ₽' : '—'}</div></div>
-          ${e.about ? `<div class="quote">${h(e.about)}</div>` : ''}` : '<div class="hint">Анкеты наставника нет</div>'}
+          ${e.about ? `<div class="quote">${h(e.about)}</div>` : ''}` : '<div class="hint">Анкеты исполнителя нет</div>'}
       </div>
     </div>
     <h2>Жалобы на него (${d.complaints_about.length})</h2>
@@ -696,7 +696,7 @@ async function requestCard(main, id) {
       <div class="card"><b>Описание</b><div class="quote">${h(r.description) || '<span class="hint">нет</span>'}</div></div>
     </div>
     <h2>Отклики (${r.responses.length})</h2>
-    ${r.responses.length ? `<div class="table-wrap"><table><thead><tr><th>Наставник</th><th>Сообщение</th><th class="num">Цена</th><th>Когда</th></tr></thead><tbody>
+    ${r.responses.length ? `<div class="table-wrap"><table><thead><tr><th>Исполнитель</th><th>Сообщение</th><th class="num">Цена</th><th>Когда</th></tr></thead><tbody>
       ${r.responses.map((x) => `<tr><td>${person(x.executor)}</td><td><div class="quote">${h(x.message)}</div></td><td class="num">${x.price ? num(x.price) + ' ₽' : '—'}</td><td class="nowrap">${fmtDate(x.created_at)}</td></tr>`).join('')}
     </tbody></table></div>` : '<div class="card hint">Откликов нет</div>'}
     ${r.complaints.length ? `<h2>Жалобы (${r.complaints.length})</h2><div class="table-wrap"><table><tbody>${r.complaints.map((c) => `<tr>${complaintRow(c)}</tr>`).join('')}</tbody></table></div>` : ''}`;
