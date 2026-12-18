@@ -82,7 +82,6 @@ const ICON = {
   arrow: '<svg viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></svg>',
   cap: '<svg viewBox="0 0 24 24"><path d="M2.5 9.5 12 5l9.5 4.5L12 14z"/><path d="M6.5 11.6v4.2c3.3 2.3 7.7 2.3 11 0v-4.2"/><path d="M21.5 9.5v5"/></svg>',
   tag: '<svg viewBox="0 0 24 24"><path d="M3.5 12.4V5.5a2 2 0 0 1 2-2h6.9a2 2 0 0 1 1.4.6l6.1 6.1a2 2 0 0 1 0 2.8l-6.9 6.9a2 2 0 0 1-2.8 0l-6.1-6.1a2 2 0 0 1-.6-1.4Z"/><path d="M8.2 8.2h.01"/></svg>',
-  myreq: '<svg viewBox="0 0 24 24"><path d="M12 20H6a1.5 1.5 0 0 1-1.5-1.5v-13A1.5 1.5 0 0 1 6 4h10a1.5 1.5 0 0 1 1.5 1.5v5"/><path d="M8 8.5h6M8 12h3.5"/><circle cx="17.5" cy="14.3" r="2.1"/><path d="M13.6 20.5c.3-2 1.9-3.3 3.9-3.3s3.6 1.3 3.9 3.3"/></svg>',
   book: '<svg viewBox="0 0 24 24"><path d="M4 5.5c3-1 5.5-.6 8 1.2 2.5-1.8 5-2.2 8-1.2V19c-3-1-5.5-.6-8 1.2-2.5-1.8-5-2.2-8-1.2z"/><path d="M12 6.7v13.5"/></svg>',
 };
 
@@ -940,9 +939,6 @@ const growAll = (root) => root.querySelectorAll('textarea').forEach(grow);
 document.addEventListener('input', (e) => e.target.matches?.('textarea') && grow(e.target));
 // Стрелка «дальше» в строках выбора: та же, что в меню профиля
 const CHEV = '<i class="chev-r"></i>';
-// Свои запросы в ленте не показываются, они открываются этой кнопкой рядом с фильтрами.
-// Точка, пока есть отклики, которые автор ещё не видел
-const myRequestsIcon = () => `<button class="icon-btn" data-href="my-requests" aria-label="Мои запросы">${ICON.myreq}${state.me?.stats?.requests_new ? '<span class="dot"></span>' : ''}</button>`;
 const filterIcon = (active) => `<button class="icon-btn" data-filters aria-label="Фильтры"><svg viewBox="0 0 24 24"><path d="M4 6h16M7 12h10M10 18h4"/></svg>${active ? '<span class="dot"></span>' : ''}</button>`;
 
 // Шторка фильтров: поля задаются списком, общий код для запросов и исполнителей не нужен
@@ -1045,7 +1041,7 @@ async function renderRequests(_, alive) {
   });
   $app.innerHTML = `
     <div class="list-head">
-    <div class="search"><input type="search" placeholder="Поиск по запросам" value="${esc(state.reqQuery)}" data-q />${filterIcon(chipsFor.length)}${myRequestsIcon()}</div>
+    <div class="search"><input type="search" placeholder="Поиск по запросам" value="${esc(state.reqQuery)}" data-q />${filterIcon(chipsFor.length)}</div>
     ${chipList.length ? `<div class="chips scroll">${chipList.map((c) => `<span class="chip on fchip"><button data-open="${c.key}"><span class="t">${esc(c.text)}</span>${c.more ? `<span class="n">+${c.more}</span>` : ''}</button><button class="x" data-clear="${c.key}" aria-label="Убрать фильтр">✕</button></span>`).join('')}</div>` : ''}</div>
     <div data-list class="list-gap">${skeleton()}</div>
     <button class="btn fab" data-new><span class="plus">${ICON.plus}</span>Новый запрос</button>`;
@@ -1093,7 +1089,7 @@ async function renderRequests(_, alive) {
     const { items } = await api('/api/requests?' + qs);
     if (!alive()) return;
     const list = $app.querySelector('[data-list]');
-    // Своих запросов в ленте нет: они открываются кнопкой рядом с фильтрами
+    // Своих запросов в ленте нет: они во вкладке «Отклики», в «Мне откликнулись»
     if (items.length) list.innerHTML = items.map((r) => requestCard(r)).join('');
     else if (state.reqQuery || chipsFor.length) {
       // чаще всего мешают фильтры по своему вузу и своим предметам, которые стоят с первого входа
@@ -1126,13 +1122,15 @@ async function renderRequests(_, alive) {
   await load();
 }
 
-// «Отклики»: мои запросы с откликами на них и чужие запросы, на которые откликнулся я. Лента идёт по последнему отклику.
-// Новый запрос создаётся только в ленте, а все свои запросы собраны в профиле, в «Истории запросов»
+// «Отклики»: мои запросы с откликами на них и чужие запросы, на которые откликнулся я. Лента идёт по последнему отклику,
+// закрытые запросы всегда внизу (порядок задаёт сервер).
+// Новый запрос создаётся только в ленте. Своих запросов в ленте нет: все они здесь, в «Мне откликнулись», и с откликами, и без
 async function renderMy(_, alive) {
   const seg = state.inboxSeg === 'responded' ? 'responded' : 'incoming';
   const fresh = state.me?.stats?.requests_new || 0;
+  // Переключатель в шапке, как поиск в ленте: при прокрутке остаётся сверху на фоне экрана, карточки уходят под него
   $app.innerHTML = `
-    <div class="seg"><button data-seg="incoming">Мне откликнулись${fresh ? '<span class="new-dot" role="img" aria-label="есть новые отклики"></span>' : ''}</button><button data-seg="responded">Мои отклики</button></div>
+    <div class="list-head"><div class="seg"><button data-seg="incoming">Мне откликнулись${fresh ? '<span class="new-dot" role="img" aria-label="есть новые отклики"></span>' : ''}</button><button data-seg="responded">Мои отклики</button></div></div>
     <div data-list class="list-gap">${skeleton()}</div>`;
   $app.querySelectorAll('[data-seg]').forEach((b) => {
     b.classList.toggle('on', b.dataset.seg === seg);
@@ -1156,7 +1154,7 @@ async function renderMy(_, alive) {
   bindHrefs(list);
 }
 
-// «Мои запросы»: кнопка рядом с фильтрами ленты и пункт в профиле. Все свои запросы, открытые сверху
+// «Мои запросы»: пункт в профиле и плитка с числом запросов. Все свои запросы, открытые сверху
 async function renderMyRequests(_, alive) {
   const { items } = await api('/api/requests?scope=mine');
   if (!alive()) return;

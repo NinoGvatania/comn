@@ -726,27 +726,29 @@ export function createApp({ db, bot, config, log = console }) {
     if (query.scope === 'mine') {
       return { items: q(`${REQ_SELECT} WHERE rq.customer_id = ? ORDER BY rq.status = 'open' DESC, rq.created_at DESC LIMIT 100`).all(user.id).map((r) => withNew(r, withFav(r))) };
     }
-    // «Отклики» → «Мне откликнулись»: все мои запросы, и с откликами, и без. Наверху тот, на который откликнулись последним;
-    // запрос без откликов стоит по времени публикации. Отклики заблокированных не двигают запрос вверх
+    // «Отклики» → «Мне откликнулись»: все мои запросы, и с откликами, и без. Открытые сверху, закрытые всегда под ними.
+    // В каждой группе наверху тот, на который откликнулись последним; запрос без откликов стоит по времени публикации.
+    // Отклики заблокированных не двигают запрос вверх
     if (query.scope === 'inbox') {
       return {
         items: q(`SELECT * FROM (${REQ_SELECT.replace(' FROM requests rq', `,
             (SELECT MAX(r.created_at) FROM responses r JOIN users a ON a.id = r.executor_id
               WHERE r.request_id = rq.id AND a.is_banned = 0) AS last_response_at
-          FROM requests rq`)} WHERE rq.customer_id = ?) ORDER BY COALESCE(last_response_at, created_at) DESC, id DESC LIMIT 100`)
+          FROM requests rq`)} WHERE rq.customer_id = ?) ORDER BY status = 'open' DESC, COALESCE(last_response_at, created_at) DESC, id DESC LIMIT 100`)
           .all(user.id)
           .map((r) => ({ ...withNew(r, withFav(r)), last_response_at: r.last_response_at || null })),
       };
     }
-    // «Мои» → «Мои отклики»: запросы, на которые я откликнулся, по времени моего отклика, свежие сверху
+    // «Мои» → «Мои отклики»: запросы, на которые я откликнулся. Открытые сверху, закрытые под ними;
+    // в каждой группе по времени моего отклика, свежие сверху
     if (query.scope === 'responded') {
       return {
-        items: q(`${REQ_SELECT.replace(' FROM requests rq', ', me.created_at AS my_response_at FROM requests rq')} JOIN responses me ON me.request_id = rq.id AND me.executor_id = ? ORDER BY me.created_at DESC, me.id DESC LIMIT 100`)
+        items: q(`${REQ_SELECT.replace(' FROM requests rq', ', me.created_at AS my_response_at FROM requests rq')} JOIN responses me ON me.request_id = rq.id AND me.executor_id = ? ORDER BY rq.status = 'open' DESC, me.created_at DESC, me.id DESC LIMIT 100`)
           .all(user.id)
           .map((r) => ({ ...withFav(r), my_response_at: r.my_response_at })),
       };
     }
-    // Своих запросов в ленте нет совсем: они открываются отдельной кнопкой рядом с фильтрами (scope=mine)
+    // Своих запросов в ленте нет совсем: они во вкладке «Отклики», в «Мне откликнулись» (scope=inbox)
     const where = ["rq.status = 'open'", 'u.is_banned = 0', 'rq.customer_id != ?'];
     const args = [user.id];
     for (const k of ['category', 'work_type']) {
