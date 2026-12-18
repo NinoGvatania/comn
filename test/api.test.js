@@ -1592,3 +1592,67 @@ test('админка: воронка заказчиков, исполнител�
     server.close();
   }
 });
+
+test('«Отклики»: мои запросы по последнему отклику, запросы без откликов тоже видны', async () => {
+  const { db, server, port } = await setup();
+  try {
+    const cust = client(port, { id: 70, first_name: 'Заказчик' });
+    const ex1 = client(port, { id: 71, first_name: 'Первый' });
+    const ex2 = client(port, { id: 72, first_name: 'Второй' });
+    for (const x of [ex1, ex2]) await x('PUT', '/api/executor', { university: 'МГУ', subjects: ['Физика'] });
+    const mk = async (title) => { const d = (await cust('POST', '/api/requests', { category: 'work', title, subject: 'Физика' })).data; return d.id ?? d.request?.id; };
+    const a = await mk('Запрос А'), b = await mk('Запрос Б'), c = await mk('Запрос В');
+    db.prepare('UPDATE requests SET created_at = ? WHERE id = ?').run(1000, a);
+    db.prepare('UPDATE requests SET created_at = ? WHERE id = ?').run(2000, b);
+    db.prepare('UPDATE requests SET created_at = ? WHERE id = ?').run(3000, c);
+    const inbox = async () => (await cust('GET', '/api/requests?scope=inbox')).data.items.map((x) => [x.id, x.responses_count]);
+    assert.deepEqual(await inbox(), [[c, 0], [b, 0], [a, 0]], 'без откликов: по времени публикации');
+    await ex1('POST', `/api/requests/${a}/responses`, { message: 'Помогу' });
+    db.prepare('UPDATE responses SET created_at = 5000 WHERE request_id = ?').run(a);
+    await ex2('POST', `/api/requests/${b}/responses`, { message: 'И я' });
+    db.prepare('UPDATE responses SET created_at = 4000 WHERE request_id = ?').run(b);
+    assert.deepEqual(await inbox(), [[a, 1], [b, 1], [c, 0]], 'наверху запрос с самым свежим откликом');
+    await ex2('POST', `/api/requests/${c}/responses`, { message: 'Могу' });
+    const items = (await cust('GET', '/api/requests?scope=inbox')).data.items;
+    assert.equal(items[0].id, c, 'новый отклик поднимает запрос в топ');
+    assert.equal(items[0].responses_new, 1);
+    assert.ok(items[0].last_response_at > 5000);
+    assert.equal((await ex1('GET', '/api/requests?scope=inbox')).data.items.length, 0, 'чужие запросы не видны');
+    // Мои отклики: по времени моего отклика
+    db.prepare('UPDATE responses SET created_at = 100 WHERE request_id = ? AND executor_id = 72').run(c);
+    assert.deepEqual((await ex2('GET', '/api/requests?scope=responded')).data.items.map((x) => x.id), [b, c]);
+  } finally {
+    server.close();
+  }
+});
+
+test('отклик можно отозвать, пока заказчик не выбрал тебя исполнителем', async () => {
+  const { db, sent, server, port } = await setup();
+  try {
+    const cust = client(port, { id: 80, first_name: 'Заказчик' });
+    const ex = client(port, { id: 81, first_name: 'Исполнитель' });
+    const other = client(port, { id: 82, first_name: 'Чужой' });
+    await ex('PUT', '/api/executor', { university: 'МГУ', subjects: ['Физика'] });
+    const mk = async (title) => { const d = (await cust('POST', '/api/requests', { category: 'work', title, subject: 'Физика' })).data; return d.id ?? d.request?.id; };
+    const a = await mk('Запрос А');
+    await ex('POST', `/api/requests/${a}/responses`, { message: 'Помогу' });
+    assert.equal((await other('DELETE', `/api/requests/${a}/responses`)).status, 404, 'чужой отклик не удалить');
+    assert.equal((await ex('DELETE', `/api/requests/${a}/responses`)).status, 200);
+    assert.equal((await cust('GET', `/api/requests/${a}`)).data.responses.length, 0, 'у заказчика отклик пропал');
+    assert.equal((await ex('GET', '/api/requests?scope=responded')).data.items.length, 0, 'и из «Моих откликов»');
+    const notes = () => sent.filter((m) => m.body?.chat_id === 80 && textOf(m).includes('Новый отклик')).length;
+    assert.equal(notes(), 1);
+    assert.equal((await ex('POST', `/api/requests/${a}/responses`, { message: 'Передумал' })).status, 200, 'можно откликнуться заново');
+    assert.equal(notes(), 1, 'повторный отклик после отзыва не шлёт заказчику второе уведомление');
+    // Отозванные считаются в суточный лимит
+    for (let i = 0; i < 29; i++) db.prepare('INSERT INTO response_withdrawals (request_id, executor_id, response_created_at, created_at) VALUES (?, 81, ?, ?)').run(a, Math.floor(Date.now() / 1000), Math.floor(Date.now() / 1000));
+    const b = await mk('Запрос Б');
+    assert.equal((await ex('POST', `/api/requests/${b}/responses`, { message: 'Ещё' })).status, 429, 'лимит учитывает отозванные');
+    db.prepare('DELETE FROM response_withdrawals WHERE executor_id = 81').run();
+    // Выбран исполнителем: отозвать нельзя
+    await cust('POST', `/api/requests/${a}/close`, { executor_id: 81 });
+    assert.equal((await ex('DELETE', `/api/requests/${a}/responses`)).status, 400);
+  } finally {
+    server.close();
+  }
+});

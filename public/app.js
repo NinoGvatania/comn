@@ -455,11 +455,11 @@ $tabbar.addEventListener('click', (e) => {
   const b = e.target.closest('button[data-tab]');
   if (!b) return;
   haptic('soft');
-  // Пришли новые отклики: «Мои» открываются сразу на них
+  // Пришли новые отклики: «Отклики» открываются сразу на них
   if (b.dataset.tab === 'my' && state.me?.stats?.requests_new) (state.inboxSeg = 'incoming'), set('inboxSeg', 'incoming');
   go(b.dataset.tab);
 });
-// Точка на вкладке «Мои», пока есть новые отклики на мои запросы. Без числа, как и на переключателе внутри
+// Точка на вкладке «Отклики», пока есть новые отклики на мои запросы. Без числа, как и на переключателе внутри
 function paintTabs() {
   const tab = $tabbar.querySelector('[data-tab="my"]');
   let mark = tab.querySelector('.new-dot');
@@ -808,9 +808,10 @@ const responsesMark = (n, fresh = 0) =>
 // время публикации есть на экране запроса, а лента и так идёт от свежих к старым (выше только «Топ»).
 // В нижней строке всегда два элемента: кто слева и одно значение справа.
 // У своего запроса имя не нужно, на его месте стоит метка «Твой запрос».
-const requestCard = (r, { showCustomer = true } = {}) => `
-  <div class="card tap req-card" data-href="request/${r.id}">
-    <div class="row between req-top"><span class="ellipsis">${esc(r.subject || reqKind(r))}</span><span class="row" style="gap:6px;flex:none">${r.is_bumped && r.status === 'open' ? `<span class="badge top">${ICON.flame}Топ</span>` : ''}${r.status === 'closed' && showCustomer ? '<span class="badge grey">Закрыт</span>' : ''}${r.is_favorite !== undefined && showCustomer && !r.is_mine ? favBtn('request', r.id, r.is_favorite) : ''}</span></div>
+// when: время справа вверху (во «Мне откликнулись» это время последнего отклика)
+const requestCard = (r, { showCustomer = true, when = 0 } = {}) => `
+  <div class="card tap req-card${!showCustomer && r.responses_new ? ' is-new' : ''}" data-href="request/${r.id}">
+    <div class="row between req-top"><span class="ellipsis">${esc(r.subject || reqKind(r))}</span><span class="row" style="gap:6px;flex:none">${when ? `<span class="nowrap">${ago(when)}</span>` : ''}${r.is_bumped && r.status === 'open' ? `<span class="badge top">${ICON.flame}Топ</span>` : ''}${r.status === 'closed' && showCustomer ? '<span class="badge grey">Закрыт</span>' : ''}${r.is_favorite !== undefined && showCustomer && !r.is_mine ? favBtn('request', r.id, r.is_favorite) : ''}</span></div>
     <div class="title">${esc(r.title)}</div>
     <div class="req-facts">${reqFacts(r)}</div>
     <div class="row between req-bottom">
@@ -1011,24 +1012,7 @@ async function renderRequests(_, alive) {
   await load();
 }
 
-// Отклик на мой запрос во «Входящих». Сверху, на какой запрос и когда (как предмет у карточки запроса),
-// дальше как у исполнителя в каталоге: кто откликнулся, что написал, внизу его цена и «Написать».
-// Нажатие открывает запрос со всеми откликами
-const incomingCard = (x) => `
-  <div class="card tap resp-item${x.is_new ? ' is-new' : ''}" data-href="request/${x.request.id}">
-    <div class="row between req-top"><span class="ellipsis">«${esc(x.request.title)}»</span><span class="nowrap">${ago(x.created_at)}</span></div>
-    <div class="ex-head">${listAvatar(x.executor, x.executor.league)}<div class="grow" style="min-width:0">
-      <div class="ex-name">${esc(x.executor.name)}${x.is_new ? ' <span class="badge new">новый</span>' : x.is_chosen ? ' <span class="badge ok">выбран</span>' : ''}</div>
-      <div class="ex-meta">${leagueTag(x.executor.league)}${ratingLine(x.executor.rating, '')}</div>
-    </div></div>
-    <div class="resp-msg">${esc(x.message)}</div>
-    <div class="ex-foot">
-      <span class="ex-price">${x.price ? `<b>${fmtNum(x.price)} ₽</b>` : 'цена договорная'}</span>
-      <button class="btn small" data-contact="${x.executor.id}" data-req="${x.request.id}">${ICON.send}Написать</button>
-    </div>
-  </div>`;
-
-// «Мои»: входящие. Отклики на мои запросы и мои отклики на чужие, больше ничего.
+// «Отклики»: мои запросы с откликами на них и чужие запросы, на которые откликнулся я. Лента идёт по последнему отклику.
 // Новый запрос создаётся только в ленте, а все свои запросы собраны в профиле, в «Истории запросов»
 async function renderMy(_, alive) {
   const seg = state.inboxSeg === 'responded' ? 'responded' : 'incoming';
@@ -1042,16 +1026,14 @@ async function renderMy(_, alive) {
   });
   const list = $app.querySelector('[data-list]');
   if (seg === 'incoming') {
-    const { items } = await api('/api/responses/incoming', { fresh: true });
+    // Мои запросы, и с откликами, и без. Наверху тот, на который откликнулись последним; тап открывает запрос со всеми откликами
+    const { items } = await api('/api/requests?scope=inbox', { fresh: true });
     if (!alive()) return;
     list.innerHTML = items.length
-      ? items.map(incomingCard).join('')
-      : state.me.stats.requests
-        ? emptyState({ icon: 'hourglass', color: 'var(--c-sky)', center: true, title: 'Откликов пока нет', text: 'Бот напишет, как только кто-то откликнется на твой запрос.' })
-        : emptyState({ icon: 'pencil', color: 'var(--c-lime)', center: true, title: 'Здесь будут отклики', text: 'Опиши задачу во вкладке «Запросы», и студенты откликнутся. Это бесплатно.', actions: ['<button class="btn small" data-href="request/new">Создать запрос</button>'] });
-    list.querySelectorAll('[data-contact]').forEach((b) => b.addEventListener('click', () => contact(Number(b.dataset.contact), Number(b.dataset.req))));
+      ? items.map((r) => requestCard(r, { showCustomer: false, when: r.last_response_at || r.created_at })).join('')
+      : emptyState({ icon: 'pencil', color: 'var(--c-lime)', center: true, title: 'Здесь будут отклики', text: 'Опиши задачу во вкладке «Запросы», и студенты откликнутся. Это бесплатно.', actions: ['<button class="btn small" data-href="request/new">Создать запрос</button>'] });
   } else {
-    const { items } = await api('/api/requests?scope=responded');
+    const { items } = await api('/api/requests?scope=responded', { fresh: true });
     if (!alive()) return;
     list.innerHTML = items.length
       ? items.map((r) => requestCard(r)).join('')
@@ -1231,7 +1213,8 @@ async function renderRequest([, id], alive) {
     const mr = data.my_response;
     action = `<div class="card"><div class="row between"><span class="badge ok">Отклик отправлен ${ago(mr.created_at)}</span>${r.status === 'open' ? '<button class="btn ghost small" data-edit-resp>Изменить</button>' : ''}</div><div style="white-space:pre-wrap;margin-top:8px">${esc(mr.message)}</div>${mr.price ? `<div class="sub" style="margin-top:6px">Цена: ${fmtNum(mr.price)} ₽</div>` : ''}${mr.updated_at ? `<div class="sub">изменён ${ago(mr.updated_at)}</div>` : ''}</div>
       <p class="sub">Заказчик получил уведомление. Если он напишет, ответь ему в личке. Можно написать первым:</p>
-      <button class="btn block soft" data-contact>Написать заказчику</button>`;
+      <button class="btn block soft" data-contact>Написать заказчику</button>
+      ${data.chosen_executor_id === state.me.user.id ? '' : '<button class="btn block outline" data-del-resp style="margin-top:8px">Отозвать отклик</button>'}`;
   } else if (r.status !== 'open') {
     action = emptyState({ icon: 'lock', color: 'var(--c-sky)', title: 'Запрос закрыт', text: 'Заказчик уже нашёл помощь или снял запрос.', actions: ['<button class="btn small soft" data-href="requests">К ленте запросов</button>'] });
   } else if (!data.has_executor_profile) {
@@ -1244,6 +1227,30 @@ async function renderRequest([, id], alive) {
     <div style="margin-top:12px">${action}</div>`;
   $app.querySelector('[data-contact]')?.addEventListener('click', () => contact(c.id, r.id));
   $app.querySelector('[data-edit-resp]')?.addEventListener('click', () => ((state.editResponse = r.id), router()));
+  // Отозвать отклик: сначала шторка с подтверждением, чтобы не удалить случайно
+  $app.querySelector('[data-del-resp]')?.addEventListener('click', () =>
+    openSheet(
+      'Отозвать отклик?',
+      `<p class="sub">Заказчик больше не увидит твой отклик. Если передумаешь, откликнешься заново, пока запрос открыт.</p>
+       <div class="row" style="margin-top:14px"><button class="btn soft grow" data-no>Оставить</button><button class="btn grow" data-yes>Отозвать</button></div>`,
+      (sh) => {
+        sh.querySelector('[data-no]').addEventListener('click', closeSheet);
+        sh.querySelector('[data-yes]').addEventListener('click', async (e) => {
+          e.target.disabled = true;
+          try {
+            await api(`/api/requests/${r.id}/responses`, { method: 'DELETE' });
+            for (const k of cache.keys()) if (k.startsWith('/api/requests')) cache.delete(k);
+            closeSheet();
+            toast('Отклик отозван');
+            router();
+          } catch (err) {
+            e.target.disabled = false;
+            toast(err.message);
+          }
+        });
+      },
+    ),
+  );
   $app.querySelector('[data-cancel-edit]')?.addEventListener('click', () => ((state.editResponse = null), router()));
   $app.querySelector('[data-respond]')?.addEventListener('click', async (e) => {
     const message = $app.querySelector('[data-msg]').value.trim();
