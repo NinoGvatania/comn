@@ -544,22 +544,18 @@ export function createApp({ db, bot, config, log = console }) {
   };
 
   // Платформа только запускается: в приложении плашка «собираем первых авторов» и вход в общий чат.
-  // uni_executors: сколько анкет уже есть в вузе человека, чтобы при нуле сказать «стань первым».
-  // Считаем как каталог: скрытые анкеты и забаненных не считаем, иначе плашка обещает авторов, которых не видно
-  const launchInfo = (user, ex) => {
-    const uni = ex?.university || user.university || '';
-    const uniExecutors = uni
-      ? q(`SELECT COUNT(*) AS c FROM executor_profiles p JOIN users u ON u.id = p.user_id WHERE ${HAS_UNI} AND u.is_banned = 0 AND p.is_hidden = 0 AND p.user_id != ?`).get(uni, user.id).c
-      : null;
+  // Своего вуза у пользователя нет (вуз есть только у запроса и в анкете исполнителя), поэтому плашка общая для всех
+  const launchInfo = () => {
     // Ссылка «Позвать друзей»: на бота с меткой friend, в админке такие новички видны отдельным источником
     const inviteUrl = config.botUsername ? `https://t.me/${config.botUsername}?start=friend` : '';
-    return { banner: config.launchBanner, community_url: config.communityUrl, invite_url: inviteUrl, university: uni, uni_executors: uniExecutors };
+    return { banner: config.launchBanner, community_url: config.communityUrl, invite_url: inviteUrl };
   };
 
   route('GET', '/api/me', ({ user }) => {
     const ex = getExecutor(user.id);
     return {
-      user: { ...publicUser(user), university: user.university },
+      // Своего вуза у пользователя нет: новичок видит всех без фильтров, вузы есть только у запросов и в анкете исполнителя
+      user: publicUser(user),
       executor: ex && { ...executorRow(ex), ...(ex.bumped_until > now() ? { bump_rank: bumpPlace('executor_profiles', 'user_id', user.id, ex.bump_stars) } : {}) },
       ratings: { executor: ratingOf(user.id, 'executor'), customer: ratingOf(user.id, 'customer') },
       stats: statsOf(user, true),
@@ -567,19 +563,13 @@ export function createApp({ db, bot, config, log = console }) {
       // Лестница лиг и правила очков: экран «Как работают лиги» рисуется по ним
       leagues: { list: LEAGUES.map(({ key, title, points }) => ({ key, title, points })), top: LEGEND_TOP, points: POINTS },
       affiliate: affiliateCard(user.id),
-      launch: launchInfo(user, ex),
+      launch: launchInfo(),
       config: {
         prices: config.prices,
         is_admin: config.adminIds.includes(user.id),
       },
       catalog: { categories: CATEGORIES, universities: UNIVERSITIES, university_groups: UNIVERSITY_GROUPS, subjects: SUBJECTS, subject_groups: SUBJECT_GROUPS, work_types: WORK_TYPES },
     };
-  });
-
-  route('PUT', '/api/me', ({ user, body }) => {
-    const university = str(body.university, 120, 'Вуз');
-    q('UPDATE users SET university = ? WHERE id = ?').run(university || null, user.id);
-    return { ok: true };
   });
 
   // Создать или обновить анкету исполнителя
@@ -608,7 +598,6 @@ export function createApp({ db, bot, config, log = console }) {
         university, JSON.stringify(universities), JSON.stringify(subjects), JSON.stringify(workTypes), about, priceFrom, notifyNew, t, user.id,
       );
     }
-    if (!user.university) q('UPDATE users SET university = ? WHERE id = ?').run(university, user.id);
     return { executor: executorRow(getExecutor(user.id)) };
   });
 
@@ -655,9 +644,9 @@ export function createApp({ db, bot, config, log = console }) {
     });
     const rows = q(`${SELECT}
       WHERE ${where.join(' AND ')}
-      ORDER BY (CASE WHEN p.bumped_until > ${t} THEN p.bump_stars ELSE 0 END) DESC, (p.bumped_until > ${t}) DESC, ${query.university ? '' : `(${user.university ? HAS_UNI : "''"}) DESC,`}
+      ORDER BY (CASE WHEN p.bumped_until > ${t} THEN p.bump_stars ELSE 0 END) DESC, (p.bumped_until > ${t}) DESC,
         COALESCE(avg_rating, 0) DESC, reviews_count DESC, p.updated_at DESC
-      LIMIT 100`).all(...args, ...(query.university || !user.university ? [] : [user.university]));
+      LIMIT 100`).all(...args);
     return { items: rows.filter((r) => !minRating || (r.avg_rating || 0) >= minRating).map(card) };
   });
 
@@ -677,7 +666,7 @@ export function createApp({ db, bot, config, log = console }) {
         .map((r) => ({ rating: r.rating, text: r.text, created_at: r.updated_at, author: publicUser(r) }));
     const my = (role) => q('SELECT rating, text FROM reviews WHERE author_id = ? AND target_id = ? AND role = ?').get(user.id, target.id, role) || null;
     return {
-      user: { ...publicUser(target), university: target.university, created_at: target.created_at },
+      user: { ...publicUser(target), created_at: target.created_at },
       executor: executorRow(ex),
       stats: statsOf(target),
       league: leagueOf(target.id, ex),
@@ -763,10 +752,14 @@ export function createApp({ db, bot, config, log = console }) {
     for (const k of ['category', 'work_type']) {
       if (query[k]) (where.push(`rq.${k} = ?`), args.push(String(query[k])));
     }
-    // Вузов и предметов может быть несколько: «НИУ ВШЭ|МФТИ»
+    // Вузов и предметов может быть несколько: «НИУ ВШЭ|МФТИ».
+    // Запрос без вуза адресован всем, поэтому он виден при любом фильтре по вузу, в том числе «Мои вузы»
     for (const k of ['university', 'subject']) {
       const list = [...new Set(String(query[k] || '').split('|').map((x) => x.trim()).filter(Boolean))].slice(0, 30);
-      if (list.length) (where.push(`rq.${k} IN (${list.map(() => '?').join(', ')})`), args.push(...list));
+      if (!list.length) continue;
+      const inList = `rq.${k} IN (${list.map(() => '?').join(', ')})`;
+      where.push(k === 'university' ? `(${inList} OR rq.university = '')` : inList);
+      args.push(...list);
     }
     // «Мои предметы»: только предметы из моей анкеты исполнителя (фильтр ленты по умолчанию)
     if (query.my_subjects) (where.push('rq.subject IN (SELECT value FROM executor_profiles p, json_each(p.subjects) WHERE p.user_id = ?)'), args.push(user.id));
@@ -826,7 +819,6 @@ export function createApp({ db, bot, config, log = console }) {
     const t = now();
     const { lastInsertRowid: id } = q(`INSERT INTO requests (customer_id, category, title, description, subject, work_type, university, deadline, budget, created_at)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(user.id, category, title, description, subject, workType, university, deadline, budget, t);
-    if (university && !user.university) q('UPDATE users SET university = ? WHERE id = ?').run(university, user.id);
 
     // Пуш исполнителям того же вуза с этим предметом
     const targets = q(`SELECT p.user_id FROM executor_profiles p JOIN users u ON u.id = p.user_id
