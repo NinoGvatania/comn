@@ -1668,7 +1668,7 @@ test('запуск: плашка «собираем первых авторов�
     const masha = client(port, { id: 10, first_name: 'Маша' });
     const petya = client(port, { id: 20, first_name: 'Петя' });
     let me = (await masha('GET', '/api/me')).data;
-    assert.deepEqual(me.launch, { banner: true, community_url: 'https://t.me/comncourse_chat', university: '', uni_executors: null }, 'вуз не выбран');
+    assert.deepEqual(me.launch, { banner: true, community_url: 'https://t.me/comncourse_chat', invite_url: '', university: '', uni_executors: null }, 'вуз не выбран');
     await masha('PUT', '/api/me', { university: 'МГУ' });
     me = (await masha('GET', '/api/me', undefined)).data;
     assert.equal(me.launch.uni_executors, 0, 'в МГУ пока нет авторов');
@@ -1680,6 +1680,9 @@ test('запуск: плашка «собираем первых авторов�
     // Автор, у которого МГУ вторым вузом анкеты, тоже считается
     await client(port, { id: 30, first_name: 'Вася' })('PUT', '/api/executor', { universities: ['МФТИ', 'МГУ'], subjects: ['Физика'] });
     assert.equal((await masha('GET', '/api/me')).data.launch.uni_executors, 2);
+    // Скрытую анкету не считаем, как и каталог
+    await petya('PUT', '/api/executor/visibility', { hidden: true });
+    assert.equal((await masha('GET', '/api/me')).data.launch.uni_executors, 1, 'скрытая анкета не в счёт');
   } finally {
     server.close();
   }

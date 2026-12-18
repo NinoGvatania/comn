@@ -544,13 +544,16 @@ export function createApp({ db, bot, config, log = console }) {
   };
 
   // Платформа только запускается: в приложении плашка «собираем первых авторов» и вход в общий чат.
-  // uni_executors: сколько анкет уже есть в вузе человека, чтобы при нуле сказать «стань первым»
+  // uni_executors: сколько анкет уже есть в вузе человека, чтобы при нуле сказать «стань первым».
+  // Считаем как каталог: скрытые анкеты и забаненных не считаем, иначе плашка обещает авторов, которых не видно
   const launchInfo = (user, ex) => {
     const uni = ex?.university || user.university || '';
     const uniExecutors = uni
-      ? q(`SELECT COUNT(*) AS c FROM executor_profiles p JOIN users u ON u.id = p.user_id WHERE ${HAS_UNI} AND u.is_banned = 0 AND p.user_id != ?`).get(uni, user.id).c
+      ? q(`SELECT COUNT(*) AS c FROM executor_profiles p JOIN users u ON u.id = p.user_id WHERE ${HAS_UNI} AND u.is_banned = 0 AND p.is_hidden = 0 AND p.user_id != ?`).get(uni, user.id).c
       : null;
-    return { banner: config.launchBanner, community_url: config.communityUrl, university: uni, uni_executors: uniExecutors };
+    // Ссылка «Позвать друзей»: на бота с меткой friend, в админке такие новички видны отдельным источником
+    const inviteUrl = config.botUsername ? `https://t.me/${config.botUsername}?start=friend` : '';
+    return { banner: config.launchBanner, community_url: config.communityUrl, invite_url: inviteUrl, university: uni, uni_executors: uniExecutors };
   };
 
   route('GET', '/api/me', ({ user }) => {

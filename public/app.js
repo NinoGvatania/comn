@@ -486,7 +486,8 @@ function closeSheet() {
 const norm = (t) => String(t).toLowerCase().replace(/ё/g, 'е');
 
 // max: сколько можно выбрать в multi (сверх лимита подсказка, выбор не меняется)
-function pickFrom({ title, options, selected, multi = false, max = 0, allowCustom = true, allowNone = false, onDone }) {
+// noneLabel: подпись кнопки «без выбора». Для фильтров это «Все вузы», «Все предметы», а не безликое «Любой»
+function pickFrom({ title, options, selected, multi = false, max = 0, allowCustom = true, allowNone = false, noneLabel = 'Любой', onDone }) {
   let sel = new Set(multi ? selected || [] : selected ? [selected] : []);
   let filter = '';
   // Для больших справочников (предметы, вузы) показываем группы, как на Автор24
@@ -499,7 +500,7 @@ function pickFrom({ title, options, selected, multi = false, max = 0, allowCusto
     title,
     `<div class="pick-search"><input type="search" placeholder="${allowCustom ? 'Поиск или своё значение' : 'Поиск'}" data-q /></div>
      <div data-list></div>
-     ${allowNone || multi ? `<div class="row pick-foot">${allowNone ? '<button class="btn soft grow" data-none>Любой</button>' : ''}${multi ? '<button class="btn grow" data-done>Готово</button>' : ''}</div>` : ''}`,
+     ${allowNone || multi ? `<div class="row pick-foot">${allowNone ? `<button class="btn soft grow" data-none>${esc(noneLabel)}</button>` : ''}${multi ? '<button class="btn grow" data-done>Готово</button>' : ''}</div>` : ''}`,
     (sheet) => {
       // Шапка, поиск и кнопки стоят на месте, прокручивается только список
       sheet.classList.add('pick');
@@ -715,18 +716,17 @@ async function bidSheet(product, extra = {}) {
   );
 }
 
-// Сразу после публикации: запрос уже в ленте бесплатно, а кому срочно, тот может поднять его в топ
+// Сразу после публикации: запрос уже в ленте бесплатно, а кому срочно, тот может поднять его в топ.
+// Та же карточка «Нужно быстрее?», что на странице запроса, с кнопкой внутри. Отдельного «Не сейчас» нет:
+// шторку закрывает «Закрыть» в шапке, как все шторки приложения
 function publishedSheet(r) {
-  const min = fmtNum(state.me.config.prices.bumpMinStars);
+  const { bumpMinStars, bumpHours } = state.me.config.prices;
   openSheet(
     'Запрос опубликован',
-    `<p class="sub" style="margin:0 0 12px">Он уже в ленте, бесплатно. Бот напишет, когда кто-то откликнется.</p>
-     <div class="card" style="margin-bottom:12px"><b>Нужно быстрее?</b><p class="sub" style="margin:6px 0 0">Подними запрос в топ ленты, и его первым увидят исполнители. Ставка от ${min} ⭐ на ${state.me.config.prices.bumpHours} ч.</p></div>
-     <div class="stack"><button class="btn block" data-up>${ICON.flame}Поднять в топ от ${min} ⭐</button><button class="btn block soft" data-later>Не сейчас</button></div>`,
-    (s) => {
-      s.querySelector('[data-up]').addEventListener('click', () => (closeSheet(), bidSheet('request_bump', { request_id: r.id })));
-      s.querySelector('[data-later]').addEventListener('click', () => closeSheet());
-    },
+    `<p class="sub" style="margin:0 0 14px">Он уже в ленте, это бесплатно. Бот напишет, когда кто-то откликнется.</p>
+     <div class="card"><b>Нужно быстрее?</b><p class="sub" style="margin:6px 0 12px">Подними запрос в топ ленты на ${bumpHours} ч, и его первым увидят исполнители.</p>
+     <button class="btn block" data-up>${ICON.flame}Поднять в топ от ${fmtNum(bumpMinStars)} ⭐</button></div>`,
+    (s) => s.querySelector('[data-up]').addEventListener('click', () => (closeSheet(), bidSheet('request_bump', { request_id: r.id }))),
   );
 }
 
@@ -781,29 +781,81 @@ function pickDate({ selected, onDone }) {
 const skeleton = (n = 3) => Array.from({ length: n }, () => '<div class="card skel"><i style="width:45%"></i><i style="width:85%;height:16px"></i><i style="width:60%"></i></div>').join('');
 
 // ---------- экраны ----------
+// Первое открытие: несколько листаемых слайдов «как это работает». Ничего публиковать не заставляем:
+// в конце можно просто посмотреть исполнителей, а запрос или анкету оставить когда захочется
+const ONB_SLIDES = [
+  {
+    color: 'var(--c-sky)', icon: 'search', title: 'Смотри, кто уже помогает',
+    points: [
+      ['uni', 'Анкеты студентов из твоего вуза: предметы, цены и отзывы.'],
+      ['star', 'Лиги показывают, кому чаще ставят пятёрки.'],
+      ['send', 'Понравился человек? Нажми «Написать», и откроется чат в Telegram.'],
+    ],
+  },
+  {
+    color: 'var(--c-pink)', icon: 'hand', title: 'Или опиши задачу',
+    points: [
+      ['pencil', 'Оставь запрос: предмет, срок и бюджет.'],
+      ['inbox', 'Исполнители откликнутся сами, выбирай по отзывам.'],
+      ['heart', 'Бесплатно и без комиссии: обо всём договариваетесь напрямую.'],
+    ],
+  },
+  {
+    color: 'var(--c-yellow)', icon: 'cap', title: 'Разбираешься в предмете?',
+    points: [
+      ['book', 'Заполни анкету, и тебе будут приходить запросы по твоим предметам.'],
+      ['flame', 'Мы только запускаемся: стань одним из первых авторов в своём вузе.'],
+      ['reset', 'Роли можно совмещать: у заказчика и исполнителя свой рейтинг.'],
+    ],
+  },
+];
 function renderWelcome() {
-  $app.innerHTML = `
-    <div class="poster">
+  const poster = `
+    <div class="onb-slide poster">
       <svg class="sun" viewBox="0 0 300 300" aria-hidden="true"><g fill="#141413">${Array.from({ length: 9 }, (_, i) => `<rect x="139" y="-6" width="22" height="92" rx="11" transform="rotate(${i * 40 + 8} 150 150)" />`).join('')}</g><circle cx="150" cy="150" r="80" fill="#ffd84d" stroke="#141413" stroke-width="6" /><path d="M104 122a52 52 0 0 1 34-30" stroke="#fff" stroke-width="9" stroke-linecap="round" fill="none" opacity=".8" /><circle cx="128" cy="146" r="7" fill="#141413" /><circle cx="170" cy="146" r="7" fill="#141413" /><circle cx="112" cy="166" r="9" fill="#f7b9b2" /><circle cx="186" cy="166" r="9" fill="#f7b9b2" /><path d="M130 170q20 18 40 0" stroke="#141413" stroke-width="6.5" fill="none" stroke-linecap="round" /></svg>
       <h1>Студенты помогают студентам</h1>
       <p>Находи тех, кто уже сдал этот предмет в&nbsp;твоём вузе.</p>
       <div class="tags"><span>взаимопомощь</span><span>comn course</span></div>
-    </div>
-    <div class="stack" style="margin-top:14px">
-      <button class="cat role" data-role="customer"><span class="ic" style="--g:var(--c-orange)">${ICON.hand}</span><span><b>Мне нужна помощь</b><span class="sub">Опиши задачу, и студенты откликнутся. Бесплатно.</span></span></button>
-      <button class="cat role" data-role="executor"><span class="ic" style="--g:var(--c-sky)">${ICON.cap}</span><span><b>Хочу помогать</b><span class="sub">Мы только запускаемся: стань одним из первых авторов в своём вузе.</span></span></button>
-    </div>
-    <p class="sub" style="text-align:center;margin-top:18px">Роли можно совмещать: у заказчика и исполнителя свой рейтинг и свои отзывы.</p>`;
-  $app.querySelectorAll('[data-role]').forEach((b) =>
-    b.addEventListener('click', () => {
-      set('onboarded', '1');
-      if (b.dataset.role === 'executor') {
-        go('executor/edit');
-      } else {
-        go('request/new');
-      }
-    }),
-  );
+    </div>`;
+  const slides = [poster, ...ONB_SLIDES.map((x) => `
+    <div class="onb-slide onb-card" style="--onb:${x.color}">
+      ${sticker(x.icon, '#fff')}
+      <h1>${x.title}</h1>
+      <ul>${x.points.map(([ic, t]) => `<li><span class="ic">${ICON[ic] || ''}</span><span>${t}</span></li>`).join('')}</ul>
+      <span class="deco" aria-hidden="true">${ICON[x.icon]}</span>
+    </div>`)];
+  const last = slides.length - 1;
+  $app.innerHTML = `
+    <div class="onb">
+      <div class="onb-track" data-track>${slides.join('')}</div>
+      <div class="onb-dots">${slides.map((_, i) => `<i data-dot="${i}"></i>`).join('')}</div>
+      <div class="onb-foot">
+        <button class="btn block" data-next>Дальше</button>
+        <button class="btn block soft" data-skip>Пропустить</button>
+        <button class="btn block soft" data-done hidden>Заполнить анкету</button>
+      </div>
+    </div>`;
+  const track = $app.querySelector('[data-track]');
+  const next = $app.querySelector('[data-next]');
+  const form = $app.querySelector('[data-done]');
+  const skip = $app.querySelector('[data-skip]');
+  let cur = -1;
+  const paint = () => {
+    const i = Math.round(track.scrollLeft / track.clientWidth);
+    if (i === cur) return;
+    cur = i;
+    $app.querySelectorAll('[data-dot]').forEach((d) => d.classList.toggle('on', Number(d.dataset.dot) === i));
+    next.textContent = i === last ? 'Посмотреть исполнителей' : 'Дальше';
+    form.hidden = i !== last;
+    skip.hidden = i === last;
+  };
+  track.addEventListener('scroll', paint, { passive: true });
+  paint();
+  const finish = (to = 'executors') => (set('onboarded', '1'), go(to));
+  next.addEventListener('click', () => (cur === last ? finish() : track.scrollTo({ left: (cur + 1) * track.clientWidth, behavior: 'smooth' })));
+  skip.addEventListener('click', () => finish());
+  form.addEventListener('click', (e) => (e.stopPropagation(), finish('executor/edit')));
+  $app.querySelectorAll('[data-dot]').forEach((d) => d.addEventListener('click', () => track.scrollTo({ left: Number(d.dataset.dot) * track.clientWidth, behavior: 'smooth' })));
 }
 
 // Срок раньше сохранялся со словом «сегодня» или «завтра», и назавтра оно уже врало: показываем только дату
@@ -852,28 +904,20 @@ const sticker = (icon, color = 'var(--c-yellow)') => `<div class="em" style="--e
 // Пустой экран: наклейка, заголовок, пояснение и не больше двух действий
 const emptyState = ({ icon, color, title = '', text = '', actions = [], center = false }) =>
   `<div class="empty${center ? ' center' : ''}">${sticker(icon, color)}${title ? `<b>${title}</b>` : ''}${text ? `<p>${text}</p>` : ''}${actions.length ? `<div class="empty-actions">${actions.join('')}</div>` : ''}</div>`;
-// Платформа только запускается: плашка над списком исполнителей. Кто ещё без анкеты, зовём стать первым автором
-// в своём вузе (если там пока никого, так и говорим). Исполнителю плашка нужна только ради общего чата.
-// Крестик прячет её на этом устройстве
+// Платформа только запускается: одна плашка для всех над списком исполнителей. Зовём стать первым автором
+// в своём вузе или позвать друзей. У кого анкета уже есть, кнопки «Стать автором» нет. Крестик прячет плашку на этом устройстве
 const launchCard = () => {
   const l = state.me.launch;
   if (!l?.banner || localStorage.getItem('launchHidden')) return '';
-  const ex = !!state.me.executor;
-  const chat = l.community_url ? `<button class="btn small soft" data-community>${ICON.chat}Чат Comn Course</button>` : '';
-  if (ex && !chat) return '';
-  const noneInUni = !ex && l.university && l.uni_executors === 0;
-  const title = ex ? 'Ты среди первых авторов' : noneInUni ? `В ${esc(l.university)} пока нет авторов` : 'Мы только запускаемся';
-  const text = ex
-    ? 'Мы только запускаемся. Заходи в общий чат: расскажи, что улучшить, и задай вопросы команде.'
-    : noneInUni
-      ? 'Мы только запускаемся и собираем первых авторов. Заполни анкету и стань первым в своём вузе: запросы однокурсников будешь видеть первым.'
-      : 'Собираем первых авторов. Заполни анкету и стань одним из первых в своём вузе, пока авторов мало.';
+  const join = state.me.executor ? '' : '<button class="btn small" data-href="executor/edit">Стать автором</button>';
+  // «Позвать друзей» сразу открывает «Поделиться» в Telegram: ссылка на бота и короткий текст, без наград
+  const invite = l.invite_url ? `<button class="btn small${join ? ' soft' : ''}" data-invite>Позвать друзей</button>` : '';
+  if (!join && !invite) return '';
   return `<div class="launch-card">
     <button class="launch-x" data-launch-x aria-label="Скрыть">✕</button>
-    ${sticker(ex ? 'chat' : 'cap', '#fff')}
-    <div class="launch-title">${title}</div>
-    <div class="launch-text">${text}</div>
-    <div class="launch-foot">${ex ? '' : '<button class="btn small" data-href="executor/edit">Стать автором</button>'}${chat}</div>
+    <div class="launch-title">Мы только запускаемся</div>
+    <div class="launch-text">Собираем первых авторов: заполни анкету и стань первым в своём вузе или позови однокурсников, которые хорошо знают свои предметы.</div>
+    <div class="launch-foot">${join}${invite}</div>
   </div>`;
 };
 const bindLaunch = (root) => {
@@ -881,6 +925,8 @@ const bindLaunch = (root) => {
     set('launchHidden', '1');
     e.target.closest('.launch-card').remove();
   });
+  root.querySelector('[data-invite]')?.addEventListener('click', () =>
+    openTg(`https://t.me/share/url?url=${encodeURIComponent(state.me.launch.invite_url)}&text=${encodeURIComponent('Comn Course: студенты помогают студентам с учёбой. Мы только запускаемся и собираем первых авторов, присоединяйся!')}`));
   root.querySelectorAll('[data-community]').forEach((b) => b.addEventListener('click', () => openTg(state.me.launch.community_url)));
 };
 // Поля ввода растут вместе с текстом: без уголка для растягивания и без прокрутки внутри поля
@@ -929,7 +975,7 @@ function filterSheet({ fields, draft, top = () => '', extra = () => '', onExtra,
         const x = fields.find((ff) => ff.key === b.dataset.p);
         if (x.multi) {
           return pickFrom({
-            title: x.title, options: x.options, multi: true, selected: quickOn(x) ? x.quick.values() : splitMulti(d[x.key]), allowCustom: false, allowNone: true,
+            title: x.title, options: x.options, multi: true, selected: quickOn(x) ? x.quick.values() : splitMulti(d[x.key]), allowCustom: false, allowNone: true, noneLabel: x.any,
             onDone: (v) => {
               d[x.key] = (Array.isArray(v) ? v : v ? [v] : []).join('|');
               if (x.quick) d[x.quick.key] = '';
@@ -940,7 +986,7 @@ function filterSheet({ fields, draft, top = () => '', extra = () => '', onExtra,
         }
         pickFrom({
           title: x.title, options: x.options.map((o) => (x.label ? x.label(o) : o)),
-          selected: d[x.key] ? (x.label ? x.label(d[x.key]) : d[x.key]) : '', allowCustom: false, allowNone: true,
+          selected: d[x.key] ? (x.label ? x.label(d[x.key]) : d[x.key]) : '', allowCustom: false, allowNone: true, noneLabel: x.any,
           onDone: (v) => ((d[x.key] = x.unlabel ? x.unlabel(v) : v), x.onChange?.(d), reopen()),
         });
       }),
@@ -976,15 +1022,16 @@ async function renderRequests(_, alive) {
   ];
   // Одна плашка на поле: «Мои предметы», «Матанализ +2», «НИУ ВШЭ +1». Нажал на плашку: открывается этот фильтр,
   // крестик снимает его целиком
-  const more = (list) => list[0] + (list.length > 1 ? ` +${list.length - 1}` : '');
+  // Длинное название («Финансовый университет при Правительстве РФ») обрезается многоточием, «+2» остаётся видно
   const chipList = fields.map((x) => {
     if (x.quick && f[x.quick.key]) return { key: x.key, text: x.quick.label };
     if (!f[x.key]) return null;
-    return { key: x.key, text: x.multi ? more(splitMulti(f[x.key])) : x.label ? x.label(f[x.key]) : f[x.key] };
+    const vals = x.multi ? splitMulti(f[x.key]) : [x.label ? x.label(f[x.key]) : f[x.key]];
+    return { key: x.key, text: vals[0], more: vals.length - 1 };
   }).filter(Boolean);
   // Выбор одного поля прямо из плашки, без шторки: сразу применяется
   const pickField = (x) => pickFrom({
-    title: x.title, multi: !!x.multi, allowCustom: false, allowNone: true,
+    title: x.title, multi: !!x.multi, allowCustom: false, allowNone: true, noneLabel: x.any,
     options: x.label ? x.options.map(x.label) : x.options,
     selected: x.quick && f[x.quick.key] ? x.quick.values() : x.multi ? splitMulti(f[x.key]) : f[x.key] ? (x.label ? x.label(f[x.key]) : f[x.key]) : '',
     onDone: (v) => {
@@ -996,7 +1043,7 @@ async function renderRequests(_, alive) {
   $app.innerHTML = `
     <div class="list-head">
     <div class="search"><input type="search" placeholder="Поиск по запросам" value="${esc(state.reqQuery)}" data-q />${filterIcon(chipsFor.length)}${myRequestsIcon()}</div>
-    ${chipList.length ? `<div class="chips scroll">${chipList.map((c) => `<span class="chip on fchip"><button data-open="${c.key}">${esc(c.text)}</button><button class="x" data-clear="${c.key}" aria-label="Убрать фильтр">✕</button></span>`).join('')}</div>` : ''}</div>
+    ${chipList.length ? `<div class="chips scroll">${chipList.map((c) => `<span class="chip on fchip"><button data-open="${c.key}"><span class="t">${esc(c.text)}</span>${c.more ? `<span class="n">+${c.more}</span>` : ''}</button><button class="x" data-clear="${c.key}" aria-label="Убрать фильтр">✕</button></span>`).join('')}</div>` : ''}</div>
     <div data-list class="list-gap">${skeleton()}</div>
     <button class="btn fab" data-new><span class="plus">${ICON.plus}</span>Новый запрос</button>`;
   $app.querySelector('[data-new]').addEventListener('click', () => go('request/new'));
@@ -1017,8 +1064,8 @@ async function renderRequests(_, alive) {
     filterSheet({
       draft: f,
       top: (d) => (mySubjects.length || myUni) ? `<div class="field"><span>Быстрые фильтры</span><div class="chips quick">${
-        mySubjects.length ? `<button class="chip${d.my_subjects ? ' on' : ''}" data-quick="my_subjects">${d.my_subjects ? '✓ ' : ''}Мои предметы</button>` : ''}${
-        myUni ? `<button class="chip${d.my_uni ? ' on' : ''}" data-quick="my_uni">${d.my_uni ? '✓ ' : ''}${myUniLabel}</button>` : ''}</div></div>` : '',
+        myUni ? `<button class="chip${d.my_uni ? ' on' : ''}" data-quick="my_uni">${d.my_uni ? '✓ ' : ''}${myUniLabel}</button>` : ''}${
+        mySubjects.length ? `<button class="chip${d.my_subjects ? ' on' : ''}" data-quick="my_subjects">${d.my_subjects ? '✓ ' : ''}Мои предметы</button>` : ''}</div></div>` : '',
       onExtra: (s, d, redraw) => s.querySelectorAll('[data-quick]').forEach((b) => b.addEventListener('click', () => {
         haptic('soft');
         const k = b.dataset.quick;
@@ -1171,8 +1218,7 @@ async function renderRequestForm([, editId] = [], alive = () => true) {
         const { id } = await api('/api/requests', { method: 'POST', body });
         tg?.HapticFeedback?.notificationOccurred?.('success');
         if (d.university) state.me.user.university = d.university;
-        toast('Запрос опубликован');
-        state.justPublished = id; // на странице запроса сразу предложим поднять его в топ
+        state.justPublished = id; // на странице запроса шторка «Запрос опубликован» сразу предложит поднять его в топ
         history.replaceState(null, '', '#request/' + id);
         router();
       } catch (err) {
@@ -1237,6 +1283,7 @@ async function renderRequest([, id], alive) {
     if (state.justPublished === r.id) {
       state.justPublished = null;
       if (r.status === 'open' && !r.is_bumped) publishedSheet(r);
+      else toast('Запрос опубликован');
     }
     $app.querySelector('[data-reopen]')?.addEventListener('click', async () => {
       await api(`/api/requests/${r.id}/reopen`, { method: 'POST' });
@@ -1372,10 +1419,8 @@ async function renderExecutors(_, alive) {
     <div class="list-head">
     <div class="search"><input type="search" placeholder="Поиск по имени, предмету" value="${esc(state.execQuery)}" data-q />
     <button class="icon-btn" data-filters><svg viewBox="0 0 24 24"><path d="M4 6h16M7 12h10M10 18h4"/></svg>${active ? '<span class="dot"></span>' : ''}</button></div>
-    ${active ? `<div class="chips scroll">${['university', 'subject', 'work_type'].filter((k) => f[k]).map((k) => `<button class="chip on" data-clear="${k}">${esc(f[k])} ✕</button>`).join('')}${f.min_rating ? '<button class="chip on" data-clear="min_rating">★ 4+ ✕</button>' : ''}</div>` : ''}</div>
-    ${launchCard()}
+    ${active ? `<div class="chips scroll">${['university', 'subject', 'work_type'].filter((k) => f[k]).map((k) => `<button class="chip on" data-clear="${k}"><span class="t">${esc(f[k])}</span> ✕</button>`).join('')}${f.min_rating ? '<button class="chip on" data-clear="min_rating">★ 4+ ✕</button>' : ''}</div>` : ''}</div>
     <div data-list class="list-gap">${skeleton()}</div>`;
-  bindLaunch($app);
   let t;
   $app.querySelector('[data-q]').addEventListener('input', (e) => {
     clearTimeout(t);
@@ -1400,7 +1445,7 @@ async function renderExecutors(_, alive) {
           pickFrom({
             title: { university: 'Вуз', subject: 'Предмет', work_type: 'Тип работы' }[k],
             options: { university: me.catalog.universities, subject: me.catalog.subjects, work_type: me.catalog.work_types }[k],
-            selected: d[k], allowCustom: false, allowNone: true,
+            selected: d[k], allowCustom: false, allowNone: true, noneLabel: { university: 'Все вузы', subject: 'Все предметы', work_type: 'Все типы' }[k],
             onDone: (v) => {
               d[k] = v;
               filtersSheetWith(d);
@@ -1429,19 +1474,22 @@ async function renderExecutors(_, alive) {
     const { items } = await api('/api/executors?' + qs);
     if (!alive()) return;
     const list = $app.querySelector('[data-list]');
+    const filtered = active || state.execQuery;
     if (!items.length) {
-      const filtered = active || state.execQuery;
-      // Выбран только вуз, и в нём никого: это не промах фильтра, авторы там просто ещё не появились
+      // Выбран только вуз, и в нём никого: это не промах фильтра, авторы там просто ещё не появились.
+      // Стать первым автором зовём только в своём вузе, в чужом предлагаем оставить запрос или смотреть все вузы
       const uniOnly = f.university && active === 1 && !state.execQuery;
+      const ownUni = uniOnly && myUnisOf(me).includes(f.university);
+      const inviteFirst = ownUni && !me.executor;
       list.innerHTML = emptyState({
         icon: uniOnly ? 'uni' : 'search', color: 'var(--c-sky)', center: true,
-        title: uniOnly ? `В ${esc(f.university)} пока нет авторов` : filtered ? 'Никого не нашлось' : 'Исполнителей пока нет',
+        title: uniOnly ? (ownUni ? 'В твоём вузе пока нет авторов' : 'В этом вузе пока нет авторов') : filtered ? 'Никого не нашлось' : 'Исполнителей пока нет',
         text: uniOnly
-          ? `Мы только запускаемся и собираем первых авторов. ${me.executor ? 'Позови однокурсников, которые хорошо знают свои предметы.' : 'Стань первым в этом вузе или оставь запрос: исполнители из других вузов тоже откликаются.'}`
+          ? `Мы только запускаемся и собираем первых авторов. ${inviteFirst ? 'Стань первым или оставь запрос: авторы из других вузов тоже откликаются.' : ownUni ? 'Позови однокурсников, которые хорошо знают свои предметы.' : 'Оставь запрос: авторы из других вузов тоже откликаются.'}`
           : filtered ? 'Попробуй убрать часть фильтров или оставь запрос: исполнители откликнутся сами.' : 'Мы только запускаемся. Оставь запрос, и студенты, которые разбираются в предмете, откликнутся сами.',
         actions: [
           '<button class="btn small" data-href="request/new">Оставить запрос</button>',
-          uniOnly ? (me.executor ? '<button class="btn small soft" data-reset-all>Все вузы</button>' : '<button class="btn small soft" data-href="executor/edit">Стать первым автором</button>')
+          uniOnly ? (inviteFirst ? '<button class="btn small soft" data-href="executor/edit">Стать первым автором</button>' : '<button class="btn small soft" data-reset-all>Все вузы</button>')
             : filtered ? '<button class="btn small soft" data-reset-all>Сбросить фильтры</button>' : me.executor ? '' : '<button class="btn small soft" data-href="executor/edit">Стать исполнителем</button>',
         ],
       });
@@ -1450,7 +1498,12 @@ async function renderExecutors(_, alive) {
         state.execQuery = '';
         router();
       });
-    } else list.innerHTML = items.map((x) => executorCard(x)).join('');
+    } else {
+      // Плашка запуска стоит первой в списке, только без фильтров и поиска: в пустом списке о запуске уже говорит
+      // пустой экран, а при поиске она только мешает
+      list.innerHTML = (filtered ? '' : launchCard()) + items.map((x) => executorCard(x)).join('');
+      bindLaunch(list);
+    }
     list.querySelectorAll('[data-contact]').forEach((b) => b.addEventListener('click', () => contact(Number(b.dataset.contact))));
     bindHrefs(list);
   }
@@ -1733,7 +1786,7 @@ async function renderProfile(_, alive) {
     ? `<div class="card tap earn-card" data-href="earn">
         ${percentSticker(fmtNum(aff.percent) + '%')}
         <div class="earn-card-title">Пригласи друзей</div>
-        <div class="earn-card-text">Зови однокурсников и авторов по своей ссылке: Telegram переведёт тебе ${fmtNum(aff.percent)}% от всего, что они потратят на продвижение.</div>
+        <div class="earn-card-text">Telegram переведёт тебе ${fmtNum(aff.percent)}% от всего, что друзья потратят на продвижение.</div>
         <div class="earn-card-foot${affStat.length ? ' has-stat' : ''}"><span class="btn small">${affStat.length ? 'Позвать ещё' : 'Позвать друзей'}${ICON.arrow}</span>${
           affStat.length ? `<span class="earn-card-stat">${affStat.map((x) => `<span>${x}</span>`).join('')}</span>` : ''
         }</div>
@@ -1743,7 +1796,7 @@ async function renderProfile(_, alive) {
     <div class="profile-head">${leagueAvatar(u, me.league)}<div class="name" style="--w:${nameW(u.name)}">${esc(u.name)}</div><div class="sub meta">${[u.username ? '@' + esc(u.username) : '', uniHead(me.executor, u.university) ? esc(uniHead(me.executor, u.university)) : ''].filter(Boolean).join(' · ')}</div></div>
     ${!u.can_open_chat ? '<div class="warn" style="margin:10px 0">У тебя скрыт профиль в настройках приватности Telegram и нет юзернейма, поэтому открыть чат с тобой нельзя. Когда кто-то захочет связаться, бот пришлёт тебе кнопку «Написать».</div>' : ''}
     ${affBlock ? `<div style="margin-top:14px">${affBlock}</div>` : ''}
-    <div style="margin:16px 0 10px">${profileTiles({ ratings: me.ratings, stats: me.stats, ex, uid: u.id, own: true })}</div>
+    <div style="margin:${affBlock ? 10 : 16}px 0 10px">${profileTiles({ ratings: me.ratings, stats: me.stats, ex, uid: u.id, own: true })}</div>
     ${me.league ? `<div style="margin-bottom:10px">${leagueCard(me.league)}</div>` : ''}
     ${execBlock}
     <h2>Ещё</h2>
@@ -1754,6 +1807,7 @@ async function renderProfile(_, alive) {
       <button class="chev" data-href="user/${u.id}">Как меня видят другие</button>
       <button class="chev" data-href="payments">История оплат</button>
       ${me.launch?.community_url ? '<button class="chev" data-community><span class="grow">Чат Comn Course</span></button>' : ''}
+      <button class="chev" data-href="welcome">Как это работает</button>
       <button class="chev" data-support>Написать команде</button>
       <button class="chev" data-href="rules">Правила</button>
     </div>
