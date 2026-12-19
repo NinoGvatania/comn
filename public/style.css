@@ -217,12 +217,6 @@ textarea { resize: none; min-height: 110px; display: block; }
 
 /* цифры профиля */
 .stat-row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
-.stat-row.three { grid-template-columns: 1fr 1fr 1fr; gap: 6px; }
-/* три плитки в ряд (свой профиль исполнителя): поля и шрифт чуть меньше, вторая строка прижата к низу,
-   чтобы «1 отзыв», «в приложении» и «за всё время» шли по одной линии, даже когда подпись в две строки */
-.stat-row.three .stat { display: flex; flex-direction: column; padding: 12px 11px; }
-.stat-row.three .lbl { flex: 1; display: flex; flex-direction: column; font-size: 12px; }
-.stat-row.three .lbl span { margin-top: auto; padding-top: 1px; font-size: 11.5px; white-space: nowrap; }
 .stat { border-radius: 18px; padding: 13px 14px; box-shadow: var(--shadow-card); min-width: 0; }
 .stat.tap { cursor: pointer; transition: background .15s, transform .15s; }
 .stat.tap:active { background: var(--surface-2); transform: scale(.97); }
@@ -493,22 +487,8 @@ html.dark .lc-bar { background: rgba(255, 255, 255, .1); }
 .ex-price { font-size: 13.5px; color: var(--hint); white-space: nowrap; }
 .ex-price b { font-weight: 650; color: var(--text); font-size: 15px; }
 
-/* отзывы в анкете: один блок, стороны переключаются сегментами */
+/* отзывы в анкете: только о той роли, в которой открыт человек */
 .rv { scroll-margin-top: 6px; }
-.seg button .n { margin-left: 6px; font-weight: 500; font-size: 12.5px; color: var(--hint); }
-.rv .seg button { white-space: nowrap; }
-/* Совсем узкие экраны: подписи переключателя и плиток не должны переноситься */
-@media (max-width: 374px) {
-  .stat-row.three .stat { padding: 12px 10px; }
-  .stat-row.three .lbl span { font-size: 11px; }
-}
-@media (max-width: 350px) {
-  .rv .seg button { font-size: 13px; padding-inline: 4px; }
-  .seg button .n { margin-left: 4px; font-size: 12px; }
-  .stat-row.three .lbl { font-size: 11.5px; }
-  .stat-row.three .lbl span { white-space: normal; }
-  .stat.tap .lbl span::after { display: none; }
-}
 .rv-card { padding: 0; overflow: hidden; }
 .rv-sum { display: flex; align-items: center; gap: 14px; padding: 16px; }
 .rv-num { font: 400 40px/1 var(--display); letter-spacing: -.02em; }

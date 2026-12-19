@@ -246,12 +246,13 @@ export function createApp({ db, bot, config, log = console }) {
   const contactsCount = (userId, { since = 0 } = {}) =>
     q(`SELECT COUNT(DISTINCT c.from_user) AS c FROM contacts c JOIN users a ON a.id = c.from_user
        WHERE c.to_user = ? AND a.is_banned = 0 AND c.id > ?`).get(userId, since).c;
-  const requestsCount = (userId) => q('SELECT COUNT(*) AS c FROM requests WHERE customer_id = ?').get(userId).c;
   // Сколько раз человек откликнулся на чужие запросы как исполнитель. Отозванные отклики удалены, их тут нет
-  const responsesCount = (userId) => q('SELECT COUNT(*) AS c FROM responses WHERE executor_id = ?').get(userId).c;
   // Сколько запросов закрыли через приложение, выбрав человека исполнителем. Заблокированные заказчики не в счёт
   const doneCount = (userId) => q(`SELECT COUNT(*) AS c FROM requests rq JOIN users c ON c.id = rq.customer_id
     WHERE rq.chosen_executor_id = ? AND rq.status = 'closed' AND c.is_banned = 0`).get(userId).c;
+  // У заказчика: его запросы, закрытые в приложении с выбранным исполнителем (они же сделки в статусе заказчика)
+  const closedCount = (userId) => q(`SELECT COUNT(*) AS c FROM requests rq JOIN users e ON e.id = rq.chosen_executor_id
+    WHERE rq.customer_id = ? AND rq.status = 'closed' AND e.is_banned = 0`).get(userId).c;
   // Сделка: запрос, который заказчик закрыл через приложение и выбрал, кто помог. Оценить друг друга могут только
   // её участники: заказчик исполнителя, исполнитель заказчика. Свой отзыв можно поправить, даже если он остался
   // с тех пор, когда хватало переписки
@@ -267,7 +268,8 @@ export function createApp({ db, bot, config, log = console }) {
   // Цифры профиля: как исполнитель (отклики и запросы, закрытые с ним через приложение) и запросы как заказчика,
   // у своего профиля ещё и что пришло нового
   const statsOf = (u, own = false) => {
-    const out = { responses: responsesCount(u.id), done: doneCount(u.id), requests: requestsCount(u.id) };
+    // плитки профиля: done — закрыто с ним как с исполнителем, closed — его запросы, закрытые как у заказчика
+    const out = { done: doneCount(u.id), closed: closedCount(u.id) };
     if (!own) return out;
     const seen = u.contacts_seen_id || 0;
     return {
@@ -280,8 +282,7 @@ export function createApp({ db, bot, config, log = console }) {
   // Статус заказчика (см. leagues.js): сделки, то есть свои запросы, закрытые с выбранным исполнителем,
   // и отзывы исполнителей о нём. Заблокированные не считаются ни там, ни там
   const customerLevelOf = (userId) => {
-    const deals = q(`SELECT COUNT(*) AS c FROM requests rq JOIN users e ON e.id = rq.chosen_executor_id
-      WHERE rq.customer_id = ? AND rq.status = 'closed' AND e.is_banned = 0`).get(userId).c;
+    const deals = closedCount(userId);
     const r = q(`SELECT COUNT(*) AS n, AVG(r.rating) AS avg FROM reviews r JOIN users a ON a.id = r.author_id
       WHERE r.target_id = ? AND r.role = 'customer' AND a.is_banned = 0`).get(userId);
     return customerLevel({ deals, reviews: r.n, avg: r.n ? r.avg : null });
@@ -964,7 +965,7 @@ export function createApp({ db, bot, config, log = console }) {
       notify(
         chosen,
         `🤝 <b>Тебя выбрали исполнителем</b>\n\nЗапрос «${escapeHtml(r.title)}» закрыт. Заказчик: ${mention(user)}.${reviewed ? '' : '\n\nКогда закончите работу, оцени заказчика: отзыв увидят другие исполнители.'}`,
-        [reviewed ? appButton('Профиль заказчика', `user/${user.id}`) : appButton('Оценить заказчика', `user/${user.id}/review/customer`)],
+        [reviewed ? appButton('Профиль заказчика', `user/${user.id}/customer`) : appButton('Оценить заказчика', `user/${user.id}/review/customer`)],
       );
     }
     return { ok: true };
@@ -1097,14 +1098,18 @@ export function createApp({ db, bot, config, log = console }) {
     const reqRow = requestId ? q('SELECT * FROM requests WHERE id = ?').get(requestId) : null;
     const recent = q('SELECT 1 FROM contacts WHERE from_user = ? AND to_user = ? AND created_at > ?').get(user.id, target.id, now() - 3600);
     // Пишут заказчику, если это его запрос или у него нет анкеты исполнителя. В плитку «написали» в анкете
-    // идут только обращения к исполнителю. Очков лиги нажатия не дают: лига растёт только от отзывов
-    const role = (reqRow && reqRow.customer_id === target.id) || !getExecutor(target.id) ? 'customer' : 'executor';
+    // идут только обращения к исполнителю. Очков лиги нажатия не дают: лига растёт только от отзывов.
+    // as: 'customer', если пишут из анкеты, открытой в роли заказчика (из запроса), даже когда у него есть анкета исполнителя
+    const role = (reqRow && reqRow.customer_id === target.id) || !getExecutor(target.id) || body.as === 'customer' ? 'customer' : 'executor';
     if (!recent) q('INSERT INTO contacts (from_user, to_user, request_id, role, created_at) VALUES (?, ?, ?, ?, ?)').run(user.id, target.id, reqRow ? reqRow.id : null, role, now());
 
     // Свежие настройки приватности обоих: от них зависит, какую ссылку можно дать
     [target, user] = await Promise.all([refreshProfile(target.id), refreshProfile(user.id)]);
     const name = (u) => `<b>${escapeHtml(displayName(u))}</b>`;
-    const profile = (u) => [appButton('Профиль', `user/${u.id}`, false)];
+    // Анкета открывается в той роли, в которой человек участвует в этом контакте: к кому обратились как
+    // к исполнителю, тот исполнитель, а написавший ему заказчик (и наоборот)
+    const roleOf = (u) => (u.id === target.id ? role : role === 'executor' ? 'customer' : 'executor');
+    const profile = (u) => [appButton('Профиль', `user/${u.id}/${roleOf(u)}`, false)];
 
     // В мини-приложении чат открывается только по t.me-ссылке (она работает при любой приватности).
     // Без юзернейма шлём кнопку по id в бота, а если профиль скрыт, предупреждаем, что напишут с той стороны.
@@ -1161,7 +1166,7 @@ export function createApp({ db, bot, config, log = console }) {
       notify(
         targetId,
         `⭐ <b>Новый отзыв о тебе как о${role === 'executor' ? 'б исполнителе' : ' заказчике'}</b>\n\n${starsLine(rating)} · ${escapeHtml(displayName(user))}${quote(text)}`,
-        [appButton('Посмотреть отзыв', `user/${targetId}/${role}`)],
+        [appButton('Посмотреть отзыв', `user/${targetId}/${role}/reviews`)],
         canBack ? [appButton(back === 'customer' ? 'Оценить заказчика в ответ' : 'Оценить исполнителя в ответ', `user/${user.id}/review/${back}`, false)] : null,
       );
     }

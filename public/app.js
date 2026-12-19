@@ -393,7 +393,7 @@ const routes = [
   [/^request\/(\d+)(?:\/write\/(\d+))?$/, renderRequest],
   [/^request\/(\d+)\/edit$/, renderRequestForm],
   [/^favorites$/, renderFavorites],
-  [/^user\/(\d+)(?:\/(review|executor|customer))?(?:\/(executor|customer))?$/, renderUser],
+  [/^user\/(\d+)(?:\/(review|executor|customer))?(?:\/(executor|customer|reviews))?$/, renderUser],
   [/^executor\/edit$/, renderExecutorForm],
   [/^payments$/, renderPayments],
   [/^contacts$/, renderContacts],
@@ -571,10 +571,11 @@ function pickFrom({ title, options, selected, multi = false, max = 0, allowCusto
 }
 
 // Перед переходом в личку: предупреждение один раз
-async function contact(userId, requestId) {
+// as: в какой роли открыт тот, кому пишут (из анкеты заказчика пишут ему как заказчику)
+async function contact(userId, requestId, as) {
   const doIt = async () => {
     try {
-      const r = await api('/api/contact', { method: 'POST', body: { user_id: userId, request_id: requestId } });
+      const r = await api('/api/contact', { method: 'POST', body: { user_id: userId, request_id: requestId, as } });
       if (r.link) {
         if (tg?.openTelegramLink) tg.openTelegramLink(r.link);
         else window.open(r.link, '_blank');
@@ -1293,7 +1294,7 @@ const responseCard = (x, { mine = false, chosen = false, open = true } = {}) => 
     ? (open ? `<button class="btn small soft grow" data-edit-resp>${ICON.pencil}Редактировать</button>` : '') + (chosen ? '' : `<button class="btn small outline${open ? '' : ' grow'}" data-del-resp>Отозвать</button>`)
     : `<button class="btn small grow" data-contact="${e.id}">${ICON.send}<span>Написать<span class="hide-xs"> в Telegram</span></span></button>`;
   return `<div class="card rc${x.is_new ? ' is-new' : ''}">
-    <div class="ex-head rc-head" data-href="user/${e.id}">${listAvatar(e, e.league)}
+    <div class="ex-head rc-head" data-href="user/${e.id}/executor">${listAvatar(e, e.league)}
       <div class="grow">
         <div class="ex-name">${esc(e.name)}${mine ? '<span class="me">это ты</span>' : ''}${x.is_new ? ' <span class="badge new">новый</span>' : ''}${chosen ? ' <span class="badge ok">выбран</span>' : ''}</div>
         <div class="ex-meta">${p.is_bumped ? `<span class="badge top">${ICON.flame}Топ</span>` : ''}${leagueTag(e.league)}${ratingLine(e.rating)}</div>
@@ -1418,7 +1419,7 @@ async function renderRequest([, id, writeTo], alive) {
     action = responseForm(null);
   }
   $app.innerHTML = `${info}
-    <div class="card tap" data-href="user/${c.id}" style="margin-top:10px"><div class="row">${avatar(c)}<div class="grow"><div class="title ellipsis">${esc(c.name)}</div><div class="sub cust-line">заказчик · ${ratingLine(c.rating, 'отзывов пока нет')}${clBadge(c.level)}</div></div><span class="chev-r"></span></div></div>
+    <div class="card tap" data-href="user/${c.id}/customer" style="margin-top:10px"><div class="row">${avatar(c)}<div class="grow"><div class="title ellipsis">${esc(c.name)}</div><div class="sub cust-line">заказчик · ${ratingLine(c.rating, 'отзывов пока нет')}${clBadge(c.level)}</div></div><span class="chev-r"></span></div></div>
     <div style="margin-top:12px">${action}</div>`;
   $app.querySelector('[data-contact]')?.addEventListener('click', () => contact(c.id, r.id));
   $app.querySelector('[data-edit-resp]')?.addEventListener('click', () => ((state.editResponse = r.id), router()));
@@ -1472,7 +1473,7 @@ const executorCard = (x) => {
   const mine = x.user.id === state.me.user.id;
   const subj = ex.subjects.slice(0, 5).map((s) => `<span class="chip">${esc(s)}</span>`).join('') + (ex.subjects.length > 5 ? `<span class="chip">+${ex.subjects.length - 5}</span>` : '');
   return `
-  <div class="card tap ex-card" data-href="user/${x.user.id}">
+  <div class="card tap ex-card" data-href="user/${x.user.id}/executor">
     <div class="ex-head">${listAvatar(x.user, x.league)}
       <div class="grow">
         <div class="ex-name">${esc(x.user.name)}${mine ? '<span class="me">это ты</span>' : ''}</div>
@@ -1604,27 +1605,20 @@ const ratingTile = (r, label, opts) =>
 const countTile = (n, word, sub, { fresh = '', ...opts } = {}) =>
   `<div ${tileAttrs(opts)}><div class="num${n ? '' : ' none'}">${fmtCount(n)}</div><div class="lbl">${word}<span${fresh ? ' class="fresh"' : ''}>${fresh || sub}</span></div></div>`;
 // own: свой профиль (плитки ведут на экраны, видно новое), иначе чужая анкета (рейтинги прокручивают к отзывам)
-const customerTiles = ({ ratings, stats, uid, own = false }) => {
-  const nr = own ? stats.requests_new || 0 : 0;
-  return [
-    ratingTile(ratings.customer, 'заказчик', own ? { href: `user/${uid}/customer` } : { rev: 'customer' }),
-    countTile(stats.requests, plural(stats.requests, 'запрос', 'запроса', 'запросов'), 'за всё время', {
-      ...(own ? { href: 'my', inbox: 'incoming' } : {}),
-      fresh: nr ? `+${fmtCount(nr)} ${plural(nr, 'отклик', 'отклика', 'откликов')}` : '',
-    }),
-  ];
-};
+// Две плитки роли: рейтинг и сколько запросов закрыто в приложении. У заказчика его запросы, закрытые с выбранным
+// исполнителем (в своём профиле плитка ведёт в «Мне откликнулись»), у исполнителя те, где выбрали его
+const closedTileWord = (n) => plural(n, 'запрос закрыт', 'запроса закрыто', 'запросов закрыто');
+const customerTiles = ({ ratings, stats, uid, own = false }) => [
+  ratingTile(ratings.customer, 'заказчик', own ? { href: `user/${uid}/customer/reviews` } : { rev: 'customer' }),
+  countTile(stats.closed || 0, closedTileWord(stats.closed || 0), 'в&nbsp;приложении', own ? { href: 'my', inbox: 'incoming' } : {}),
+];
 const executorTiles = ({ ratings, stats, uid, own = false }) => {
   const done = stats.done || 0;
-  const n = stats.responses || 0;
   return [
-    ratingTile(ratings.executor, 'исполнитель', own ? { href: `user/${uid}/executor` } : { rev: 'executor' }),
-    countTile(done, plural(done, 'запрос закрыт', 'запроса закрыто', 'запросов закрыто'), 'в&nbsp;приложении'),
-    ...(own ? [countTile(n, plural(n, 'отклик', 'отклика', 'откликов'), 'за всё время', { href: 'my', inbox: 'responded' })] : []),
+    ratingTile(ratings.executor, 'исполнитель', own ? { href: `user/${uid}/executor/reviews` } : { rev: 'executor' }),
+    countTile(done, closedTileWord(done), 'в&nbsp;приложении'),
   ];
 };
-// Чужая анкета: оба ряда сразу, ряд исполнителя появляется вместе с анкетой
-const profileTiles = ({ ex, ...o }) => `<div class="stat-row">${[...customerTiles(o), ...(ex ? executorTiles(o) : [])].join('')}</div>`;
 // Метка нового в строке меню. Сколько всего, видно на плитках наверху профиля, тут не повторяем
 const menuNew = (fresh = 0) => (fresh ? `<span class="badge new">+${fmtCount(fresh)}</span>` : '');
 
@@ -1641,8 +1635,8 @@ const paintStars = (box, rating) =>
   });
 const RATING_WORD = ['Поставь оценку', 'Плохо', 'Так себе', 'Нормально', 'Хорошо', 'Отлично'];
 const REVIEW_SIDE = {
-  executor: { tab: 'Об исполнителе', title: 'Отзывы об исполнителе', hint: 'как прошла помощь, уложились ли в срок', ask: 'Как прошла помощь? Уложились в срок?' },
-  customer: { tab: 'О заказчике', title: 'Отзывы о заказчике', hint: 'понятна ли была задача, всё ли в порядке с оплатой', ask: 'Задача была понятной? С оплатой всё в порядке?' },
+  executor: { title: 'Отзывы об исполнителе', hint: 'как прошла помощь, уложились ли в срок', ask: 'Как прошла помощь? Уложились в срок?' },
+  customer: { title: 'Отзывы о заказчике', hint: 'понятна ли была задача, всё ли в порядке с оплатой', ask: 'Задача была понятной? С оплатой всё в порядке?' },
 };
 // Сколько отзывов видно сразу; остальные раскрываются кнопкой
 const REVIEWS_SHOWN = 3;
@@ -1659,11 +1653,14 @@ async function renderUser([, id, tab, side], alive) {
   let d = await api('/api/users/' + id);
   if (!alive()) return;
   const meId = state.me.user.id;
-  const sides = () => (d.executor ? ['executor', 'customer'] : ['customer']);
-  // Блок отзывов: какая сторона открыта, раскрыт ли список и черновик отзыва для каждой стороны
-  // сторона из ссылки: user/1/customer или user/1/review/customer (из уведомления «оцени заказчика»)
+  // Анкета по контексту: человек открыт в одной роли. Из каталога, откликов и избранного он исполнитель,
+  // из запроса заказчик. Роль приходит в ссылке: user/1/customer, user/1/customer/reviews (сразу к отзывам),
+  // user/1/review/customer (из уведомления «оцени заказчика»). Без роли исполнитель, если есть анкета
   const want = tab === 'review' ? side : tab;
-  const rv = { role: sides().includes(want) ? want : sides()[0], all: {}, draft: {} };
+  const role = want === 'customer' || !d.executor ? 'customer' : 'executor';
+  const toReviews = tab === 'review' || side === 'reviews';
+  // Блок отзывов этой роли: раскрыт ли список и черновик отзыва
+  const rv = { role, all: {}, draft: {} };
   const draftOf = (role) => (rv.draft[role] ||= { open: false, rating: 0, text: '' });
   const startDraft = (role, rating) => {
     const mine = d.my_reviews[role];
@@ -1693,7 +1690,6 @@ async function renderUser([, id, tab, side], alive) {
   };
   const reviewsHtml = () => {
     const role = rv.role;
-    const all = sides();
     const r = d.ratings[role];
     const list = d.reviews[role]; // null: тексты отзывов о заказчике видят только исполнители и он сам
     const mine = !d.is_me && d.my_reviews[role];
@@ -1702,10 +1698,7 @@ async function renderUser([, id, tab, side], alive) {
     // один оставшийся отзыв за кнопкой не прячем: показываем сразу
     const shown = rv.all[role] || rows.length <= REVIEWS_SHOWN + 1 ? rows : rows.slice(0, REVIEWS_SHOWN);
     const rest = rows.length - shown.length;
-    const head =
-      all.length > 1
-        ? `<h2>Отзывы</h2><div class="seg">${all.map((x) => `<button data-side="${x}" class="${x === role ? 'on' : ''}">${REVIEW_SIDE[x].tab}${d.ratings[x].count ? `<span class="n">${d.ratings[x].count}</span>` : ''}</button>`).join('')}</div>`
-        : `<h2>${REVIEW_SIDE[role].title}</h2>`;
+    const head = `<h2>${REVIEW_SIDE[role].title}</h2>`;
     const sum = r.count
       ? `<div class="rv-num">${fmtRating(r.avg)}</div><div><div class="stars">${'★'.repeat(Math.round(r.avg))}<span>${'★'.repeat(5 - Math.round(r.avg))}</span></div><div class="rv-cnt">${reviewsWord(r.count)}</div></div>`
       : `<div><div class="rv-none">Отзывов пока нет</div><div class="rv-cnt">${d.is_me ? 'появятся после первых закрытых запросов' : canRate(role) ? 'твой будет первым' : 'их оставляют после закрытых в приложении запросов'}</div></div>`;
@@ -1722,17 +1715,19 @@ async function renderUser([, id, tab, side], alive) {
 
   const paint = () => {
     const u = d.user;
-    const ex = d.executor;
+    // анкета, лига и «Топ» только у исполнителя; у заказчика значок статуса
+    const ex = role === 'executor' ? d.executor : null;
     // В шапке коротко: основной вуз и «+N», все вузы списком в карточке анкеты
     const unis = unisOf(ex);
-    const where = uniHead(ex);
-    const chips = [ex?.is_bumped ? `<span class="badge top">${ICON.flame}Топ</span>` : '', clBadge(d.customer_level, true)].filter(Boolean);
+    const where = uniHead(d.executor);
+    const chips = ex ? (ex.is_bumped ? [`<span class="badge top">${ICON.flame}Топ</span>`] : []) : [clBadge(d.customer_level, true)].filter(Boolean);
+    const tiles = (ex ? executorTiles : customerTiles)({ ratings: d.ratings, stats: d.stats, uid: u.id });
     $app.innerHTML = `
-    <div class="profile-head">${leagueAvatar(u, d.league)}<div class="name" style="--w:${nameW(u.name)}">${esc(u.name)}</div>
+    <div class="profile-head">${leagueAvatar(u, ex ? d.league : null)}<div class="name" style="--w:${nameW(u.name)}">${esc(u.name)}</div>
       <div class="sub meta">${[u.username ? '@' + esc(u.username) : '', where ? esc(where) : ''].filter(Boolean).join(' · ')}</div>
       ${chips.length ? `<div class="chips">${chips.join('')}</div>` : ''}
       ${ex ? `<div class="fav-corner">${favBtn('executor', u.id, d.is_favorite)}</div>` : ''}</div>
-    <div style="margin-top:16px">${profileTiles({ ratings: d.ratings, stats: d.stats, ex, uid: u.id })}</div>
+    <div class="stat-row" style="margin-top:16px">${tiles.join('')}</div>
     ${ex ? '' : `<p class="sub since">В Comn Course с ${fmtDate(u.created_at)}</p>`}
     ${ex && d.league ? `<div style="margin-top:10px">${leagueCard(d.league, { compact: true, mine: d.is_me })}</div>` : ''}
     ${ex ? `<div class="card info-card" style="margin-top:10px">
@@ -1743,12 +1738,12 @@ async function renderUser([, id, tab, side], alive) {
         <div class="k">Цена</div><div class="v">${ex.price_from ? `от ${fmtNum(ex.price_from)} ₽` : 'по договорённости'}</div>
         <div class="foot">В Comn Course с ${fmtDate(u.created_at)}</div>
       </div>` : ''}
-    ${d.is_me ? `<p class="sub" style="text-align:center;margin-top:14px">Так твою анкету видят другие. У них здесь кнопка «${u.can_open_chat ? 'Написать в Telegram' : 'Попросить написать мне'}».</p>` : ''}
+    ${d.is_me ? `<p class="sub" style="text-align:center;margin-top:14px">${ex ? 'Так твою анкету видят заказчики' : 'Так тебя видят исполнители, когда открывают твой запрос'}. У них здесь кнопка «${u.can_open_chat ? 'Написать в Telegram' : 'Попросить написать мне'}».</p>` : ''}
     ${!d.is_me ? `<button class="btn block" style="margin-top:12px" data-contact>${ICON.send}${u.can_open_chat ? 'Написать в Telegram' : 'Попросить написать мне'}</button>
       ${u.can_open_chat ? '' : '<p class="sub" style="text-align:center;margin-top:8px">У этого человека скрыт профиль в Telegram, поэтому чат отсюда не открыть. Мы сообщим ему, и он напишет тебе первым.</p>'}` : ex ? '<button class="btn block soft" style="margin-top:10px" data-href="executor/edit">Редактировать анкету</button>' : ''}
     <section class="rv" data-reviews>${reviewsHtml()}</section>
     ${!d.is_me ? '<button class="btn danger block" style="margin-top:18px" data-complain>Пожаловаться</button>' : ''}`;
-    $app.querySelector('[data-contact]')?.addEventListener('click', () => contact(u.id));
+    $app.querySelector('[data-contact]')?.addEventListener('click', () => contact(u.id, undefined, role));
     $app.querySelector('[data-complain]')?.addEventListener('click', () => complaintSheet(u));
     bindHrefs();
     bindReviews();
@@ -1776,15 +1771,7 @@ async function renderUser([, id, tab, side], alive) {
       const role = rv.role;
       const dr = draftOf(role);
       let b;
-      if ((b = hit('[data-side]'))) {
-        if (b.dataset.side === role) return;
-        haptic('soft');
-        rv.role = b.dataset.side;
-        // списки разной длины: держим переключатель на том же месте экрана
-        const top = box.getBoundingClientRect().top;
-        redraw();
-        window.scrollBy(0, box.getBoundingClientRect().top - top);
-      } else if ((b = hit('[data-s]'))) {
+      if ((b = hit('[data-s]'))) {
         haptic('soft');
         const n = Number(b.dataset.s);
         if (!dr.open) {
@@ -1837,7 +1824,7 @@ async function renderUser([, id, tab, side], alive) {
   paint();
   // Пришли по ссылке на отзывы (из своего профиля или из уведомления «оцени»): показываем блок сразу.
   // Роутер после отрисовки прокручивает страницу наверх, поэтому ждём следующий кадр
-  if (tab) setTimeout(() => alive() && $app.querySelector('[data-reviews]')?.scrollIntoView({ block: 'start' }), 60);
+  if (toReviews) setTimeout(() => alive() && $app.querySelector('[data-reviews]')?.scrollIntoView({ block: 'start' }), 60);
 }
 
 // ---------- статус заказчика ----------
@@ -1965,7 +1952,7 @@ const myReviewsBlock = (me, role) => {
   const r = me.ratings[role];
   const list = me.reviews?.[role] || [];
   if (!r.count || !list.length) return '';
-  const all = `user/${me.user.id}/${role}`;
+  const all = `user/${me.user.id}/${role}/reviews`;
   const title = role === 'executor' ? 'Отзывы об исполнителе' : 'Отзывы о заказчике';
   const card = (x) =>
     `<div class="rv-chip" data-href="${all}" role="button"><div class="head">${avatar(x.author, 'xs')}<div class="grow"><div class="who ellipsis">${esc(x.author.name)}</div><div class="when">${stars(x.rating)} · ${fmtDate(x.created_at)}</div></div></div>${
@@ -2015,7 +2002,7 @@ async function renderProfile(_, alive) {
   bindHrefs();
   const body = $app.querySelector('[data-pf-body]');
 
-  // Вкладка «Исполнитель»: рейтинг и отклики, лига, анкета с продвижением, последние отзывы
+  // Вкладка «Исполнитель»: рейтинг и закрытые запросы, лига, анкета с продвижением, последние отзывы
   const executorTab = () => {
     if (!ex)
       return `<div class="card"><b>Помогай и зарабатывай</b><p class="sub" style="margin:6px 0 12px">Заполни анкету исполнителя: студенты твоего вуза будут писать тебе напрямую в Telegram по предметам, в которых ты разбираешься. Анкета бесплатная, комиссии нет.</p><button class="btn block" data-href="executor/edit">Заполнить анкету</button></div>`;
@@ -2029,7 +2016,7 @@ async function renderProfile(_, alive) {
         <button class="btn block outline" data-href="executor/edit">Редактировать анкету</button>
         <button class="btn block ${ex.is_hidden ? '' : 'soft'}" data-hide="${ex.is_hidden ? '0' : '1'}">${ex.is_hidden ? 'Вернуть в каталог' : 'Скрыть из каталога'}</button>
       </div></div>`;
-    return `<div class="stat-row three">${executorTiles({ ratings: me.ratings, stats: me.stats, uid: u.id, own: true }).join('')}</div>
+    return `<div class="stat-row">${executorTiles({ ratings: me.ratings, stats: me.stats, uid: u.id, own: true }).join('')}</div>
       ${me.league ? `<div style="margin-top:10px">${leagueCard(me.league)}</div>` : ''}
       <div style="margin-top:10px">${card}</div>
       ${myReviewsBlock(me, 'executor')}`;
@@ -2047,7 +2034,7 @@ async function renderProfile(_, alive) {
     <div class="menu">
       ${ex || me.stats.inbox ? `<button class="chev" data-href="contacts"><span class="grow">Кто мне написал</span>${menuNew(me.stats.inbox_new)}</button>` : ''}
       <button class="chev" data-href="favorites">Избранное</button>
-      <button class="chev" data-href="user/${u.id}">Как меня видят другие</button>
+      <button class="chev" data-href="user/${u.id}/${seg === 'executor' && ex ? 'executor' : 'customer'}">Как меня видят другие</button>
       <button class="chev" data-href="payments">История оплат</button>
       ${me.launch?.community_url ? '<button class="chev" data-community><span class="grow">Чат Comn Course</span></button>' : ''}
       <button class="chev" data-href="welcome">Как это работает</button>
@@ -2221,17 +2208,17 @@ async function renderContacts(_, alive) {
   $app.innerHTML = `${head}
     <p class="sub" style="margin:-4px 0 12px">${summary}</p>
     <div class="list-gap">${items.map((c) => `
-      <div class="card tap contact-item${c.is_new ? ' is-new' : ''}" data-href="user/${c.user.id}">
+      <div class="card tap contact-item${c.is_new ? ' is-new' : ''}" data-href="user/${c.user.id}/${c.role === 'executor' ? 'customer' : 'executor'}">
         <div class="ex-head">${avatar(c.user)}<div class="grow" style="min-width:0">
           <div class="ex-name">${esc(c.user.name)}${c.is_new ? ' <span class="badge new">новое</span>' : ''}</div>
           <div class="sub ellipsis">${[c.user.username ? '@' + esc(c.user.username) : '', ago(c.created_at)].filter(Boolean).join(' · ')}</div>
         </div></div>
         <div class="ex-foot">
           <span class="sub ellipsis contact-where">${c.request ? `<span class="link" role="link" data-href="request/${c.request.id}">${contactWhere(c)}</span>` : contactWhere(c)}</span>
-          <button class="btn small soft" data-contact="${c.user.id}">${ICON.send}Написать</button>
+          <button class="btn small soft" data-contact="${c.user.id}" data-as="${c.role === 'executor' ? 'customer' : 'executor'}">${ICON.send}Написать</button>
         </div>
       </div>`).join('')}</div>`;
-  $app.querySelectorAll('[data-contact]').forEach((b) => b.addEventListener('click', () => contact(Number(b.dataset.contact))));
+  $app.querySelectorAll('[data-contact]').forEach((b) => b.addEventListener('click', () => contact(Number(b.dataset.contact), undefined, b.dataset.as)));
   bindHrefs();
 }
 

@@ -212,7 +212,7 @@ test('полный сценарий: запрос → отклик → конт�
     assert.match(toExec.body.text, /href="tg:\/\/user\?id=10"/, 'сначала ссылка по id');
     assert.deepEqual(toExec.body.reply_markup.inline_keyboard[0], [{ text: '✉️ Написать', url: 'tg://user?id=10', style: 'primary' }]);
     assert.match(toExec.body.text, /хочет связаться с тобой<\/b>\nпо запросу «Разобрать билеты по матану»/);
-    assert.equal(appUrl(toExec.body, 1), 'https://app.example/#user/10', 'вторым рядом профиль того, кто написал');
+    assert.equal(appUrl(toExec.body, 1), 'https://app.example/#user/10/customer', 'вторым рядом профиль того, кто написал, в роли заказчика');
     r = await exec('POST', '/api/contact', { user_id: 10 });
     assert.equal(r.data.link, 'https://t.me/masha');
 
@@ -238,7 +238,7 @@ test('полный сценарий: запрос → отклик → конт�
     assert.equal((await customer('POST', '/api/reviews', { target_id: 20, role: 'executor', rating: 5, text: 'Супер' })).status, 200);
     let rv = sent.find((m) => m.method === 'sendMessage' && m.body.chat_id === 20).body;
     assert.match(rv.text, /Новый отзыв о тебе как об исполнителе<\/b>\n\n★★★★★ · Маша\n<blockquote>Супер<\/blockquote>/);
-    assert.equal(appUrl(rv), 'https://app.example/#user/20/executor', 'кнопка открывает отзывы об исполнителе');
+    assert.equal(appUrl(rv), 'https://app.example/#user/20/executor/reviews', 'кнопка открывает отзывы об исполнителе');
     assert.equal(appUrl(rv, 1), 'https://app.example/#user/10/review/customer', 'на добрый отзыв предлагаем ответить своей оценкой');
     sent.length = 0;
     assert.equal((await customer('POST', '/api/reviews', { target_id: 20, role: 'executor', rating: 4, text: 'Хорошо' })).status, 200, 'повтор обновляет');
@@ -246,7 +246,7 @@ test('полный сценарий: запрос → отклик → конт�
     assert.equal((await exec('POST', '/api/reviews', { target_id: 10, role: 'customer', rating: 5 })).status, 200);
     rv = sent.find((m) => m.method === 'sendMessage' && m.body.chat_id === 10).body;
     assert.match(rv.text, /Новый отзыв о тебе как о заказчике/);
-    assert.equal(appUrl(rv), 'https://app.example/#user/10/customer');
+    assert.equal(appUrl(rv), 'https://app.example/#user/10/customer/reviews');
     assert.equal(rv.reply_markup.inline_keyboard.length, 1, 'Маша уже оценила Петю: ответную оценку не предлагаем');
     assert.equal((await exec('POST', '/api/reviews', { target_id: 10, role: 'executor', rating: 5 })).status, 400, 'у заказчика нет анкеты');
     r = await customer('GET', '/api/users/20');
@@ -581,7 +581,7 @@ test('лиги: обращения и отзывы к человеку как к
 
     let r = await petya('GET', '/api/me');
     assert.equal(r.data.league.points, 0, 'очки лиги только за то, что связано с исполнителем');
-    assert.equal(r.data.stats.responses, 0, 'плитка исполнителя считает его отклики, обращения к нему не в счёт');
+    assert.equal(r.data.stats.done, 0, 'сделки, где Петя заказчик, в плитку исполнителя не идут');
     assert.equal(r.data.ratings.executor.count, 0);
     assert.equal(r.data.ratings.customer.count, 2);
     r = await vasya('GET', '/api/executors');
@@ -595,7 +595,7 @@ test('лиги: обращения и отзывы к человеку как к
     await vasya('POST', '/api/reviews', { target_id: 20, role: 'executor', rating: 5 });
     r = await petya('GET', '/api/me');
     assert.equal(r.data.league.points, 5, 'очки только за отзыв, нажатие «Написать» не в счёт');
-    assert.equal(r.data.stats.responses, 0);
+    assert.equal(r.data.stats.done, 1, 'сделка, где Петя исполнитель');
     assert.equal(r.data.ratings.executor.count, 1);
   } finally {
     server.close();
@@ -816,8 +816,8 @@ test('история «Написать»: кто нажал, по какому 
     // Открыл раздел: новых больше нет, а всего столько же
     stats = (await author('GET', '/api/me')).data.stats;
     assert.deepEqual([stats.inbox, stats.inbox_new], [2, 0]);
-    // Чужие видят число откликов и запросов, без новых и без того, кто написал
-    assert.deepEqual((await kate('GET', '/api/users/40')).data.stats, { responses: 0, done: 0, requests: 1 });
+    // Чужие видят только закрытые в приложении запросы, без новых и без того, кто написал
+    assert.deepEqual((await kate('GET', '/api/users/40')).data.stats, { done: 0, closed: 0 });
     assert.ok((await author('GET', '/api/contacts')).data.items.every((i) => !i.is_new));
     // Чужую историю не видно: у Кати своя, пустая
     assert.equal((await kate('GET', '/api/contacts')).data.items.length, 0);
@@ -1430,7 +1430,7 @@ test('исполнитель может скрыть анкету из ката�
 });
 
 test('сообщение команде из приложения, правила, счётчик запросов', async () => {
-  const { sent, server, port } = await setup({ cfg: affConfig });
+  const { sent, server, port, db } = await setup({ cfg: affConfig });
   const down = await setup({ rejectSafe: (m, b) => m === 'sendMessage' && b.chat_id === 999 });
   try {
     const u = client(port, { id: 10, first_name: 'Маша', username: 'masha' });
@@ -1454,11 +1454,15 @@ test('сообщение команде из приложения, правил�
     assert.equal(rules.items.length, 6);
     assert.match(rules.items[5], /Партнёрская программа/);
 
-    // Сколько запросов человек оставил: видно в его профиле
+    // В профиле заказчика только запросы, закрытые в приложении с выбранным исполнителем: открытый не в счёт
     await u('POST', '/api/requests', { category: 'work', title: 'Курсовая', subject: 'Физика' });
-    assert.equal((await u('GET', '/api/me')).data.stats.requests, 1);
+    assert.equal((await u('GET', '/api/me')).data.stats.closed, 0);
     const other = client(port, { id: 11, first_name: 'Вася' });
-    assert.equal((await other('GET', '/api/users/10')).data.stats.requests, 1);
+    await other('GET', '/api/me');
+    deal(db, 10, 11);
+    assert.equal((await u('GET', '/api/me')).data.stats.closed, 1);
+    assert.deepEqual((await other('GET', '/api/users/10')).data.stats, { done: 0, closed: 1 });
+    assert.equal((await u('GET', '/api/users/11')).data.stats.done, 1, 'у Васи как исполнителя та же сделка');
   } finally {
     server.close();
     down.server.close();
@@ -1956,7 +1960,7 @@ test('статус заказчика: сделки и отзывы исполн
     await deal(e1, 61, 5);
     let l = await level();
     assert.deepEqual([l.key, l.deals, l.reviews, l.avg, l.next.key], ['reliable', 1, 1, 5, 'verified']);
-    assert.deepEqual([(await e1('GET', '/api/me')).data.stats.responses, (await e1('GET', '/api/me')).data.stats.done], [1, 1], 'у исполнителя: откликнулся раз, закрыт с ним один запрос');
+    assert.equal((await e1('GET', '/api/me')).data.stats.done, 1, 'у исполнителя закрыт с ним один запрос');
 
     // Закрыл без выбранного исполнителя: это не сделка
     const lone = await newRequest('без исполнителя');
@@ -1991,6 +1995,33 @@ test('статус заказчика: сделки и отзывы исполн
     assert.equal((await e2('GET', '/api/users/60')).data.customer_level.key, 'reliable');
     const view = (await e2('GET', `/api/requests/${open}`)).data;
     assert.deepEqual([view.request.customer.level.key, view.request.customer.level.title], ['reliable', 'Надёжный']);
+  } finally {
+    server.close();
+  }
+});
+
+test('анкета по контексту: «Написать» из анкеты заказчика записывается как обращение к заказчику, бот даёт ссылки в нужной роли', async () => {
+  const { server, port, sent } = await setup();
+  try {
+    // У Лены есть анкета исполнителя, но Олег открыл её как заказчика (из её запроса) и пишет из этой анкеты
+    const lena = client(port, { id: 70, first_name: 'Лена', username: 'lena' });
+    const oleg = client(port, { id: 71, first_name: 'Олег', username: 'oleg' });
+    await lena('PUT', '/api/executor', { university: 'НИУ ВШЭ', subjects: ['Физика'] });
+    await oleg('PUT', '/api/executor', { university: 'НИУ ВШЭ', subjects: ['Химия'] });
+    sent.length = 0;
+    await oleg('POST', '/api/contact', { user_id: 70, as: 'customer' });
+    let items = (await lena('GET', '/api/contacts')).data.items;
+    assert.deepEqual(items.map((c) => [c.user.id, c.role]), [[71, 'customer']], 'Лене писали как заказчику');
+    const toLena = sent.find((m) => m.method === 'sendMessage' && m.body.chat_id === 70);
+    assert.equal(appUrl(toLena.body, 1), 'https://app.example/#user/71/executor', 'Олег для Лены исполнитель');
+
+    // Без пометки обращение к человеку с анкетой идёт ему как исполнителю
+    sent.length = 0;
+    await lena('POST', '/api/contact', { user_id: 71 });
+    items = (await oleg('GET', '/api/contacts')).data.items;
+    assert.deepEqual(items.map((c) => [c.user.id, c.role]), [[70, 'executor']]);
+    const toOleg = sent.find((m) => m.method === 'sendMessage' && m.body.chat_id === 71);
+    assert.equal(appUrl(toOleg.body, 1), 'https://app.example/#user/70/customer', 'Лена для Олега заказчик');
   } finally {
     server.close();
   }
