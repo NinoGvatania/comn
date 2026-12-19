@@ -287,13 +287,16 @@ export function createApp({ db, bot, config, log = console }) {
       WHERE r.target_id = ? AND r.role = 'customer' AND a.is_banned = 0`).get(userId);
     return customerLevel({ deals, reviews: r.n, avg: r.n ? r.avg : null });
   };
-  // Последние отзывы о человеке в одной из ролей: в своём профиле под каждой вкладкой, строкой карточек
-  const recentReviews = (userId, role, limit = 5) =>
+  // Отзывы о человеке в одной из ролей, свежие сверху: в блоке профиля последние, на отдельной странице все.
+  // Те же, что считает рейтинг рядом (ratingOf), чтобы число отзывов и список сходились
+  const reviewsList = (userId, role, limit) =>
     q(`SELECT r.rating, r.text, r.updated_at, u.id, u.first_name, u.last_name, u.username, u.photo_url
-       FROM reviews r JOIN users u ON u.id = r.author_id WHERE r.target_id = ? AND r.role = ? AND u.is_banned = 0
-       ORDER BY r.updated_at DESC LIMIT ?`)
+       FROM reviews r JOIN users u ON u.id = r.author_id WHERE r.target_id = ? AND r.role = ?
+       ORDER BY r.updated_at DESC, r.id DESC LIMIT ?`)
       .all(userId, role, limit)
       .map((r) => ({ rating: r.rating, text: r.text, created_at: r.updated_at, author: publicUser(r) }));
+  // Сколько отзывов видно в блоке профиля; остальные на отдельной странице
+  const REVIEWS_IN_PROFILE = 3;
 
   // ---------- лиги исполнителей (см. leagues.js) ----------
   // Очки всех исполнителей вуза за сезон одним запросом
@@ -612,7 +615,7 @@ export function createApp({ db, bot, config, log = console }) {
       // Лестница статусов заказчика: шторка «Как получить статус» рисуется по ней
       customer_levels: CUSTOMER_LEVELS,
       // Последние отзывы о себе: в профиле под вкладками «Исполнитель» и «Заказчик»
-      reviews: { executor: ex ? recentReviews(user.id, 'executor') : [], customer: recentReviews(user.id, 'customer') },
+      reviews: { executor: ex ? reviewsList(user.id, 'executor', REVIEWS_IN_PROFILE) : [], customer: reviewsList(user.id, 'customer', REVIEWS_IN_PROFILE) },
       flags: flagsOf(user),
       // Лестница лиг и правила очков: экран «Как работают лиги» рисуется по ним
       leagues: { list: LEAGUES.map(({ key, title, points }) => ({ key, title, points })), top: LEGEND_TOP, points: POINTS },
@@ -713,11 +716,8 @@ export function createApp({ db, bot, config, log = console }) {
     if (config.botToken && isStale(target)) target = (await Promise.race([refreshProfile(target.id), sleep(1500)])) || getUser(target.id);
     const ex = getExecutor(target.id);
     const viewerIsExecutor = !!getExecutor(user.id);
-    const reviewsOf = (role) =>
-      q(`SELECT r.rating, r.text, r.created_at, r.updated_at, u.id, u.first_name, u.last_name, u.username, u.photo_url
-         FROM reviews r JOIN users u ON u.id = r.author_id WHERE r.target_id = ? AND r.role = ? ORDER BY r.updated_at DESC LIMIT 50`)
-        .all(target.id, role)
-        .map((r) => ({ rating: r.rating, text: r.text, created_at: r.updated_at, author: publicUser(r) }));
+    // свой отзыв стоит в плашке оценки, поэтому берём на один больше, чем видно в блоке
+    const reviewsOf = (role) => reviewsList(target.id, role, REVIEWS_IN_PROFILE + 1);
     const my = (role) => q('SELECT rating, text FROM reviews WHERE author_id = ? AND target_id = ? AND role = ?').get(user.id, target.id, role) || null;
     return {
       user: { ...publicUser(target), created_at: target.created_at },
@@ -736,6 +736,49 @@ export function createApp({ db, bot, config, log = console }) {
       my_reviews: { executor: my('executor'), customer: my('customer') },
       is_me: user.id === target.id,
       is_favorite: isFav(user.id, 'executor', target.id),
+    };
+  });
+
+  // Все отзывы о человеке в одной роли: отдельная страница из блока отзывов. Правила те же, что в анкете:
+  // отзывы о заказчике видят только исполнители и он сам
+  route('GET', '/api/users/:id/reviews', ({ user, params, query }) => {
+    const target = getUser(params.id);
+    if (!target) throw new HttpError(404, 'Пользователь не найден');
+    const role = query.role === 'customer' ? 'customer' : 'executor';
+    const isMe = user.id === target.id;
+    const hidden = role === 'customer' && !isMe && !getExecutor(user.id);
+    return {
+      user: publicUser(target),
+      role,
+      is_me: isMe,
+      rating: ratingOf(target.id, role),
+      items: hidden ? null : role === 'executor' && !getExecutor(target.id) ? [] : reviewsList(target.id, role, 500),
+    };
+  });
+
+  // Архив сделок: запросы, закрытые в приложении с выбранным исполнителем, где человек исполнитель (role=executor)
+  // или заказчик (role=customer). В каждой второй участник, своя оценка ему и та, что он поставил в ответ.
+  // Сделки с заблокированными не показываем, как и в счётчиках на плитках
+  route('GET', '/api/me/deals', ({ user, query }) => {
+    const asExec = query.role === 'executor';
+    const otherRole = asExec ? 'customer' : 'executor';
+    const rows = q(`SELECT o.*, rq.id AS rq_id, rq.title AS rq_title, rq.subject AS rq_subject, rq.category AS rq_category, rq.closed_at AS rq_closed_at
+      FROM requests rq JOIN users o ON o.id = ${asExec ? 'rq.customer_id' : 'rq.chosen_executor_id'}
+      WHERE ${asExec ? 'rq.chosen_executor_id' : 'rq.customer_id'} = ? AND rq.status = 'closed' AND rq.chosen_executor_id IS NOT NULL
+        AND o.is_banned = 0
+      ORDER BY rq.closed_at DESC, rq.id DESC LIMIT 200`).all(user.id);
+    const reviewBy = (authorId, targetId, role) => q('SELECT rating, text FROM reviews WHERE author_id = ? AND target_id = ? AND role = ?').get(authorId, targetId, role) || null;
+    return {
+      role: asExec ? 'executor' : 'customer',
+      items: rows.map((o) => ({
+        request: { id: o.rq_id, title: o.rq_title, subject: o.rq_subject, category: o.rq_category, closed_at: o.rq_closed_at },
+        user: publicUser(o),
+        rating: ratingOf(o.id, otherRole),
+        // оценить исполнителя можно, пока у него есть анкета; заказчика всегда
+        can_rate: otherRole === 'customer' || !!getExecutor(o.id),
+        my_review: reviewBy(user.id, o.id, otherRole),
+        their_review: reviewBy(o.id, user.id, asExec ? 'executor' : 'customer'),
+      })),
     };
   });
 

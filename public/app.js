@@ -394,6 +394,8 @@ const routes = [
   [/^request\/(\d+)\/edit$/, renderRequestForm],
   [/^favorites$/, renderFavorites],
   [/^user\/(\d+)(?:\/(review|executor|customer))?(?:\/(executor|customer|reviews))?$/, renderUser],
+  [/^reviews\/(\d+)\/(executor|customer)$/, renderReviews],
+  [/^closed\/(executor|customer)$/, renderClosed],
   [/^executor\/edit$/, renderExecutorForm],
   [/^payments$/, renderPayments],
   [/^contacts$/, renderContacts],
@@ -1606,17 +1608,18 @@ const countTile = (n, word, sub, { fresh = '', ...opts } = {}) =>
   `<div ${tileAttrs(opts)}><div class="num${n ? '' : ' none'}">${fmtCount(n)}</div><div class="lbl">${word}<span${fresh ? ' class="fresh"' : ''}>${fresh || sub}</span></div></div>`;
 // own: свой профиль (плитки ведут на экраны, видно новое), иначе чужая анкета (рейтинги прокручивают к отзывам)
 // Две плитки роли: рейтинг и сколько запросов закрыто в приложении. У заказчика его запросы, закрытые с выбранным
-// исполнителем (в своём профиле плитка ведёт в «Мне откликнулись»), у исполнителя те, где выбрали его
+// исполнителем, у исполнителя те, где выбрали его. В своём профиле рейтинг ведёт на все отзывы, а закрытые запросы
+// в архив этой роли; в чужом рейтинг прокручивает к отзывам, а закрытые не нажимаются
 const closedTileWord = (n) => plural(n, 'запрос закрыт', 'запроса закрыто', 'запросов закрыто');
 const customerTiles = ({ ratings, stats, uid, own = false }) => [
-  ratingTile(ratings.customer, 'заказчик', own ? { href: `user/${uid}/customer/reviews` } : { rev: 'customer' }),
-  countTile(stats.closed || 0, closedTileWord(stats.closed || 0), 'в&nbsp;приложении', own ? { href: 'my', inbox: 'incoming' } : {}),
+  ratingTile(ratings.customer, 'заказчик', own ? { href: `reviews/${uid}/customer` } : { rev: 'customer' }),
+  countTile(stats.closed || 0, closedTileWord(stats.closed || 0), 'в&nbsp;приложении', own ? { href: 'closed/customer' } : {}),
 ];
 const executorTiles = ({ ratings, stats, uid, own = false }) => {
   const done = stats.done || 0;
   return [
-    ratingTile(ratings.executor, 'исполнитель', own ? { href: `user/${uid}/executor/reviews` } : { rev: 'executor' }),
-    countTile(done, closedTileWord(done), 'в&nbsp;приложении'),
+    ratingTile(ratings.executor, 'исполнитель', own ? { href: `reviews/${uid}/executor` } : { rev: 'executor' }),
+    countTile(done, closedTileWord(done), 'в&nbsp;приложении', own ? { href: 'closed/executor' } : {}),
   ];
 };
 // Метка нового в строке меню. Сколько всего, видно на плитках наверху профиля, тут не повторяем
@@ -1638,7 +1641,7 @@ const REVIEW_SIDE = {
   executor: { title: 'Отзывы об исполнителе', hint: 'как прошла помощь, уложились ли в срок', ask: 'Как прошла помощь? Уложились в срок?' },
   customer: { title: 'Отзывы о заказчике', hint: 'понятна ли была задача, всё ли в порядке с оплатой', ask: 'Задача была понятной? С оплатой всё в порядке?' },
 };
-// Сколько отзывов видно сразу; остальные раскрываются кнопкой
+// Сколько отзывов видно в блоке профиля; все на отдельной странице «Показать все отзывы»
 const REVIEWS_SHOWN = 3;
 
 // Отзыв в списке: автор, звёзды и дата, текст. Длинный свёрнут до пяти строк, «Читать полностью» раскрывает
@@ -1647,6 +1650,28 @@ const reviewRow = (r) => {
   return `<div class="review"><div class="head">${avatar(r.author, 'xs')}<div class="grow"><div class="who ellipsis">${esc(r.author.name)}</div><div class="when">${stars(r.rating)} · ${fmtDate(r.created_at)}</div></div></div>${
     r.text ? `<div class="txt${long ? ' clamp' : ''}">${esc(r.text)}</div>${long ? '<button class="rv-full" data-full>Читать полностью</button>' : ''}` : ''
   }</div>`;
+};
+// «Читать полностью»: раскрыть длинный отзыв на месте. Вешается один раз на контейнер, который не перерисовывается
+const bindFull = (root) =>
+  root.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-full]');
+    if (b?.isConnected) (b.previousElementSibling?.classList.remove('clamp'), b.remove());
+  });
+// Сводка над отзывами: средняя крупно, звёзды и сколько всего. Без отзывов подсказка, откуда они берутся
+const reviewsSummary = (r, emptyHint) =>
+  r.count
+    ? `<div class="rv-num">${fmtRating(r.avg)}</div><div><div class="stars">${'★'.repeat(Math.round(r.avg))}<span>${'★'.repeat(5 - Math.round(r.avg))}</span></div><div class="rv-cnt">${reviewsWord(r.count)}</div></div>`
+    : `<div><div class="rv-none">Отзывов пока нет</div><div class="rv-cnt">${emptyHint}</div></div>`;
+// Блок отзывов о человеке в одной роли: сводка, последние три и «Показать все отзывы» на отдельную страницу.
+// Один и тот же в своём профиле (под каждой вкладкой) и в чужом (в роли, в которой он открыт).
+// mid: плашка оценки в чужом профиле; skipAuthor: свой отзыв уже стоит в плашке, в списке его не повторяем.
+// list === null: тексты скрыты (отзывы о заказчике видят только исполнители), тогда и на страницу не ведём
+const reviewsCard = ({ uid, role, rating, list, emptyHint, mid = '', skipAuthor = null, note = '' }) => {
+  const shown = (list || []).filter((x) => x.author.id !== skipAuthor).slice(0, REVIEWS_SHOWN);
+  const more = list !== null && rating.count > shown.length + (skipAuthor ? 1 : 0);
+  return `<div class="card rv-card"><div class="rv-sum">${reviewsSummary(rating, emptyHint)}</div>${mid}
+    ${shown.length ? `<div class="rv-list">${shown.map(reviewRow).join('')}</div>` : ''}
+    ${more ? `<button class="rv-more go" data-href="reviews/${uid}/${role}">Показать все отзывы</button>` : ''}${note}</div>`;
 };
 
 async function renderUser([, id, tab, side], alive) {
@@ -1659,8 +1684,8 @@ async function renderUser([, id, tab, side], alive) {
   const want = tab === 'review' ? side : tab;
   const role = want === 'customer' || !d.executor ? 'customer' : 'executor';
   const toReviews = tab === 'review' || side === 'reviews';
-  // Блок отзывов этой роли: раскрыт ли список и черновик отзыва
-  const rv = { role, all: {}, draft: {} };
+  // Блок отзывов этой роли и черновик отзыва
+  const rv = { role, draft: {} };
   const draftOf = (role) => (rv.draft[role] ||= { open: false, rating: 0, text: '' });
   const startDraft = (role, rating) => {
     const mine = d.my_reviews[role];
@@ -1690,27 +1715,19 @@ async function renderUser([, id, tab, side], alive) {
   };
   const reviewsHtml = () => {
     const role = rv.role;
-    const r = d.ratings[role];
     const list = d.reviews[role]; // null: тексты отзывов о заказчике видят только исполнители и он сам
     const mine = !d.is_me && d.my_reviews[role];
-    // свой отзыв уже стоит в плашке, в списке его не повторяем
-    const rows = (list || []).filter((x) => !(mine && x.author.id === meId));
-    // один оставшийся отзыв за кнопкой не прячем: показываем сразу
-    const shown = rv.all[role] || rows.length <= REVIEWS_SHOWN + 1 ? rows : rows.slice(0, REVIEWS_SHOWN);
-    const rest = rows.length - shown.length;
-    const head = `<h2>${REVIEW_SIDE[role].title}</h2>`;
-    const sum = r.count
-      ? `<div class="rv-num">${fmtRating(r.avg)}</div><div><div class="stars">${'★'.repeat(Math.round(r.avg))}<span>${'★'.repeat(5 - Math.round(r.avg))}</span></div><div class="rv-cnt">${reviewsWord(r.count)}</div></div>`
-      : `<div><div class="rv-none">Отзывов пока нет</div><div class="rv-cnt">${d.is_me ? 'появятся после первых закрытых запросов' : canRate(role) ? 'твой будет первым' : 'их оставляют после закрытых в приложении запросов'}</div></div>`;
-    const note =
-      list === null
-        ? `<div class="rv-note">Отзывы о заказчике видят только исполнители.${!d.is_me && canRate(role) ? ' Твой отзыв увидят они и сам заказчик.' : ''}</div>`
-        : rv.all[role] && r.count > list.length
-          ? `<div class="rv-note">Показаны последние ${reviewsWord(list.length)}.</div>`
-          : '';
-    return `${head}<div class="card rv-card"><div class="rv-sum">${sum}</div>${rateBox(role)}
-      ${shown.length ? `<div class="rv-list">${shown.map(reviewRow).join('')}</div>` : ''}
-      ${rest > 0 ? `<button class="rv-more" data-more>Показать ещё ${rest}</button>` : ''}${note}</div>`;
+    const note = list === null ? `<div class="rv-note">Отзывы о заказчике видят только исполнители.${!d.is_me && canRate(role) ? ' Твой отзыв увидят они и сам заказчик.' : ''}</div>` : '';
+    return `<h2>${REVIEW_SIDE[role].title}</h2>${reviewsCard({
+      uid: d.user.id,
+      role,
+      rating: d.ratings[role],
+      list,
+      emptyHint: d.is_me ? 'появятся после первых закрытых запросов' : canRate(role) ? 'твой будет первым' : 'их оставляют после закрытых в приложении запросов',
+      mid: rateBox(role),
+      skipAuthor: mine ? meId : null,
+      note,
+    })}`;
   };
 
   const paint = () => {
@@ -1811,9 +1828,6 @@ async function renderUser([, id, tab, side], alive) {
           b.disabled = false;
           toast(err.message);
         }
-      } else if (hit('[data-more]')) {
-        rv.all[role] = true;
-        redraw();
       } else if ((b = hit('[data-full]'))) {
         b.previousElementSibling.classList.remove('clamp');
         b.remove();
@@ -1825,6 +1839,78 @@ async function renderUser([, id, tab, side], alive) {
   // Пришли по ссылке на отзывы (из своего профиля или из уведомления «оцени»): показываем блок сразу.
   // Роутер после отрисовки прокручивает страницу наверх, поэтому ждём следующий кадр
   if (toReviews) setTimeout(() => alive() && $app.querySelector('[data-reviews]')?.scrollIntoView({ block: 'start' }), 60);
+}
+
+// Все отзывы о человеке в одной роли: страница с кнопки «Показать все отзывы» и с плитки рейтинга в своём профиле.
+// У чужого сверху карточка, чьи это отзывы (нажатие открывает его в этой роли)
+async function renderReviews([, id, role], alive) {
+  const d = await api(`/api/users/${id}/reviews?role=${role}`);
+  if (!alive()) return;
+  const who = d.is_me
+    ? ''
+    : `<div class="card tap rv-who" data-href="user/${d.user.id}/${role}"><div class="row">${avatar(d.user)}<div class="grow"><b class="ellipsis">${esc(d.user.name)}</b><div class="sub">${role === 'executor' ? 'исполнитель' : 'заказчик'}</div></div><span class="chev-r"></span></div></div>`;
+  const items = d.items || [];
+  $app.innerHTML = `<div data-rv-page><h1>${REVIEW_SIDE[role].title}</h1>${who}
+    <div class="card rv-card"><div class="rv-sum">${reviewsSummary(d.rating, d.is_me ? 'появятся после первых закрытых запросов' : 'их оставляют после закрытых в приложении запросов')}</div>
+      ${items.length ? `<div class="rv-list">${items.map(reviewRow).join('')}</div>` : ''}
+      ${d.items === null ? '<div class="rv-note">Отзывы о заказчике видят только исполнители.</div>' : ''}</div></div>`;
+  bindHrefs();
+  bindFull($app.querySelector('[data-rv-page]'));
+}
+
+// Архив закрытых запросов с плитки «N запросов закрыто» в своём профиле: где ты исполнитель (closed/executor) или
+// заказчик (closed/customer). В карточке запрос, второй участник и ваши оценки друг другу. Здесь же можно оценить,
+// если ещё не оценил, или поправить свою оценку
+async function renderClosed([, role], alive) {
+  const d = await api('/api/me/deals?role=' + role, { fresh: true });
+  if (!alive()) return;
+  const asExec = role === 'executor';
+  const other = asExec ? 'customer' : 'executor'; // в какой роли второй участник
+  const head = `<h1>Закрытые запросы</h1><p class="sub" style="margin:-4px 0 14px">${
+    asExec ? 'Где ты исполнитель: заказчик закрыл запрос в приложении и выбрал тебя.' : 'Твои запросы, закрытые в приложении, и кто помог.'
+  } Здесь же вы оцениваете друг друга.</p>`;
+  if (!d.items.length) {
+    $app.innerHTML =
+      head +
+      emptyState({
+        icon: 'check',
+        color: 'var(--c-lime)',
+        title: 'Пока пусто',
+        text: asExec ? 'Когда заказчик закроет запрос в приложении и выберет тебя, запрос появится здесь.' : 'Когда закроешь запрос в приложении и выберешь, кто помог, он появится здесь.',
+        actions: [asExec ? '<button class="btn small soft" data-href="requests">К ленте запросов</button>' : '<button class="btn small soft" data-href="my">К моим запросам</button>'],
+      });
+    bindHrefs();
+    return;
+  }
+  const rateWord = asExec ? 'Оценить заказчика' : 'Оценить исполнителя';
+  const card = (x, i) => {
+    const mine = x.my_review
+      ? `${stars(x.my_review.rating)}<button class="btn ghost small" data-rate="${i}">${ICON.pencil}Изменить</button>`
+      : x.can_rate
+        ? `<button class="btn small" data-rate="${i}">${rateWord}</button>`
+        : '<span class="sub">анкеты исполнителя больше нет</span>';
+    const theirs = x.their_review ? stars(x.their_review.rating) : `<span class="sub">${asExec ? 'заказчик' : 'исполнитель'} ещё не оценил</span>`;
+    return `<div class="card deal">
+      <div class="deal-row tap" data-href="request/${x.request.id}"><div class="grow"><div class="title">${esc(x.request.title)}</div>
+        <div class="sub">${[x.request.subject ? esc(x.request.subject) : '', `закрыт ${fmtDate(x.request.closed_at)}`].filter(Boolean).join(' · ')}</div></div><span class="chev-r"></span></div>
+      <div class="deal-row tap" data-href="user/${x.user.id}/${other}">${avatar(x.user)}<div class="grow" style="min-width:0"><div class="who ellipsis">${esc(x.user.name)}</div>
+        <div class="sub">${asExec ? 'заказчик' : 'исполнитель'} · ${ratingLine(x.rating, 'отзывов пока нет')}</div></div><span class="chev-r"></span></div>
+      <div class="deal-rv">
+        <div class="deal-line"><span class="k">Твоя оценка</span>${mine}</div>
+        <div class="deal-line"><span class="k">${asExec ? 'Заказчик тебе' : 'Исполнитель тебе'}</span>${theirs}</div>
+        ${x.their_review?.text ? `<div class="deal-txt">${esc(x.their_review.text)}</div>` : ''}
+      </div></div>`;
+  };
+  $app.innerHTML = `${head}<div class="list-gap">${d.items.map(card).join('')}</div>`;
+  bindHrefs();
+  $app.querySelectorAll('[data-rate]').forEach((b) =>
+    b.addEventListener('click', () => {
+      const x = d.items[Number(b.dataset.rate)];
+      haptic('soft');
+      // после отправки перерисовываем архив: оценка встанет в карточку
+      reviewSheet({ target: x.user, role: other, existing: x.my_review, onDone: () => alive() && router() });
+    }),
+  );
 }
 
 // ---------- статус заказчика ----------
@@ -1945,22 +2031,15 @@ function customerLevelSheet(currentKey) {
   );
 }
 
-// Последние отзывы о себе под вкладкой своей роли: одна строка карточек, листается вбок, чтобы меню «Ещё» не уезжало
-// вниз. Средняя и число отзывов уже на плитке наверху. Нажатие открывает все отзывы в анкете, как её видят другие.
-// Пока отзывов нет, блока нет: как их получить, подсказывают лига и статус заказчика
-const myReviewsBlock = (me, role) => {
-  const r = me.ratings[role];
-  const list = me.reviews?.[role] || [];
-  if (!r.count || !list.length) return '';
-  const all = `user/${me.user.id}/${role}/reviews`;
-  const title = role === 'executor' ? 'Отзывы об исполнителе' : 'Отзывы о заказчике';
-  const card = (x) =>
-    `<div class="rv-chip" data-href="${all}" role="button"><div class="head">${avatar(x.author, 'xs')}<div class="grow"><div class="who ellipsis">${esc(x.author.name)}</div><div class="when">${stars(x.rating)} · ${fmtDate(x.created_at)}</div></div></div>${
-      x.text ? `<div class="txt">${esc(x.text)}</div>` : ''
-    }</div>`;
-  return `<div class="sec-head"><h2>${title}<span class="n">${r.count}</span></h2><button class="sec-all" data-href="${all}">Все</button></div>
-    <div class="rv-strip">${list.map(card).join('')}</div>`;
-};
+// Отзывы о себе под вкладкой своей роли: тот же блок, что видят другие в анкете, только без плашки оценки
+const myReviews = (me, role) =>
+  `<h2>${REVIEW_SIDE[role].title}</h2>${reviewsCard({
+    uid: me.user.id,
+    role,
+    rating: me.ratings[role],
+    list: me.reviews?.[role] || [],
+    emptyHint: role === 'executor' ? 'их оставляют заказчики, которые закрыли запрос в приложении и выбрали тебя' : 'их оставляют исполнители, которых ты выбрал, закрывая запрос',
+  })}`;
 
 // Свой профиль делится на две роли переключателем «Исполнитель / Заказчик», как «Отклики». Шапка и «Пригласи друзей»
 // над переключателем, меню «Ещё» под вкладкой: они общие. Переключатель закрепляется наверху, когда до него долистали.
@@ -2001,6 +2080,7 @@ async function renderProfile(_, alive) {
     <div class="pf-body" data-pf-body></div>`;
   bindHrefs();
   const body = $app.querySelector('[data-pf-body]');
+  bindFull(body);
 
   // Вкладка «Исполнитель»: рейтинг и закрытые запросы, лига, анкета с продвижением, последние отзывы
   const executorTab = () => {
@@ -2019,7 +2099,7 @@ async function renderProfile(_, alive) {
     return `<div class="stat-row">${executorTiles({ ratings: me.ratings, stats: me.stats, uid: u.id, own: true }).join('')}</div>
       ${me.league ? `<div style="margin-top:10px">${leagueCard(me.league)}</div>` : ''}
       <div style="margin-top:10px">${card}</div>
-      ${myReviewsBlock(me, 'executor')}`;
+      ${myReviews(me, 'executor')}`;
   };
 
   // Вкладка «Заказчик»: рейтинг и число запросов, статус заказчика, последние отзывы. Самих запросов здесь нет:
@@ -2027,7 +2107,7 @@ async function renderProfile(_, alive) {
   const customerTab = () => `
     <div class="stat-row">${customerTiles({ ratings: me.ratings, stats: me.stats, uid: u.id, own: true }).join('')}</div>
     ${me.customer_level ? `<div style="margin-top:10px">${clCard(me.customer_level)}</div>` : ''}
-    ${myReviewsBlock(me, 'customer')}`;
+    ${myReviews(me, 'customer')}`;
 
   // Общее меню под вкладкой
   const menu = `<h2>Ещё</h2>
