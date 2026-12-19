@@ -1988,8 +1988,9 @@ test('статус заказчика: сделки и отзывы исполн
     l = await level();
     assert.deepEqual([l.key, l.deals, l.reviews], ['reliable', 3, 2]);
     me = (await cust('GET', '/api/me')).data;
-    assert.equal(me.reviews.customer.length, 2, 'отзывы заблокированных не показываем');
-    assert.ok(me.reviews.customer.every((r) => r.author.id !== 64 && r.rating >= 1 && 'text' in r && r.created_at > 0));
+    // Список в профиле сходится с рейтингом рядом (отзыв заблокированного может удалить админ), статус его не считает
+    assert.equal(me.reviews.customer.length, me.ratings.customer.count);
+    assert.ok(me.reviews.customer.every((r) => r.rating >= 1 && 'text' in r && r.created_at > 0));
 
     // Статус виден в чужом профиле и исполнителю на экране запроса, рядом с заказчиком
     assert.equal((await e2('GET', '/api/users/60')).data.customer_level.key, 'reliable');
@@ -2022,6 +2023,91 @@ test('анкета по контексту: «Написать» из анкет
     assert.deepEqual(items.map((c) => [c.user.id, c.role]), [[70, 'executor']]);
     const toOleg = sent.find((m) => m.method === 'sendMessage' && m.body.chat_id === 71);
     assert.equal(appUrl(toOleg.body, 1), 'https://app.example/#user/70/customer', 'Лена для Олега заказчик');
+  } finally {
+    server.close();
+  }
+});
+
+test('архив закрытых запросов: обе стороны сделки, оценки друг другу, заблокированные и удалённые анкеты', async () => {
+  const { server, port, db } = await setup();
+  try {
+    const cust = client(port, { id: 80, first_name: 'Ира' });
+    const ex = client(port, { id: 81, first_name: 'Гоша' });
+    const ex2 = client(port, { id: 82, first_name: 'Дима' });
+    await cust('GET', '/api/me');
+    await ex('PUT', '/api/executor', { university: 'НИУ ВШЭ', subjects: ['Физика'] });
+    await ex2('PUT', '/api/executor', { university: 'НИУ ВШЭ', subjects: ['Химия'] });
+    // Открытый запрос и закрытый без выбранного исполнителя в архив не попадают
+    await cust('POST', '/api/requests', { category: 'work', title: 'Открытый', subject: 'Физика' });
+    db.prepare("INSERT INTO requests (customer_id, category, title, status, created_at, closed_at) VALUES (80, 'work', 'Без исполнителя', 'closed', 1, 1)").run();
+    const older = deal(db, 80, 81, 3600);
+    const newer = deal(db, 80, 82);
+    db.prepare("UPDATE requests SET title = 'Лабораторная' WHERE id = ?").run(newer);
+
+    let d = (await cust('GET', '/api/me/deals?role=customer')).data;
+    assert.equal(d.role, 'customer');
+    assert.deepEqual(d.items.map((x) => [x.request.id, x.request.title, x.user.id, x.can_rate, x.my_review, x.their_review]), [
+      [newer, 'Лабораторная', 82, true, null, null],
+      [older, 'Сделка', 81, true, null, null],
+    ], 'свежие сверху, только с выбранным исполнителем');
+    assert.ok(d.items[0].request.closed_at > 0 && d.items[0].rating.count === 0);
+    assert.deepEqual((await ex('GET', '/api/me/deals?role=executor')).data.items.map((x) => [x.request.id, x.user.id, x.can_rate]), [[older, 80, true]]);
+    assert.deepEqual((await ex('GET', '/api/me/deals?role=customer')).data.items, [], 'у Гоши как заказчика сделок нет');
+
+    // Оценили друг друга: у каждого своя оценка и та, что поставили ему
+    await cust('POST', '/api/reviews', { target_id: 81, role: 'executor', rating: 5, text: 'Спасибо' });
+    await ex('POST', '/api/reviews', { target_id: 80, role: 'customer', rating: 4 });
+    d = (await cust('GET', '/api/me/deals?role=customer')).data;
+    assert.deepEqual([d.items[1].my_review, d.items[1].their_review], [{ rating: 5, text: 'Спасибо' }, { rating: 4, text: '' }]);
+    assert.deepEqual(d.items[1].rating, { count: 1, avg: 5 }, 'рейтинг второго участника в его роли');
+    const e = (await ex('GET', '/api/me/deals?role=executor')).data.items[0];
+    assert.deepEqual([e.my_review, e.their_review], [{ rating: 4, text: '' }, { rating: 5, text: 'Спасибо' }]);
+
+    // Анкету исполнителя удалили: сделка в архиве, но оценить его как исполнителя уже нельзя
+    db.prepare('DELETE FROM executor_profiles WHERE user_id = 82').run();
+    d = (await cust('GET', '/api/me/deals?role=customer')).data;
+    assert.equal(d.items[0].can_rate, false);
+    // Заблокированного в архиве нет, как и в счётчике на плитке
+    db.prepare('UPDATE users SET is_banned = 1 WHERE id = 82').run();
+    d = (await cust('GET', '/api/me/deals?role=customer')).data;
+    assert.deepEqual(d.items.map((x) => x.user.id), [81]);
+    assert.equal((await cust('GET', '/api/me')).data.stats.closed, 1);
+  } finally {
+    server.close();
+  }
+});
+
+test('все отзывы: в профиле последние, на отдельной странице все, отзывы о заказчике видят только исполнители', async () => {
+  const { server, port, db } = await setup();
+  try {
+    const ex = client(port, { id: 90, first_name: 'Рита' });
+    await ex('PUT', '/api/executor', { university: 'НИУ ВШЭ', subjects: ['Физика'] });
+    // Шесть заказчиков, у каждого сделка с Ритой и отзыв о ней; Рита оценила первого как заказчика
+    for (let i = 1; i <= 6; i++) {
+      const c = client(port, { id: 90 + i, first_name: 'Заказчик ' + i });
+      await c('GET', '/api/me');
+      deal(db, 90 + i, 90);
+      await c('POST', '/api/reviews', { target_id: 90, role: 'executor', rating: i === 1 ? 3 : 5, text: 'Отзыв ' + i });
+    }
+    await ex('POST', '/api/reviews', { target_id: 91, role: 'customer', rating: 5, text: 'Всё понятно' });
+
+    assert.equal((await ex('GET', '/api/me')).data.reviews.executor.length, 3, 'в своём профиле последние три');
+    const viewer = client(port, { id: 91, first_name: 'Заказчик 1' });
+    assert.equal((await viewer('GET', '/api/users/90')).data.reviews.executor.length, 4, 'в анкете на один больше: свой отзыв стоит в плашке');
+    let r = (await viewer('GET', '/api/users/90/reviews?role=executor')).data;
+    assert.deepEqual([r.role, r.is_me, r.user.id, r.rating.count, r.items.length], ['executor', false, 90, 6, 6]);
+    assert.deepEqual(r.items.map((x) => x.text), ['Отзыв 6', 'Отзыв 5', 'Отзыв 4', 'Отзыв 3', 'Отзыв 2', 'Отзыв 1'], 'свежие сверху');
+
+    // Отзывы о заказчике: исполнитель и сам заказчик видят, другой заказчик нет
+    assert.equal((await ex('GET', '/api/users/91/reviews?role=customer')).data.items.length, 1);
+    r = (await viewer('GET', '/api/users/91/reviews?role=customer')).data;
+    assert.deepEqual([r.is_me, r.items.length, r.rating.count], [true, 1, 1]);
+    const other = client(port, { id: 92, first_name: 'Заказчик 2' });
+    r = (await other('GET', '/api/users/91/reviews?role=customer')).data;
+    assert.deepEqual([r.items, r.rating.count], [null, 1], 'число видно, тексты нет');
+    // У кого нет анкеты исполнителя, отзывов об исполнителе нет
+    assert.deepEqual((await ex('GET', '/api/users/91/reviews?role=executor')).data.items, []);
+    assert.equal((await ex('GET', '/api/users/12345/reviews?role=executor')).status, 404);
   } finally {
     server.close();
   }
