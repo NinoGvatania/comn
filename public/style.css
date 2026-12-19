@@ -739,6 +739,8 @@ html.dark .onb-card { border-color: transparent; }
 .closed-title { font: 400 17px/1.2 var(--display); }
 .closed-text { margin-top: 5px; font-size: 14px; line-height: 1.35; }
 .closed-card .btn { margin-top: 11px; background: var(--c-ink); color: #fff; }
+/* Над формой анкеты или запроса: «Сначала открой личку» */
+.closed-card.in-form { margin: 2px 0 16px; }
 html.dark .closed-card { border-color: transparent; }
 html.dark .closed-ic { box-shadow: none; }
 /* Инструкция «Как открыть личку»: в чём дело, два способа на выбор, «Проверить» */

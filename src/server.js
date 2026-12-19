@@ -43,7 +43,8 @@ setInterval(() => {
 
 // Имена, юзернеймы и фото: Telegram о переменах не сообщает, поэтому понемногу сверяем профили сами.
 // Первый проход через минуту после запуска, чтобы фото появились у всех вскоре после выкатки.
-const refreshProfiles = () => app.refreshProfiles().catch((e) => console.error('profiles', e));
+// Перед сверкой бот предупреждает тех, с кем чат не открыть и кто ещё не получал предупреждения (warnClosedChats)
+const refreshProfiles = () => app.warnClosedChats().then(() => app.refreshProfiles()).catch((e) => console.error('profiles', e));
 if (config.botToken) {
   setTimeout(refreshProfiles, 60 * 1000).unref();
   setInterval(refreshProfiles, 10 * 60 * 1000).unref();
