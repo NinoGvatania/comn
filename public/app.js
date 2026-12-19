@@ -2258,8 +2258,12 @@ async function renderFavorites(_, alive) {
 }
 
 // Кто нажимал «Написать» в моей анкете, отклике или запросе: вся история, свежие сверху
+// Где нажали: в моём запросе, в моём отклике на чужой запрос или без запроса, в анкете (каталог, избранное,
+// ссылка) либо в профиле заказчика
 const contactWhere = (c) =>
-  c.request ? `по запросу «${esc(c.request.title)}»` : c.role === 'executor' ? 'из твоей анкеты' : 'из твоего профиля';
+  c.request
+    ? `${c.request.mine ? 'в твоём запросе' : 'в отклике на запрос'} «${esc(c.request.title)}»`
+    : c.role === 'executor' ? 'в твоей анкете' : 'в твоём профиле';
 async function renderContacts(_, alive) {
   const { items, people } = await api('/api/contacts', { fresh: true });
   if (!alive()) return;
@@ -2295,7 +2299,7 @@ async function renderContacts(_, alive) {
           <div class="sub ellipsis">${[c.user.username ? '@' + esc(c.user.username) : '', ago(c.created_at)].filter(Boolean).join(' · ')}</div>
         </div></div>
         <div class="ex-foot">
-          <span class="sub ellipsis contact-where">${c.request ? `<span class="link" role="link" data-href="request/${c.request.id}">${contactWhere(c)}</span>` : contactWhere(c)}</span>
+          <span class="sub contact-where">${c.request ? `<span class="link" role="link" data-href="request/${c.request.id}">${contactWhere(c)}</span>` : contactWhere(c)}</span>
           <button class="btn small soft" data-contact="${c.user.id}" data-as="${c.role === 'executor' ? 'customer' : 'executor'}">${ICON.send}Написать</button>
         </div>
       </div>`).join('')}</div>`;

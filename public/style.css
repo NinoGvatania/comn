@@ -623,7 +623,8 @@ html.typing .tabbar, html.typing .fab { display: none; }
 .ex-name .badge { vertical-align: 2px; margin-left: 4px; }
 .new-count { color: var(--accent-text); }
 .contact-item.is-new { box-shadow: var(--shadow-card), inset 0 0 0 1.5px var(--accent); }
-.contact-where { min-width: 0; flex: 1; }
+/* Где нажали «Написать»: до двух строк, чтобы было видно название запроса */
+.contact-where { min-width: 0; flex: 1; line-height: 1.35; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .contact-where .link { color: var(--accent-text); cursor: pointer; text-decoration: underline; text-underline-offset: 2px; }
 
 /* Новые отклики на мои запросы: маленькая оранжевая точка в углу, без числа.
