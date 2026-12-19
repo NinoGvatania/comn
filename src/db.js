@@ -189,6 +189,14 @@ export function openDb(file) {
     db.exec(`ALTER TABLE requests ADD COLUMN responses_seen_id INTEGER NOT NULL DEFAULT 0;
       UPDATE requests SET responses_seen_id = COALESCE((SELECT MAX(id) FROM responses WHERE request_id = requests.id), 0);`);
   }
+  // Напоминания бота по запросу. close_asked: заказчику через пару дней после переписки «закрой запрос и выбери,
+  // кто помог». review_asked: обоим участникам сделки через пару дней после закрытия «оцените друг друга».
+  // Запросы, закрытые до обновления, считаем уже напомненными, чтобы бот не написал по старым сделкам разом
+  if (!cols('requests').includes('review_asked')) {
+    db.exec(`ALTER TABLE requests ADD COLUMN review_asked INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE requests ADD COLUMN close_asked INTEGER NOT NULL DEFAULT 0;
+      UPDATE requests SET review_asked = 1 WHERE status = 'closed';`);
+  }
   if (!cols('payments').includes('request_id')) db.exec('ALTER TABLE payments ADD COLUMN request_id INTEGER');
   // Партнёрская программа
   const userCols = cols('users');

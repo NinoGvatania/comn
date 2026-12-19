@@ -217,7 +217,6 @@ textarea { resize: none; min-height: 110px; display: block; }
 
 /* цифры профиля */
 .stat-row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
-.stat-row.three { grid-template-columns: 1fr 1fr 1fr; }
 .stat { border-radius: 18px; padding: 13px 14px; box-shadow: var(--shadow-card); min-width: 0; }
 .stat.tap { cursor: pointer; transition: background .15s, transform .15s; }
 .stat.tap:active { background: var(--surface-2); transform: scale(.97); }
@@ -488,18 +487,8 @@ html.dark .lc-bar { background: rgba(255, 255, 255, .1); }
 .ex-price { font-size: 13.5px; color: var(--hint); white-space: nowrap; }
 .ex-price b { font-weight: 650; color: var(--text); font-size: 15px; }
 
-/* отзывы в анкете: один блок, стороны переключаются сегментами */
+/* отзывы в анкете: только о той роли, в которой открыт человек */
 .rv { scroll-margin-top: 6px; }
-.seg button .n { margin-left: 6px; font-weight: 500; font-size: 12.5px; color: var(--hint); }
-.rv .seg button { white-space: nowrap; }
-/* Совсем узкие экраны: подписи переключателя и плиток не должны переноситься */
-@media (max-width: 350px) {
-  .rv .seg button { font-size: 13px; padding-inline: 4px; }
-  .seg button .n { margin-left: 4px; font-size: 12px; }
-  .stat-row.three .stat { padding: 12px 10px; }
-  .stat-row.three .lbl { font-size: 12px; }
-  .stat.tap .lbl span::after { display: none; }
-}
 .rv-card { padding: 0; overflow: hidden; }
 .rv-sum { display: flex; align-items: center; gap: 14px; padding: 16px; }
 .rv-num { font: 400 40px/1 var(--display); letter-spacing: -.02em; }
@@ -745,3 +734,48 @@ html.dark .onb-card { border-color: transparent; }
    и кнопка «Новый запрос», они не должны закрывать кнопки пустого экрана */
 #app .empty.center { position: fixed; z-index: 0; left: 50%; top: calc(50% - 36px + (var(--safe-top) - var(--safe-bottom)) / 2); transform: translate(-50%, -50%); width: min(calc(100% - 32px), 420px); min-height: 0; padding: 0; }
 #app > h1, #app .launch-card { position: relative; z-index: 1; }
+
+/* ---------- Профиль: вкладки «Исполнитель / Заказчик» ---------- */
+/* Переключатель под шапкой. Когда до него долистали, он закрепляется под системной панелью Telegram, как шапка
+   «Откликов»: над ним и под ним появляется фон (класс stuck ставит pfStuck в app.js). Отступ над ним задаёт якорь */
+.pf-anchor { height: 16px; }
+.pf-switch { position: sticky; top: calc(14px + var(--safe-top)); z-index: 6; margin: 0 -16px; padding: 0 16px; background: var(--bg); }
+.pf-switch::before { content: ''; position: absolute; left: 0; right: 0; bottom: 100%; height: calc(14px + var(--safe-top)); background: var(--bg); pointer-events: none; opacity: 0; }
+.pf-switch::after { content: ''; position: absolute; left: 0; right: 0; top: 100%; height: 10px; background: linear-gradient(var(--bg), transparent); pointer-events: none; opacity: 0; }
+.pf-switch.stuck::before, .pf-switch.stuck::after { opacity: 1; }
+/* Вкладка не короче экрана под переключателем: переключились внизу страницы, и переключатель остаётся наверху */
+.pf-body { min-height: calc(var(--tg-viewport-stable-height, 100vh) - var(--safe-top) - var(--safe-bottom) - 174px); }
+
+/* ---------- Статус заказчика ---------- */
+/* Цвета статусов в тех же переменных, что у лиг: путь, полоса и строки шторки берут стили карточки лиги */
+.cl-newbie { --lg: #ebddc6; --lg-tint: #f4ecdf; --lg-ink: #7a5a2e; --lg-on: var(--c-ink); }
+.cl-reliable { --lg: #a9cde4; --lg-tint: #e2eff8; --lg-ink: #245a80; --lg-on: var(--c-ink); }
+.cl-verified { --lg: #c9ea4a; --lg-tint: #eef8c9; --lg-ink: #4a6400; --lg-on: var(--c-ink); }
+html.dark .cl-newbie { --lg-tint: #3a3226; --lg-ink: #e9d5b5; }
+html.dark .cl-reliable { --lg-tint: #22323d; --lg-ink: #b9daee; }
+html.dark .cl-verified { --lg-tint: #2f3a12; --lg-ink: #d8f27a; }
+/* Путь из трёх ступеней: подписи словами, крайние прижаты к краям карточки */
+.cl-path .labels span:first-child { justify-content: flex-start; }
+.cl-path .labels span:last-child { justify-content: flex-end; }
+/* Значок статуса рядом с именем заказчика */
+.cust-line { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+.badge.cl-badge { background: var(--lg-tint); color: var(--lg-ink); padding: 4px 8px 4px 6px; }
+
+/* Последние отзывы в своём профиле: строка карточек, листается вбок от края до края экрана */
+.sec-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+.sec-all { flex: none; border: 0; background: none; padding: 4px 2px; font: 600 14px/1 var(--body); color: var(--hint); }
+.sec-all::after { content: ""; display: inline-block; width: 6px; height: 6px; margin-left: 6px; border: solid currentColor; border-width: 1.6px 1.6px 0 0; transform: translateY(-1px) rotate(45deg); }
+.rv-strip { display: flex; gap: 8px; overflow-x: auto; margin: 0 -16px; padding: 2px 16px 10px; scroll-snap-type: x mandatory; scroll-padding-inline: 16px; scrollbar-width: none; -webkit-overflow-scrolling: touch; }
+.rv-strip::-webkit-scrollbar { display: none; }
+.rv-chip { flex: 0 0 min(80%, 300px); scroll-snap-align: start; padding: 13px 14px; border-radius: var(--radius); background: var(--surface); border: 1px solid var(--line); box-shadow: var(--shadow-card); cursor: pointer; transition: transform .15s ease, background .15s; }
+.rv-chip:active { transform: scale(.985); background: var(--surface-2); }
+.rv-chip .head { display: flex; align-items: center; gap: 10px; }
+.rv-chip .who { font-weight: 600; font-size: 14px; }
+.rv-chip .when { font-size: 12px; color: var(--hint); }
+.rv-chip .stars { font-size: 12.5px; letter-spacing: .5px; }
+.rv-chip .txt { margin-top: 8px; font-size: 14px; line-height: 1.35; white-space: pre-wrap; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+
+/* Свой запрос: «Редактировать» и «Закрыть запрос» в карточке запроса, над откликами.
+   На узком экране кнопки встают друг под другом во всю ширину */
+.req-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--line); }
+.req-actions .btn { flex: 1 1 0; min-width: max-content; }

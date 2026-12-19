@@ -64,3 +64,33 @@ export function leagueInfo(rank, points, season, extra = {}) {
   }
   return { key: l.key, title: l.title, emoji: l.emoji, rank, points, season: { id: season.id, title: season.title, ends_at: season.end }, next, ...extra };
 }
+
+// Статус заказчика: лёгкая геймификация, без сезонов. Считается по всей истории человека как заказчика:
+//   deals: свои запросы, закрытые с выбранным исполнителем («Закрыть запрос» → «Кто помог»);
+//   reviews и avg: отзывы исполнителей о нём как о заказчике и их средняя.
+// Отзывы от заблокированных и сделки с заблокированными не считаются. Статус держится, пока выполнены
+// его условия: упала средняя, и статус опускается до того, чьи условия выполнены.
+export const CUSTOMER_LEVELS = [
+  { key: 'newbie', title: 'Новичок', deals: 0, reviews: 0, avg: 0 },
+  { key: 'reliable', title: 'Надёжный', deals: 1, reviews: 1, avg: 4 },
+  { key: 'verified', title: 'Проверенный', deals: 3, reviews: 3, avg: 4.5 },
+];
+
+export function customerLevel({ deals = 0, reviews = 0, avg = null } = {}) {
+  // Средняя сверяется так же, как её видит человек: с одним знаком (4,46 → 4,5)
+  const a = avg == null ? null : Math.round(avg * 10) / 10;
+  const ok = (l) => deals >= l.deals && reviews >= l.reviews && (l.avg ? (a ?? 0) >= l.avg : true);
+  let rank = 0;
+  for (let i = 1; i < CUSTOMER_LEVELS.length; i++) if (ok(CUSTOMER_LEVELS[i])) rank = i;
+  const l = CUSTOMER_LEVELS[rank];
+  const n = CUSTOMER_LEVELS[rank + 1];
+  return {
+    key: l.key,
+    title: l.title,
+    rank,
+    deals,
+    reviews,
+    avg: a,
+    next: n ? { key: n.key, title: n.title, deals: n.deals, reviews: n.reviews, avg: n.avg } : null,
+  };
+}
