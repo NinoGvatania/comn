@@ -397,14 +397,12 @@ const routes = [
   [/^reviews\/(\d+)\/(executor|customer)$/, renderReviews],
   [/^closed\/(executor|customer)$/, renderClosed],
   [/^executor\/edit$/, renderExecutorForm],
-  // «Проверить» и «Как открыть личку» в сообщениях бота: профиль и поверх инструкция
-  [/^privacy$/, renderPrivacy],
   [/^payments$/, renderPayments],
   [/^contacts$/, renderContacts],
   [/^earn$/, renderEarn],
   [/^rules$/, renderRules],
 ];
-const TABS = { requests: 'requests', '': 'executors', executors: 'executors', my: 'my', profile: 'profile', privacy: 'profile' };
+const TABS = { requests: 'requests', '': 'executors', executors: 'executors', my: 'my', profile: 'profile' };
 const go = (hash) => (location.hash = hash);
 let renderSeq = 0;
 
@@ -473,14 +471,6 @@ $app.addEventListener('click', (e) => {
   e.stopPropagation();
   haptic('soft');
   leagueSheet(b.dataset.how, { mine: !!b.closest('.league-card[data-mine]') });
-});
-
-// «Как исправить» у предупреждения о закрытой личке открывает инструкцию
-$app.addEventListener('click', (e) => {
-  if (!e.target.closest('[data-privacy]')) return;
-  e.stopPropagation();
-  haptic('soft');
-  privacySheet();
 });
 
 $tabbar.addEventListener('click', (e) => {
@@ -614,103 +604,6 @@ async function contact(userId, requestId, as) {
     (s) => s.querySelector('[data-ok]').addEventListener('click', () => (setFlag('warned'), closeSheet(), doIt())),
   );
 }
-
-// ---------- закрытая личка ----------
-// Чат с человеком открывается по юзернейму или по ссылке на аккаунт (tg://user?id). Если юзернейма нет, а в приватности
-// Telegram закрыта ссылка на аккаунт (пункт «Пересылка сообщений»), «Написать» у других чат с ним не откроет:
-// сервер отдаёт user.can_open_chat = false. Говорим об этом сразу после публикации анкеты и карточкой в профиле,
-// а инструкция показывает, что поменять. Мини-макеты экранов Telegram нарисованы вёрсткой, как в «Как получить ссылку»
-const CLOSED_WHY = 'Кнопка «Написать» у других не откроет чат с тобой: в Telegram у тебя нет юзернейма и закрыта ссылка на аккаунт.';
-const closedCard = () => `<div class="closed-card">
-    <div class="closed-ic">${ICON.lock}</div>
-    <div class="grow">
-      <div class="closed-title">Тебе не смогут написать</div>
-      <div class="closed-text">${CLOSED_WHY}</div>
-      <button class="btn small" data-privacy>Как исправить${ICON.arrow}</button>
-    </div>
-  </div>`;
-
-// published: открыта сразу после публикации анкеты
-function privacySheet({ published = false } = {}) {
-  const mock = (body) => `<div class="tg-mock">${body}</div>`;
-  openSheet(
-    published ? 'Анкета опубликована' : 'Как открыть личку',
-    `<div class="closed-note"><b>${published ? 'Но тебе не смогут написать' : 'Сейчас тебе не смогут написать'}</b>${CLOSED_WHY} Исправь одно из двух, это минута.</div>
-     <div class="fix-way">
-       <div class="fix-head"><span class="step-n">1</span><b>Задай юзернейм</b><span class="badge ok">чат откроется сразу</span></div>
-       <p class="sub">Открой <b>Настройки → Имя пользователя</b> (на iPhone сначала нажми «Изм.»), придумай имя латиницей и нажми «Готово».</p>
-       ${mock('<div class="tg-row">Номер телефона</div><div class="tg-row hot">Имя пользователя<span>@…</span></div><div class="tg-row">О себе</div>')}
-     </div>
-     <div class="fix-way">
-       <div class="fix-head"><span class="step-n">2</span><b>Или открой ссылку на аккаунт</b></div>
-       <p class="sub">Открой <b>Настройки → Конфиденциальность → Пересылка сообщений</b> и выбери «Все».</p>
-       ${mock(`<div class="tg-title">Пересылка сообщений</div><div class="tg-row hot">Все${ICON.check}</div><div class="tg-row">Мои контакты</div><div class="tg-row">Никто</div>`)}
-     </div>
-     <p class="sub fix-foot" data-note>Поменял? Вернись сюда и нажми «Проверить».</p>
-     <button class="btn block" data-check>Проверить</button>`,
-    (s) => s.querySelector('[data-check]').addEventListener('click', () => (haptic('soft'), recheckChat())),
-  );
-}
-
-// Сверить настройки Telegram сейчас же: «Проверить» в инструкции, возврат в приложение, открытие профиля.
-// Личка открылась: убираем предупреждения. Нет: тихие проверки молчат, а «Проверить» просит подождать,
-// потому что Telegram может ещё минуту отдавать прежние настройки. Одновременно идёт только одна проверка
-let rechecking = null;
-let recheckedAt = 0;
-function recheckChat({ silent = false } = {}) {
-  if (rechecking) return rechecking;
-  if (silent && Date.now() - recheckedAt < 10_000) return Promise.resolve(false);
-  recheckedAt = Date.now();
-  const btn = $sheetRoot.querySelector('[data-check]');
-  const note = $sheetRoot.querySelector('[data-note]');
-  if (btn) (btn.disabled = true), (btn.textContent = 'Проверяем…');
-  rechecking = (async () => {
-    let u;
-    try {
-      u = (await api('/api/me/recheck', { method: 'POST' })).user;
-    } catch (e) {
-      if (!silent) toast(e.message);
-    }
-    if (u && state.me) state.me.user = { ...state.me.user, ...u };
-    if (u?.can_open_chat) {
-      tg?.HapticFeedback?.notificationOccurred?.('success');
-      toast('Готово: теперь тебе смогут написать');
-      closeSheet();
-      router();
-      return true;
-    }
-    if (btn?.isConnected) (btn.disabled = false), (btn.textContent = u && !silent ? 'Проверить ещё раз' : 'Проверить');
-    if (u && !silent && note?.isConnected) {
-      tg?.HapticFeedback?.notificationOccurred?.('warning');
-      note.classList.add('warn');
-      note.textContent = 'Пока Telegram показывает прежние настройки. Если уже поменял, подожди минуту и проверь ещё раз.';
-    }
-    return false;
-  })().finally(() => (rechecking = null));
-  return rechecking;
-}
-
-// Кнопки бота «Проверить» и «Как открыть личку» (#privacy): сначала сверяемся с Telegram. Личка уже открыта:
-// профиль и «Готово», иначе профиль и поверх инструкция. Адрес меняем на профиль, чтобы «назад» не открывал её снова
-async function renderPrivacy(m, alive) {
-  recheckedAt = Date.now();
-  try {
-    state.me.user = { ...state.me.user, ...(await api('/api/me/recheck', { method: 'POST' })).user };
-  } catch {}
-  if (!alive()) return;
-  history.replaceState(null, '', '#profile');
-  await renderProfile(m, alive);
-  if (!alive()) return;
-  if (state.me.user.can_open_chat) toast('Готово: тебе смогут написать');
-  else privacySheet();
-}
-
-// Вернулись в приложение (ходили в настройки Telegram): пока личка закрыта, сверяемся сами, без «Проверить»
-function onReturnChat() {
-  if (!document.hidden && state.me?.user && !state.me.user.can_open_chat) recheckChat({ silent: true });
-}
-tg?.onEvent?.('activated', onReturnChat);
-document.addEventListener('visibilitychange', onReturnChat);
 
 function reviewSheet({ target, role, existing, onDone }) {
   let rating = existing?.rating || 0;
@@ -1862,7 +1755,7 @@ async function renderUser([, id, tab, side], alive) {
         <div class="k">Цена</div><div class="v">${ex.price_from ? `от ${fmtNum(ex.price_from)} ₽` : 'по договорённости'}</div>
         <div class="foot">В Comn Course с ${fmtDate(u.created_at)}</div>
       </div>` : ''}
-    ${d.is_me ? `<p class="sub" style="text-align:center;margin-top:14px">${ex ? 'Так твою анкету видят заказчики' : 'Так тебя видят исполнители, когда открывают твой запрос'}. У них здесь кнопка «${u.can_open_chat ? 'Написать в Telegram' : 'Попросить написать мне'}»${u.can_open_chat ? '.' : ': чат с тобой по ней не откроется. <a data-privacy>Как исправить</a>'}</p>` : ''}
+    ${d.is_me ? `<p class="sub" style="text-align:center;margin-top:14px">${ex ? 'Так твою анкету видят заказчики' : 'Так тебя видят исполнители, когда открывают твой запрос'}. У них здесь кнопка «${u.can_open_chat ? 'Написать в Telegram' : 'Попросить написать мне'}».</p>` : ''}
     ${!d.is_me ? `<button class="btn block" style="margin-top:12px" data-contact>${ICON.send}${u.can_open_chat ? 'Написать в Telegram' : 'Попросить написать мне'}</button>
       ${u.can_open_chat ? '' : '<p class="sub" style="text-align:center;margin-top:8px">У этого человека скрыт профиль в Telegram, поэтому чат отсюда не открыть. Мы сообщим ему, и он напишет тебе первым.</p>'}` : ex ? '<button class="btn block soft" style="margin-top:10px" data-href="executor/edit">Редактировать анкету</button>' : ''}
     <section class="rv" data-reviews>${reviewsHtml()}</section>
@@ -2177,7 +2070,7 @@ async function renderProfile(_, alive) {
     : '';
   $app.innerHTML = `
     <div class="profile-head">${leagueAvatar(u, me.league)}<div class="name" style="--w:${nameW(u.name)}">${esc(u.name)}</div><div class="sub meta">${[u.username ? '@' + esc(u.username) : '', uniHead(me.executor) ? esc(uniHead(me.executor)) : ''].filter(Boolean).join(' · ')}</div></div>
-    ${u.can_open_chat ? '' : closedCard()}
+    ${!u.can_open_chat ? '<div class="warn" style="margin:10px 0">У тебя скрыт профиль в настройках приватности Telegram и нет юзернейма, поэтому открыть чат с тобой нельзя. Когда кто-то захочет связаться, бот пришлёт тебе кнопку «Написать».</div>' : ''}
     ${affBlock ? `<div style="margin-top:14px">${affBlock}</div>` : ''}
     <div class="pf-anchor" data-pf-anchor></div>
     <div class="pf-switch" data-pf-switch><div class="seg">
@@ -2281,8 +2174,6 @@ async function renderProfile(_, alive) {
     }),
   );
   pfStuck();
-  // Личка закрыта: сверяемся с Telegram в фоне. Человек уже поменял настройки — карточка пропадёт сама
-  if (!u.can_open_chat) recheckChat({ silent: true });
 }
 // Закреплённый переключатель профиля: когда он доходит до верха, над ним появляется фон, как у шапки «Откликов»,
 // иначе под системной панелью Telegram просвечивала бы шапка профиля
@@ -2325,17 +2216,12 @@ function renderExecutorForm() {
       if (!d.subjects.length) return toast('Выбери хотя бы один предмет');
       e.target.disabled = true;
       try {
-        const r = await api('/api/executor', { method: 'PUT', body: d });
+        await api('/api/executor', { method: 'PUT', body: d });
         await loadMe();
         tg?.HapticFeedback?.notificationOccurred?.('success');
-        // Опубликовал, а написать ему нельзя (нет юзернейма, закрыта ссылка на аккаунт): вместо тоста
-        // поверх профиля сразу «Анкета опубликована, но тебе не смогут написать» с инструкцией
-        const closed = !ex && r.user?.can_open_chat === false;
-        if (closed) recheckedAt = Date.now(); // сервер только что сверился с Telegram
-        else toast(ex ? 'Сохранено' : 'Анкета опубликована');
+        toast(ex ? 'Сохранено' : 'Анкета опубликована');
         history.replaceState(null, '', '#profile');
-        await router();
-        if (closed && location.hash === '#profile') privacySheet({ published: true });
+        router();
       } catch (err) {
         e.target.disabled = false;
         toast(err.message);

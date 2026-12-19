@@ -91,20 +91,14 @@ export function createApp({ db, bot, config, log = console }) {
   // fromInitData: данные пришли из мини-приложения. Ссылка на фото там есть, только если фото разрешает показать
   // приватность Telegram, поэтому её отсутствие значит «фото нет» и старую не держим.
   // В сообщениях боту ссылки на фото не бывает вовсе: там прежнюю оставляем.
-  // Данные запуска мини-приложения не меняются, пока оно открыто. Человек свернул приложение, задал в Telegram
-  // юзернейм и вернулся, а приложение всё присылает старые. Поэтому имя и юзернейм из них берём, только если
-  // после запуска (authDate) живых от Telegram не приходило: ответа getChat или сообщения боту (profile_synced_at)
-  const upsertUser = (u, { fromInitData = false, authDate = 0 } = {}) => {
+  const upsertUser = (u, { fromInitData = false } = {}) => {
     const t = now();
     const photo = /^https:\/\//.test(u.photo_url || '') ? u.photo_url : null;
-    const keep = fromInitData && authDate > 0 ? `COALESCE(users.profile_synced_at, 0) > ${Math.floor(Number(authDate))}` : '0';
-    const col = (c) => `${c} = CASE WHEN ${keep} THEN users.${c} ELSE excluded.${c} END`;
-    q(`INSERT INTO users (id, username, first_name, last_name, photo_url, created_at, last_seen_at, profile_synced_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-       ON CONFLICT(id) DO UPDATE SET ${col('username')}, ${col('first_name')}, ${col('last_name')},
-         photo_url=${fromInitData ? 'excluded.photo_url' : 'COALESCE(excluded.photo_url, users.photo_url)'}, last_seen_at=excluded.last_seen_at
-         ${fromInitData ? '' : ', profile_synced_at = excluded.profile_synced_at'}`).run(
-      u.id, u.username || null, u.first_name || '', u.last_name || '', photo, t, t, fromInitData ? null : t,
+    q(`INSERT INTO users (id, username, first_name, last_name, photo_url, created_at, last_seen_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(id) DO UPDATE SET username=excluded.username, first_name=excluded.first_name, last_name=excluded.last_name,
+         photo_url=${fromInitData ? 'excluded.photo_url' : 'COALESCE(excluded.photo_url, users.photo_url)'}, last_seen_at=excluded.last_seen_at`).run(
+      u.id, u.username || null, u.first_name || '', u.last_name || '', photo, t, t,
     );
     return q('SELECT * FROM users WHERE id = ?').get(u.id);
   };
@@ -118,11 +112,7 @@ export function createApp({ db, bot, config, log = console }) {
   // а пока фото не загрузилось, на месте аватарки было пусто. Адрес с версией фото кэшируется навсегда.
   const PROFILE_TTL = 10 * 60;
   const SWEEP_TTL = 6 * 3600;
-  // Чат с человеком не открыть: нет юзернейма и в приватности закрыта ссылка на аккаунт (chatUrl → null).
-  // Таких сверяем раз в минуту: поменял настройки в Telegram, и предупреждение в приложении быстро пропадает
-  const CLOSED_TTL = 60;
-  const chatClosed = (u) => !chatUrl(u);
-  const isStale = (u, ttl = chatClosed(u) ? CLOSED_TTL : PROFILE_TTL) => !u.privacy_checked_at || u.privacy_checked_at < now() - ttl;
+  const isStale = (u, ttl = PROFILE_TTL) => !u.privacy_checked_at || u.privacy_checked_at < now() - ttl;
   const setPrivate = (id, pf) => q('UPDATE users SET private_forwards = ?, privacy_checked_at = ? WHERE id = ?').run(pf, now(), id);
 
   // Картинка ли это и какая: по первым байтам, а не по словам сервера
@@ -175,7 +165,7 @@ export function createApp({ db, bot, config, log = console }) {
       q('UPDATE users SET privacy_checked_at = ? WHERE id = ?').run(now(), id);
       return getUser(id);
     }
-    q('UPDATE users SET private_forwards = ?, privacy_checked_at = ?, profile_synced_at = ?, username = ? WHERE id = ?').run(chat.has_private_forwards ? 1 : 0, now(), now(), chat.username || null, id);
+    q('UPDATE users SET private_forwards = ?, privacy_checked_at = ?, username = ? WHERE id = ?').run(chat.has_private_forwards ? 1 : 0, now(), chat.username || null, id);
     if (typeof chat.first_name === 'string' && chat.first_name) q('UPDATE users SET first_name = ?, last_name = ? WHERE id = ?').run(chat.first_name, chat.last_name || '', id);
     const u = getUser(id);
     await syncPhoto(u, chat.photo || null);
@@ -449,17 +439,6 @@ export function createApp({ db, bot, config, log = console }) {
     return false;
   };
 
-  // Как открыть личку, если чат с человеком не открыть: одно из двух. С юзернеймом чат открывается прямо
-  // из приложения, с открытой ссылкой на аккаунт через кнопку бота. Те же шаги с картинками в приложении
-  // (privacySheet в public/app.js): кнопка «Как открыть личку» ведёт туда (#privacy)
-  const CHAT_FIX = 'Исправь одно из двух:\n'
-    + '• задай юзернейм: <b>Настройки → Имя пользователя</b> (на iPhone сначала «Изм.»);\n'
-    + '• или открой ссылку на аккаунт: <b>Настройки → Конфиденциальность → Пересылка сообщений → «Все»</b>.';
-  const fixButton = (text = 'Как открыть личку', main = false) => appButton(text, 'privacy', main);
-  // Только что опубликовал анкету, а написать ему нельзя: заказчики нажмут «Написать», и чат не откроется
-  const warnChatClosed = (u) =>
-    notify(u.id, `🔒 <b>Тебе не смогут написать</b>\n\nАнкета уже в каталоге, но кнопка «Написать» у заказчиков не откроет чат с тобой: в Telegram у тебя нет юзернейма и закрыта ссылка на аккаунт.\n\n${CHAT_FIX}`, [fixButton('Проверить', true)]);
-
   // ---------- аутентификация ----------
   const auth = (req) => {
     const header = req.headers['authorization'] || '';
@@ -472,7 +451,7 @@ export function createApp({ db, bot, config, log = console }) {
     }
     if (!tgUser) throw new HttpError(401, 'Открой приложение из Telegram');
     const before = getUser(tgUser.id);
-    const user = upsertUser(tgUser, { fromInitData: !!valid, authDate: valid?.authDate });
+    const user = upsertUser(tgUser, { fromInitData: !!valid });
     if (user.is_banned) throw new HttpError(403, 'Аккаунт заблокирован');
     // Имя и юзернейм только что пришли из Telegram. Другая ссылка на фото значит, что фото сменили: сверяемся сразу
     touchProfile(user, !!before && (before.photo_url || null) !== (user.photo_url || null));
@@ -651,7 +630,7 @@ export function createApp({ db, bot, config, log = console }) {
   });
 
   // Создать или обновить анкету исполнителя
-  route('PUT', '/api/executor', async ({ user, body }) => {
+  route('PUT', '/api/executor', ({ user, body }) => {
     // Вузов может быть несколько; старые клиенты присылают один university
     const rawUnis = Array.isArray(body.universities) ? body.universities : [body.university];
     const universities = [...new Set(rawUnis.map((x) => str(x, 120, 'Вуз')).filter(Boolean))];
@@ -676,24 +655,7 @@ export function createApp({ db, bot, config, log = console }) {
         university, JSON.stringify(universities), JSON.stringify(subjects), JSON.stringify(workTypes), about, priceFrom, notifyNew, t, user.id,
       );
     }
-    // Только что стал исполнителем: сразу сверяем настройки Telegram. Если чат с ним не открыть, бот присылает
-    // предупреждение с инструкцией, а приложение по user.can_open_chat показывает то же поверх профиля.
-    // Ждём сверку не дольше 2,5 секунды: сообщение бота уйдёт и позже
-    let me = user;
-    if (!ex && config.botToken) {
-      const check = refreshProfile(user.id).then((u) => (u && chatClosed(u) && warnChatClosed(u), u));
-      me = (await Promise.race([check, sleep(2500)])) || getUser(user.id);
-    }
-    return { executor: executorRow(getExecutor(user.id)), user: publicUser(me) };
-  });
-
-  // «Проверить» в инструкции «Как открыть личку»: сверяем настройки Telegram сейчас же. Чаще раза в 3 секунды
-  // Telegram не спрашиваем. Telegram может ещё минуту отдавать прежние настройки: тогда приложение просит подождать
-  route('POST', '/api/me/recheck', async ({ user }) => {
-    // Свежая строка, а не та, что прочитали при входе: вход сам запускает сверку, и пока читали запрос, она могла пройти
-    let me = getUser(user.id);
-    if (config.botToken && !(me.privacy_checked_at > now() - 3)) me = (await Promise.race([refreshProfile(user.id), sleep(4000)])) || getUser(user.id);
-    return { user: publicUser(me) };
+    return { executor: executorRow(getExecutor(user.id)) };
   });
 
   // Присылать ли новые запросы по моим предметам и вузу: переключатель прямо в карточке анкеты
@@ -1211,8 +1173,7 @@ export function createApp({ db, bot, config, log = console }) {
       const fallback = head(escapeHtml(displayName(user))) + (reachable
         ? 'Ссылки на чат нет: профиль в Telegram скрыт. Жди сообщение в личке.'
         : 'Но у вас обоих скрыт профиль в Telegram, поэтому открыть чат не получится. Чтобы связаться, одному из вас нужно задать юзернейм в настройках Telegram.');
-      // Чат с ним самим не открыть: под сообщением ещё и «Как открыть личку», чтобы в следующий раз писали сразу
-      await notifyWithChat(target.id, user, text, fallback, profile(user), reachable ? null : [fixButton()]);
+      await notifyWithChat(target.id, user, text, fallback, profile(user));
     }
     if (target.username) return { link: `https://t.me/${target.username}` };
     return reachable ? { sent_to_bot: true } : { unreachable: true };
