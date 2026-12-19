@@ -213,6 +213,8 @@ export function openDb(file) {
   // Когда последний раз получили от Telegram живые имя и юзернейм: ответ getChat или сообщение боту.
   // Данные запуска мини-приложения старше этого времени имя и юзернейм не перезаписывают (см. upsertUser)
   if (!userCols.includes('profile_synced_at')) db.exec('ALTER TABLE users ADD COLUMN profile_synced_at INTEGER');
+  // Когда бот предупредил, что чат с человеком не открыть (нет юзернейма, закрыта ссылка на аккаунт). Один раз на человека
+  if (!userCols.includes('chat_warned_at')) db.exec('ALTER TABLE users ADD COLUMN chat_warned_at INTEGER');
   // Последнее нажатие «Написать» (contacts.id), которое человек уже видел в разделе «Кто нажал»: всё после него новое
   if (!userCols.includes('contacts_seen_id')) db.exec('ALTER TABLE users ADD COLUMN contacts_seen_id INTEGER NOT NULL DEFAULT 0');
   // Отметки интерфейса на аккаунте, а не на устройстве: онбординг показан, плашки скрыты, предупреждение
