@@ -2378,15 +2378,26 @@ const contactWhere = (c) =>
   c.request
     ? `${c.request.mine ? 'в твоём запросе' : 'в отклике на запрос'} «${esc(c.request.title)}»`
     : c.role === 'executor' ? 'в твоей анкете' : 'в твоём профиле';
+// Под заголовком: откроется ли у людей чат с тобой по кнопке. Это зависит от твоих настроек Telegram: с юзернеймом
+// чат открывается сразу, без него бот присылает человеку кнопку для чата, а без юзернейма и со скрытым профилем
+// чат не открывается вовсе (у людей кнопка «Попросить написать мне», и написать первым нужно тебе)
+const chatNote = (u) =>
+  !u.can_open_chat
+    ? ''
+    : (u.has_username ? 'Кнопка сразу открывает чат с тобой в Telegram. ' : 'Юзернейма у тебя нет, поэтому бот присылает человеку кнопку для чата с тобой. ') +
+      'Написал ли человек, мы не видим: если молчит, напиши первым.';
+const CHAT_CLOSED = '<div class="warn" style="margin:0 0 10px">Чат с тобой по кнопке не открывается: в Telegram скрыт профиль и нет юзернейма. Мы передаём тебе, кто хочет связаться, а написать первым нужно тебе. Задай юзернейм в настройках Telegram, и чат будет открываться сразу.</div>';
 async function renderContacts(_, alive) {
-  const { items, people } = await api('/api/contacts', { fresh: true });
+  const [{ items, people }, me] = await Promise.all([api('/api/contacts', { fresh: true }), state.me || loadMe()]);
   if (!alive()) return;
   // Новые просмотрены: метка в профиле должна пропасть
   if (state.me?.stats) state.me.stats.contacts_new = state.me.stats.inbox_new = 0;
   // Название точное: приложение видит только нажатие кнопки, само сообщение уходит в Telegram мимо нас
   const head = `<h1>Кто нажал «Написать»</h1>`;
+  const note = chatNote(me.user);
+  const closed = me.user.can_open_chat ? '' : CHAT_CLOSED;
   if (!items.length) {
-    $app.innerHTML = head + emptyState({
+    $app.innerHTML = head + (closed || `<p class="sub" style="margin:-4px 0 0">${note}</p>`) + emptyState({
       icon: 'chat', color: 'var(--c-sky)', center: true, title: 'Пока никто',
       text: state.me?.executor
         ? 'Когда кто-то нажмёт «Написать» в твоей анкете или отклике, он появится здесь. Бот тоже пришлёт уведомление.'
@@ -2405,7 +2416,7 @@ async function renderContacts(_, alive) {
   ].filter(Boolean).join(' · ');
   // Карточка как у исполнителя в каталоге: кто и когда сверху, откуда и «Написать» в нижней строке
   $app.innerHTML = `${head}
-    <p class="sub" style="margin:-4px 0 12px">Мы видим только нажатие кнопки. Написал ли тебе человек в Telegram, не знаем.<br>${summary}</p>
+    ${closed}<p class="sub" style="margin:-4px 0 12px">${[note, summary].filter(Boolean).join('<br>')}</p>
     <div class="list-gap">${items.map((c) => `
       <div class="card tap contact-item${c.is_new ? ' is-new' : ''}" data-href="user/${c.user.id}/${c.role === 'executor' ? 'customer' : 'executor'}">
         <div class="ex-head">${avatar(c.user)}<div class="grow" style="min-width:0">
