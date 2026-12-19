@@ -249,12 +249,25 @@ export function createApp({ db, bot, config, log = console }) {
   const requestsCount = (userId) => q('SELECT COUNT(*) AS c FROM requests WHERE customer_id = ?').get(userId).c;
   // Сколько раз человек откликнулся на чужие запросы как исполнитель. Отозванные отклики удалены, их тут нет
   const responsesCount = (userId) => q('SELECT COUNT(*) AS c FROM responses WHERE executor_id = ?').get(userId).c;
+  // Сколько запросов закрыли через приложение, выбрав человека исполнителем. Заблокированные заказчики не в счёт
+  const doneCount = (userId) => q(`SELECT COUNT(*) AS c FROM requests rq JOIN users c ON c.id = rq.customer_id
+    WHERE rq.chosen_executor_id = ? AND rq.status = 'closed' AND c.is_banned = 0`).get(userId).c;
+  // Сделка: запрос, который заказчик закрыл через приложение и выбрал, кто помог. Оценить друг друга могут только
+  // её участники: заказчик исполнителя, исполнитель заказчика. Свой отзыв можно поправить, даже если он остался
+  // с тех пор, когда хватало переписки
+  const hasDeal = (customerId, executorId) =>
+    !!q("SELECT 1 FROM requests WHERE customer_id = ? AND chosen_executor_id = ? AND status = 'closed' LIMIT 1").get(customerId, executorId);
+  const canReview = (authorId, targetId, role) =>
+    authorId !== targetId &&
+    (!!q('SELECT 1 FROM reviews WHERE author_id = ? AND target_id = ? AND role = ?').get(authorId, targetId, role) ||
+      (role === 'executor' ? hasDeal(authorId, targetId) : hasDeal(targetId, authorId)));
   // Новые отклики на запросы человека: пришли после того, как он последний раз открывал этот запрос
   const responsesNew = (userId) => q(`SELECT COUNT(*) AS c FROM responses r JOIN requests rq ON rq.id = r.request_id
     JOIN users a ON a.id = r.executor_id WHERE rq.customer_id = ? AND r.id > rq.responses_seen_id AND a.is_banned = 0`).get(userId).c;
-  // Цифры профиля: отклики как исполнителя и запросы как заказчика, у своего профиля ещё и что пришло нового
+  // Цифры профиля: как исполнитель (отклики и запросы, закрытые с ним через приложение) и запросы как заказчика,
+  // у своего профиля ещё и что пришло нового
   const statsOf = (u, own = false) => {
-    const out = { responses: responsesCount(u.id), requests: requestsCount(u.id) };
+    const out = { responses: responsesCount(u.id), done: doneCount(u.id), requests: requestsCount(u.id) };
     if (!own) return out;
     const seen = u.contacts_seen_id || 0;
     return {
@@ -273,8 +286,8 @@ export function createApp({ db, bot, config, log = console }) {
       WHERE r.target_id = ? AND r.role = 'customer' AND a.is_banned = 0`).get(userId);
     return customerLevel({ deals, reviews: r.n, avg: r.n ? r.avg : null });
   };
-  // Последние отзывы о человеке в одной из ролей: в своём профиле под каждой вкладкой
-  const recentReviews = (userId, role, limit = 3) =>
+  // Последние отзывы о человеке в одной из ролей: в своём профиле под каждой вкладкой, строкой карточек
+  const recentReviews = (userId, role, limit = 5) =>
     q(`SELECT r.rating, r.text, r.updated_at, u.id, u.first_name, u.last_name, u.username, u.photo_url
        FROM reviews r JOIN users u ON u.id = r.author_id WHERE r.target_id = ? AND r.role = ? AND u.is_banned = 0
        ORDER BY r.updated_at DESC LIMIT ?`)
@@ -717,7 +730,8 @@ export function createApp({ db, bot, config, log = console }) {
         // Отзывы о заказчике видят только исполнители и он сам
         customer: viewerIsExecutor || user.id === target.id ? reviewsOf('customer') : null,
       },
-      can_review: user.id !== target.id && areConnected(user.id, target.id),
+      // Оценить можно только после сделки, в своей роли: заказчик исполнителя, исполнитель заказчика
+      can_review: { executor: !!ex && canReview(user.id, target.id, 'executor'), customer: canReview(user.id, target.id, 'customer') },
       my_reviews: { executor: my('executor'), customer: my('customer') },
       is_me: user.id === target.id,
       is_favorite: isFav(user.id, 'executor', target.id),
@@ -960,7 +974,8 @@ export function createApp({ db, bot, config, log = console }) {
     const r = q('SELECT * FROM requests WHERE id = ?').get(params.id);
     if (!r || r.customer_id !== user.id) throw new HttpError(404, 'Запрос не найден');
     if (r.moderated) throw new HttpError(403, 'Запрос снят модератором. Если это ошибка, напиши команде');
-    q("UPDATE requests SET status = 'open', closed_at = NULL WHERE id = ?").run(r.id);
+    // после следующего закрытия «Как всё прошло?» придёт снова тем, кто ещё не оценил (могут выбрать другого исполнителя)
+    q("UPDATE requests SET status = 'open', closed_at = NULL, review_asked = 0 WHERE id = ?").run(r.id);
     return { ok: true };
   });
 
@@ -1126,7 +1141,10 @@ export function createApp({ db, bot, config, log = console }) {
     const target = getUser(targetId);
     if (!target) throw new HttpError(404, 'Пользователь не найден');
     if (role === 'executor' && !getExecutor(targetId)) throw bad('У пользователя нет анкеты исполнителя');
-    if (!areConnected(user.id, targetId)) throw new HttpError(403, 'Отзыв можно оставить только тому, с кем была связь через приложение');
+    if (!canReview(user.id, targetId, role))
+      throw new HttpError(403, role === 'executor'
+        ? 'Оценить исполнителя можно, когда закроешь запрос в приложении и выберешь его'
+        : 'Оценить заказчика можно, когда он закроет запрос в приложении и выберет тебя');
     const t = now();
     const existed = q('SELECT 1 FROM reviews WHERE author_id = ? AND target_id = ? AND role = ?').get(user.id, targetId, role);
     const before = role === 'executor' ? leagueOf(targetId) : null;
@@ -1138,7 +1156,7 @@ export function createApp({ db, bot, config, log = console }) {
     if (!existed) {
       // Автор отзыва был в этой паре другой стороной: на добрый отзыв предлагаем ответить своей оценкой
       const back = role === 'executor' ? 'customer' : 'executor';
-      const canBack = rating >= 4 && (back === 'customer' || getExecutor(user.id))
+      const canBack = rating >= 4 && (back === 'customer' || getExecutor(user.id)) && canReview(targetId, user.id, back)
         && !q('SELECT 1 FROM reviews WHERE author_id = ? AND target_id = ? AND role = ?').get(targetId, user.id, back);
       notify(
         targetId,
@@ -1526,32 +1544,48 @@ export function createApp({ db, bot, config, log = console }) {
 
   const webhookSecret = () => crypto.createHash('sha256').update('wh:' + config.botToken).digest('hex').slice(0, 48);
 
-  // Раз в несколько минут: через пару дней после первого контакта зовём обоих оценить друг друга.
-  // Паре напоминаем один раз и только тем, кто свою оценку ещё не поставил. Возвращает число напоминаний.
+  // Раз в несколько минут, через пару дней (reviewAskAfterHours) после события:
+  // 1) переписка по открытому запросу: заказчику один раз на запрос «договорились? закрой и выбери, кто помог».
+  //    Оценить друг друга можно только после этого, поэтому напоминание и есть путь к отзыву.
+  //    Переписка из каталога без запроса сделкой не станет: по ней не пишем;
+  // 2) запрос закрыт с выбранным исполнителем: обоим «как всё прошло?», только тем, кто ещё не оценил.
+  // Каждую пару и каждый запрос беспокоим один раз. Возвращает число отправленных напоминаний.
   const PAIR = '((c2.from_user = c.from_user AND c2.to_user = c.to_user) OR (c2.from_user = c.to_user AND c2.to_user = c.from_user))';
   function tick() {
     const cutoff = now() - config.reviewAskAfterHours * 3600;
+    let asked = 0;
     // Пара, которой уже напоминали (в любую сторону), второй раз не беспокоится
     q(`UPDATE contacts AS c SET review_asked = 1 WHERE c.review_asked = 0 AND EXISTS (SELECT 1 FROM contacts c2 WHERE c2.review_asked = 1 AND ${PAIR})`).run();
     const due = q(`SELECT c.* FROM contacts c WHERE c.review_asked = 0 AND c.created_at < ?
       AND c.id = (SELECT MIN(c2.id) FROM contacts c2 WHERE ${PAIR}) LIMIT 50`).all(cutoff);
-    let asked = 0;
     for (const c of due) {
       q('UPDATE contacts SET review_asked = 1 WHERE (from_user = ? AND to_user = ?) OR (from_user = ? AND to_user = ?)').run(c.from_user, c.to_user, c.to_user, c.from_user);
-      const a = getUser(c.from_user);
-      const b = getUser(c.to_user);
-      if (!a || !b || a.is_banned || b.is_banned) continue;
-      // Кто в паре исполнитель: по запросу это тот, кто не заказчик; без запроса тот, кому написали из каталога
-      const req = c.request_id ? q('SELECT title, customer_id FROM requests WHERE id = ?').get(c.request_id) : null;
-      const execId = req && req.customer_id === b.id ? a.id : req && req.customer_id === a.id ? b.id : getExecutor(b.id) ? b.id : a.id;
-      if (!getExecutor(execId)) continue;
-      const about = req ? `по запросу «${escapeHtml(req.title)}»` : 'через Comn Course';
-      for (const [me, other] of [[a, b], [b, a]]) {
-        const side = other.id === execId ? 'executor' : 'customer';
+      const req = c.request_id ? q('SELECT * FROM requests WHERE id = ?').get(c.request_id) : null;
+      if (!req || req.status !== 'open' || req.close_asked || ![c.from_user, c.to_user].includes(req.customer_id)) continue;
+      const cust = getUser(req.customer_id);
+      const other = getUser(c.from_user === req.customer_id ? c.to_user : c.from_user);
+      if (!cust || !other || cust.is_banned || other.is_banned) continue;
+      q('UPDATE requests SET close_asked = 1 WHERE id = ?').run(req.id);
+      notify(
+        cust.id,
+        `🤝 <b>Договорились?</b>\n\nПо запросу «${escapeHtml(req.title)}» вы связались с ${mention(other)}.\n\nЕсли тебе помогли, закрой запрос и выбери, кто помог. После этого вы сможете оценить друг друга, а запрос пропадёт из ленты.`,
+        [appButton('Закрыть запрос', `request/${req.id}`)],
+      );
+      asked++;
+    }
+    const deals = q(`SELECT * FROM requests WHERE status = 'closed' AND chosen_executor_id IS NOT NULL AND review_asked = 0
+      AND closed_at < ? LIMIT 50`).all(cutoff);
+    for (const r of deals) {
+      q('UPDATE requests SET review_asked = 1 WHERE id = ?').run(r.id);
+      const cust = getUser(r.customer_id);
+      const exec = getUser(r.chosen_executor_id);
+      if (!cust || !exec || cust.is_banned || exec.is_banned) continue;
+      for (const [me, other, side] of [[cust, exec, 'executor'], [exec, cust, 'customer']]) {
+        if (side === 'executor' && !getExecutor(exec.id)) continue;
         if (q('SELECT 1 FROM reviews WHERE author_id = ? AND target_id = ? AND role = ?').get(me.id, other.id, side)) continue;
         notify(
           me.id,
-          `⭐ <b>Как всё прошло?</b>\n\nВы связались ${about}. ${side === 'executor' ? 'Исполнитель' : 'Заказчик'}: ${mention(other)}.\n\nЕсли поработали вместе, поставь оценку: это полминуты, а другим студентам будет проще выбирать.`,
+          `⭐ <b>Как всё прошло?</b>\n\nЗапрос «${escapeHtml(r.title)}» закрыт. ${side === 'executor' ? 'Исполнитель' : 'Заказчик'}: ${mention(other)}.\n\nПоставь оценку: это полминуты, а другим студентам будет проще выбирать.`,
           [appButton(side === 'executor' ? 'Оценить исполнителя' : 'Оценить заказчика', `user/${other.id}/review/${side}`)],
         );
         asked++;

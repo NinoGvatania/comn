@@ -217,7 +217,12 @@ textarea { resize: none; min-height: 110px; display: block; }
 
 /* цифры профиля */
 .stat-row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
-.stat-row.three { grid-template-columns: 1fr 1fr 1fr; }
+.stat-row.three { grid-template-columns: 1fr 1fr 1fr; gap: 6px; }
+/* три плитки в ряд (свой профиль исполнителя): поля и шрифт чуть меньше, вторая строка прижата к низу,
+   чтобы «1 отзыв», «в приложении» и «за всё время» шли по одной линии, даже когда подпись в две строки */
+.stat-row.three .stat { display: flex; flex-direction: column; padding: 12px 11px; }
+.stat-row.three .lbl { flex: 1; display: flex; flex-direction: column; font-size: 12px; }
+.stat-row.three .lbl span { margin-top: auto; padding-top: 1px; font-size: 11.5px; white-space: nowrap; }
 .stat { border-radius: 18px; padding: 13px 14px; box-shadow: var(--shadow-card); min-width: 0; }
 .stat.tap { cursor: pointer; transition: background .15s, transform .15s; }
 .stat.tap:active { background: var(--surface-2); transform: scale(.97); }
@@ -493,11 +498,15 @@ html.dark .lc-bar { background: rgba(255, 255, 255, .1); }
 .seg button .n { margin-left: 6px; font-weight: 500; font-size: 12.5px; color: var(--hint); }
 .rv .seg button { white-space: nowrap; }
 /* Совсем узкие экраны: подписи переключателя и плиток не должны переноситься */
+@media (max-width: 374px) {
+  .stat-row.three .stat { padding: 12px 10px; }
+  .stat-row.three .lbl span { font-size: 11px; }
+}
 @media (max-width: 350px) {
   .rv .seg button { font-size: 13px; padding-inline: 4px; }
   .seg button .n { margin-left: 4px; font-size: 12px; }
-  .stat-row.three .stat { padding: 12px 10px; }
-  .stat-row.three .lbl { font-size: 12px; }
+  .stat-row.three .lbl { font-size: 11.5px; }
+  .stat-row.three .lbl span { white-space: normal; }
   .stat.tap .lbl span::after { display: none; }
 }
 .rv-card { padding: 0; overflow: hidden; }
@@ -765,7 +774,6 @@ html.dark .onb-card { border-color: transparent; }
 html.dark .cl-newbie { --lg-tint: #3a3226; --lg-ink: #e9d5b5; }
 html.dark .cl-reliable { --lg-tint: #22323d; --lg-ink: #b9daee; }
 html.dark .cl-verified { --lg-tint: #2f3a12; --lg-ink: #d8f27a; }
-html.dark .cl-mini, html.dark .cl-poster-seal { filter: drop-shadow(0 0 1.2px rgba(255, 255, 255, .45)); }
 /* Путь из трёх ступеней: подписи словами, крайние прижаты к краям карточки */
 .cl-path .labels span:first-child { justify-content: flex-start; }
 .cl-path .labels span:last-child { justify-content: flex-end; }
@@ -773,45 +781,19 @@ html.dark .cl-mini, html.dark .cl-poster-seal { filter: drop-shadow(0 0 1.2px rg
 .cust-line { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
 .badge.cl-badge { background: var(--lg-tint); color: var(--lg-ink); padding: 4px 8px 4px 6px; }
 
-/* Вариант Б: яркая афиша цели, как «Пригласи друзей» */
-.cl-poster { position: relative; overflow: hidden; border-radius: var(--radius); padding: 18px 18px 16px; background: var(--lg); color: var(--c-ink); border: 2px solid var(--c-ink); }
-html.dark .cl-poster { border-color: transparent; }
-.cl-poster-seal { position: absolute; top: 10px; right: 8px; width: 86px; height: 86px; transform: rotate(10deg); }
-.cl-poster-seal > circle:first-child { display: none; }
-.cl-poster-k { font-size: 12.5px; font-weight: 600; opacity: .72; }
-.cl-poster-title { font: 400 21px/1.12 var(--display); margin-top: 6px; max-width: calc(100% - 92px); }
-.cl-poster-text { margin-top: 8px; font-size: 14px; line-height: 1.35; max-width: calc(100% - 60px); }
-.cl-meter { margin-top: 16px; height: 18px; border-radius: 999px; background: #fff; border: 2px solid var(--c-ink); overflow: hidden; }
-.cl-meter i { display: block; height: 100%; min-width: 14px; border-radius: 999px; background: var(--c-orange); box-shadow: 2px 0 0 var(--c-ink); }
-.cl-meter-cap { display: flex; justify-content: space-between; gap: 10px; margin-top: 7px; font: 400 12px/1.1 var(--display); }
-.cl-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; }
-.cl-chips span { display: inline-flex; align-items: center; gap: 6px; padding: 6px 11px 6px 8px; border-radius: 999px; background: rgba(255, 255, 255, .5); border: 2px solid var(--c-ink); font-size: 13px; font-weight: 600; line-height: 1.2; }
-.cl-chips span.on { background: #fff; }
-.cl-chips svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 2.8; stroke-linecap: round; stroke-linejoin: round; }
-.cl-chips i { width: 13px; height: 13px; margin: 1px; border-radius: 50%; border: 2px solid var(--c-ink); }
-.cl-poster .btn { margin-top: 14px; background: var(--c-ink); color: #fff; }
-
-/* Вариант В: чек-лист условий */
-.cl-list { padding: 0; overflow: hidden; }
-.cl-head { display: flex; align-items: center; gap: 12px; padding: 14px 16px 0; }
-.cl-mini { width: 48px; height: 48px; flex: none; }
-.cl-k { font-size: 11.5px; font-weight: 600; color: var(--hint); text-transform: uppercase; letter-spacing: .06em; }
-.cl-v { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; margin-top: 4px; font: 400 19px/1.15 var(--display); }
-.cl-to { display: inline-flex; align-items: center; gap: 6px; color: var(--hint); font: 600 14px/1 var(--body); }
-.cl-to svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
-.cl-segs { display: flex; gap: 4px; margin: 14px 16px 2px; }
-.cl-segs i { flex: 1; height: 8px; border-radius: 8px; background: var(--surface-3); }
-html.dark .cl-segs i:not(.on) { background: rgba(255, 255, 255, .1); }
-.cl-segs i.on { background: var(--lg); box-shadow: inset 0 0 0 1px rgba(20, 20, 19, .14); }
-.cl-checks { padding: 4px 16px 2px; }
-.cl-check { display: flex; align-items: center; gap: 10px; padding: 10px 0; font-size: 14px; line-height: 1.3; }
-.cl-check + .cl-check { border-top: 1px solid var(--line); }
-.cl-check .mark { width: 22px; height: 22px; flex: none; display: grid; place-items: center; border-radius: 50%; border: 1.5px solid var(--line-strong); }
-.cl-check.ok .mark { background: var(--ok); border-color: var(--ok); color: #fff; }
-html.dark .cl-check.ok .mark { color: var(--c-ink); }
-.cl-check .mark svg { width: 13px; height: 13px; fill: none; stroke: currentColor; stroke-width: 2.8; stroke-linecap: round; stroke-linejoin: round; }
-.cl-check b { font-weight: 650; white-space: nowrap; }
-.cl-note { margin: 2px 16px 14px; font-size: 13.5px; line-height: 1.35; color: var(--hint); }
+/* Последние отзывы в своём профиле: строка карточек, листается вбок от края до края экрана */
+.sec-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+.sec-all { flex: none; border: 0; background: none; padding: 4px 2px; font: 600 14px/1 var(--body); color: var(--hint); }
+.sec-all::after { content: ""; display: inline-block; width: 6px; height: 6px; margin-left: 6px; border: solid currentColor; border-width: 1.6px 1.6px 0 0; transform: translateY(-1px) rotate(45deg); }
+.rv-strip { display: flex; gap: 8px; overflow-x: auto; margin: 0 -16px; padding: 2px 16px 10px; scroll-snap-type: x mandatory; scroll-padding-inline: 16px; scrollbar-width: none; -webkit-overflow-scrolling: touch; }
+.rv-strip::-webkit-scrollbar { display: none; }
+.rv-chip { flex: 0 0 min(80%, 300px); scroll-snap-align: start; padding: 13px 14px; border-radius: var(--radius); background: var(--surface); border: 1px solid var(--line); box-shadow: var(--shadow-card); cursor: pointer; transition: transform .15s ease, background .15s; }
+.rv-chip:active { transform: scale(.985); background: var(--surface-2); }
+.rv-chip .head { display: flex; align-items: center; gap: 10px; }
+.rv-chip .who { font-weight: 600; font-size: 14px; }
+.rv-chip .when { font-size: 12px; color: var(--hint); }
+.rv-chip .stars { font-size: 12.5px; letter-spacing: .5px; }
+.rv-chip .txt { margin-top: 8px; font-size: 14px; line-height: 1.35; white-space: pre-wrap; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
 
 /* Свой запрос: «Редактировать» и «Закрыть запрос» в карточке запроса, над откликами.
    На узком экране кнопки встают друг под другом во всю ширину */

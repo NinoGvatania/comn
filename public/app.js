@@ -259,7 +259,7 @@ function leagueSheet(currentKey, { mine = false, season = null } = {}) {
     `<p class="how-intro">Лига показывает заказчикам, как исполнителя оценивают те, кому он уже помог. Очки дают только отзывы, они копятся в течение сезона.</p>
      <div class="opt-head">Очки</div>
      <div class="info-list">
-       <div class="info-row"><span class="pt plus">${sign(P.review5)}</span><div class="t">Отзыв на 5★<small>от того, с кем была связь через приложение</small></div></div>
+       <div class="info-row"><span class="pt plus">${sign(P.review5)}</span><div class="t">Отзыв на 5★<small>от заказчика, который закрыл запрос в приложении и выбрал тебя</small></div></div>
        <div class="info-row"><span class="pt zero">0</span><div class="t">Отзыв на 3–4★</div></div>
        <div class="info-row"><span class="pt minus">${sign(P.reviewLow)}</span><div class="t">Отзыв на 1–2★</div></div>
      </div>
@@ -1589,9 +1589,10 @@ async function renderExecutors(_, alive) {
   await load();
 }
 
-// Плитки с цифрами профиля: по ряду из двух плиток на роль. Ряд заказчика: рейтинг и запросы (в своём профиле под
-// числом «+2 отклика», если пришли новые отклики). Ряд исполнителя: рейтинг и отклики, то есть сколько раз человек
-// сам откликнулся на чужие запросы. Чья цифра, видно по подписи на плитке рейтинга
+// Плитки с цифрами профиля, по ряду на роль. Ряд заказчика: рейтинг и запросы (в своём профиле под числом
+// «+2 отклика», если пришли новые отклики). Ряд исполнителя: рейтинг и сколько запросов закрыли в приложении,
+// выбрав его; в своём профиле третьей плиткой отклики, то есть сколько раз он сам откликнулся на чужие запросы.
+// Чья цифра, видно по подписи на плитке рейтинга
 const reviewsWord = (n) => `${n} ${plural(n, 'отзыв', 'отзыва', 'отзывов')}`;
 // href: переход на другой экран, rev: прокрутка к отзывам этой стороны в анкете,
 // inbox: «Отклики» откроются сразу на этой половине (incoming или responded)
@@ -1614,10 +1615,12 @@ const customerTiles = ({ ratings, stats, uid, own = false }) => {
   ];
 };
 const executorTiles = ({ ratings, stats, uid, own = false }) => {
+  const done = stats.done || 0;
   const n = stats.responses || 0;
   return [
     ratingTile(ratings.executor, 'исполнитель', own ? { href: `user/${uid}/executor` } : { rev: 'executor' }),
-    countTile(n, plural(n, 'отклик', 'отклика', 'откликов'), 'за всё время', own ? { href: 'my', inbox: 'responded' } : {}),
+    countTile(done, plural(done, 'запрос закрыт', 'запроса закрыто', 'запросов закрыто'), 'в&nbsp;приложении'),
+    ...(own ? [countTile(n, plural(n, 'отклик', 'отклика', 'откликов'), 'за всё время', { href: 'my', inbox: 'responded' })] : []),
   ];
 };
 // Чужая анкета: оба ряда сразу, ряд исполнителя появляется вместе с анкетой
@@ -1666,12 +1669,15 @@ async function renderUser([, id, tab, side], alive) {
     const mine = d.my_reviews[role];
     Object.assign(draftOf(role), { open: true, rating: rating ?? mine?.rating ?? 0, text: mine?.text || '' });
   };
-  if (tab === 'review' && d.can_review) startDraft(rv.role);
+  // Оценить можно только после сделки и только в своей роли: заказчик исполнителя, исполнитель заказчика
+  const canRate = (role) => !!d.can_review?.[role];
+  if (tab === 'review' && canRate(rv.role)) startDraft(rv.role);
 
   // Плашка «оцени и напиши отзыв»: приглашение, свой отзыв или поле, если человек уже ставит оценку
   const rateBox = (role) => {
     if (d.is_me) return '';
-    if (!d.can_review) return `<div class="rv-lock"><span class="lock">${ICON.lock}</span><span>Оставить отзыв можно после того, как свяжетесь через приложение</span></div>`;
+    if (!canRate(role))
+      return `<div class="rv-lock"><span class="lock">${ICON.lock}</span><span>${role === 'executor' ? 'Оценить исполнителя можно, когда закроешь свой запрос в приложении и выберешь его' : 'Оценить заказчика можно, когда он закроет запрос в приложении и выберет тебя'}</span></div>`;
     const S = REVIEW_SIDE[role];
     const mine = d.my_reviews[role];
     const dr = draftOf(role);
@@ -1702,10 +1708,10 @@ async function renderUser([, id, tab, side], alive) {
         : `<h2>${REVIEW_SIDE[role].title}</h2>`;
     const sum = r.count
       ? `<div class="rv-num">${fmtRating(r.avg)}</div><div><div class="stars">${'★'.repeat(Math.round(r.avg))}<span>${'★'.repeat(5 - Math.round(r.avg))}</span></div><div class="rv-cnt">${reviewsWord(r.count)}</div></div>`
-      : `<div><div class="rv-none">Отзывов пока нет</div><div class="rv-cnt">${d.is_me ? 'появятся после первых заказов' : d.can_review ? 'твой будет первым' : 'их оставляют те, кто уже связывался'}</div></div>`;
+      : `<div><div class="rv-none">Отзывов пока нет</div><div class="rv-cnt">${d.is_me ? 'появятся после первых закрытых запросов' : canRate(role) ? 'твой будет первым' : 'их оставляют после закрытых в приложении запросов'}</div></div>`;
     const note =
       list === null
-        ? `<div class="rv-note">Отзывы о заказчике видят только исполнители.${!d.is_me && d.can_review ? ' Твой отзыв увидят они и сам заказчик.' : ''}</div>`
+        ? `<div class="rv-note">Отзывы о заказчике видят только исполнители.${!d.is_me && canRate(role) ? ' Твой отзыв увидят они и сам заказчик.' : ''}</div>`
         : rv.all[role] && r.count > list.length
           ? `<div class="rv-note">Показаны последние ${reviewsWord(list.length)}.</div>`
           : '';
@@ -1720,10 +1726,11 @@ async function renderUser([, id, tab, side], alive) {
     // В шапке коротко: основной вуз и «+N», все вузы списком в карточке анкеты
     const unis = unisOf(ex);
     const where = uniHead(ex);
+    const chips = [ex?.is_bumped ? `<span class="badge top">${ICON.flame}Топ</span>` : '', clBadge(d.customer_level, true)].filter(Boolean);
     $app.innerHTML = `
     <div class="profile-head">${leagueAvatar(u, d.league)}<div class="name" style="--w:${nameW(u.name)}">${esc(u.name)}</div>
       <div class="sub meta">${[u.username ? '@' + esc(u.username) : '', where ? esc(where) : ''].filter(Boolean).join(' · ')}</div>
-      ${ex?.is_bumped ? `<div class="chips"><span class="badge top">${ICON.flame}Топ</span></div>` : ''}
+      ${chips.length ? `<div class="chips">${chips.join('')}</div>` : ''}
       ${ex ? `<div class="fav-corner">${favBtn('executor', u.id, d.is_favorite)}</div>` : ''}</div>
     <div style="margin-top:16px">${profileTiles({ ratings: d.ratings, stats: d.stats, ex, uid: u.id })}</div>
     ${ex ? '' : `<p class="sub since">В Comn Course с ${fmtDate(u.created_at)}</p>`}
@@ -1866,8 +1873,10 @@ const CL_ART = {
 };
 const clEmblem = (key, cls = 'emblem') =>
   `<svg class="${cls} cl-${key}" viewBox="0 0 64 64" aria-hidden="true"><circle cx="32" cy="32" r="31" fill="var(--lg-tint)"/><path d="${SEAL}" fill="var(--lg)" ${INK}/>${CL_ART[key] || ''}</svg>`;
-// Значок статуса рядом с именем заказчика: только у Надёжного и Проверенного
-const clBadge = (l) => (l && l.rank > 0 ? `<span class="badge cl-badge cl-${l.key}">${clIcon(l.key)}${esc(l.title)}</span>` : '');
+// Значок статуса заказчика: только у Надёжного и Проверенного. full: «Надёжный заказчик» для шапки анкеты,
+// где рядом нет слова «заказчик»
+const clBadge = (l, full = false) =>
+  l && l.rank > 0 ? `<span class="badge cl-badge cl-${l.key}">${clIcon(l.key)}${esc(l.title)}${full ? ' заказчик' : ''}</span>` : '';
 // Неразрывный пробел: число не отрывается от слова на узком экране
 const closedWord = (n) => `${n}\u00a0${plural(n, 'закрытый запрос', 'закрытых запроса', 'закрытых запросов')}`;
 
@@ -1889,7 +1898,7 @@ const clHint = (cl, p, to = cl.next) => {
   const how = p.dLeft
     ? 'Закрой запрос и выбери, кто помог: вы сможете оценить друг друга.'
     : p.rLeft
-      ? 'Отзыв оставляет исполнитель, с которым вы связались через приложение.'
+      ? 'Отзыв оставляет исполнитель, которого ты выбрал, закрывая запрос.'
       : '';
   const avg = p.avgLow ? `Средняя оценка нужна от ${fmtRating(to.avg)}★, сейчас ${fmtRating(cl.avg)}★.` : '';
   return [left ? `Осталось: ${left}.` : '', avg, how].filter(Boolean).join(' ');
@@ -1903,8 +1912,8 @@ const clSub = (cl) =>
 
 const clHowLabel = (cl) => (cl.next ? 'Как получить статус' : 'Как работает статус');
 
-// Вариант А: как карточка лиги. Наклейка, название статуса, путь из трёх ступеней и цель с полосой
-const clCardA = (cl) => {
+// Карточка статуса, как карточка лиги: наклейка, название статуса, путь из трёх ступеней и цель с полосой
+const clCard = (cl) => {
   const list = clLevels();
   const idx = cl.rank;
   const p = clProgress(cl);
@@ -1925,53 +1934,6 @@ const clCardA = (cl) => {
   </section>`;
 };
 
-// Вариант Б: яркая наклейка-афиша, как «Пригласи друзей». Цель крупно, толстая полоса и условия плашками
-const clCardB = (cl) => {
-  const top = clLevels().at(-1);
-  const got = cl.key === top.key;
-  const p = clProgress(cl, top);
-  const chip = (ok, text) => `<span class="${ok ? 'on' : ''}">${ok ? ICON.check : '<i></i>'}${text}</span>`;
-  const chips = got
-    ? chip(true, `${closedWord(cl.deals)}`) + chip(true, `${cl.reviews} ${plural(cl.reviews, 'отзыв', 'отзыва', 'отзывов')} · ${fmtRating(cl.avg)}★`)
-    : chip(!p.dLeft, `${p.d} из ${top.deals} запросов закрыто`) + chip(!p.rLeft && !p.avgLow, `${p.r} из ${top.reviews} отзывов от ${fmtRating(top.avg)}★`);
-  return `<section class="cl-poster cl-${top.key}">
-    ${clEmblem(top.key, 'cl-poster-seal')}
-    <div class="cl-poster-k">${got ? 'Твой статус' : `Сейчас: ${esc(cl.title)}`}</div>
-    <div class="cl-poster-title">${got ? 'Проверенный заказчик' : 'Стань проверенным'}</div>
-    <div class="cl-poster-text">${got ? 'Исполнители видят значок у твоих запросов и откликаются охотнее.' : 'Исполнители увидят значок у твоих запросов и будут откликаться охотнее.'}</div>
-    <div class="cl-meter"><i style="width:${got ? 100 : (p.done / p.total) * 100}%"></i></div>
-    <div class="cl-meter-cap"><span>${got ? 'Готово' : `${p.done} из ${p.total}`}</span>${got ? '' : `<span>${cl.next.key === top.key ? '' : `следующий шаг: ${esc(cl.next.title)}`}</span>`}</div>
-    <div class="cl-chips">${chips}</div>
-    <button class="btn small" data-cl-how>${clHowLabel(cl)}${ICON.arrow}</button>
-  </section>`;
-};
-
-// Вариант В: спокойный чек-лист. Статус сейчас и следующий, полоса из шагов и условия с галочками
-const clCardC = (cl) => {
-  const p = clProgress(cl);
-  const n = cl.next;
-  const row = (ok, text, val) => `<div class="cl-check${ok ? ' ok' : ''}"><span class="mark">${ok ? ICON.check : ''}</span><span class="grow">${text}</span><b>${val}</b></div>`;
-  const checks = n
-    ? row(!p.dLeft, 'Закрытые запросы с исполнителем', `${p.d} / ${n.deals}`) +
-      row(!p.rLeft, 'Отзывы исполнителей', `${p.r} / ${n.reviews}`) +
-      row(cl.reviews > 0 && !p.avgLow, `Средняя оценка от ${fmtRating(n.avg)}★`, cl.avg != null ? `${fmtRating(cl.avg)}★` : '—')
-    : row(true, 'Закрытые запросы с исполнителем', cl.deals) + row(true, 'Отзывы исполнителей', cl.reviews) + row(true, 'Средняя оценка', `${fmtRating(cl.avg)}★`);
-  const segs = n ? Array.from({ length: p.total }, (_, i) => `<i class="${i < p.done ? 'on' : ''}"></i>`).join('') : '<i class="on"></i>';
-  return `<section class="card cl-list cl-${cl.key}">
-    <div class="cl-head">${clEmblem(cl.key, 'cl-mini')}
-      <div class="grow"><div class="cl-k">Статус заказчика</div>
-        <div class="cl-v">${esc(cl.title)}${n ? `<span class="cl-to">${ICON.arrow}${esc(n.title)}</span>` : ''}</div></div>
-    </div>
-    <div class="cl-segs cl-${n ? n.key : cl.key}">${segs}</div>
-    <div class="cl-checks">${checks}</div>
-    ${n ? '' : '<p class="cl-note">Исполнители видят значок у твоих запросов.</p>'}
-    <button class="lc-how chev-r" data-cl-how>${clHowLabel(cl)}</button>
-  </section>`;
-};
-// Вариант оформления для макетов: ?cv=a|b|c. Останется один, когда выберем
-const CL_VARIANT = (new URLSearchParams(location.search).get('cv') || localStorage.getItem('cv') || 'a').toLowerCase();
-const clCard = (cl) => ({ b: clCardB, c: clCardC })[CL_VARIANT]?.(cl) ?? clCardA(cl);
-
 // Шторка «Как получить статус»: ступени, условия, что считается
 function customerLevelSheet(currentKey) {
   const list = clLevels();
@@ -1990,25 +1952,27 @@ function customerLevelSheet(currentKey) {
      <div class="opt-head">Что считается</div>
      <div class="info-list">
        <div class="info-row"><span class="info-ic">${ICON.check}</span><div class="t">Закрытый запрос<small>ты закрыл запрос и выбрал, кто помог. После этого вы можете оценить друг друга</small></div></div>
-       <div class="info-row"><span class="info-ic">${ICON.star}</span><div class="t">Отзыв исполнителя<small>его оставляет тот, с кем вы связались через приложение</small></div></div>
+       <div class="info-row"><span class="info-ic">${ICON.star}</span><div class="t">Отзыв исполнителя<small>его оставляет исполнитель, которого ты выбрал, закрывая запрос. Оценить друг друга можете только вы двое</small></div></div>
        <div class="info-row"><span class="info-ic">${ICON.reset}</span><div class="t">Без сезонов<small>статус не сгорает, но опустится, если средняя оценка станет ниже порога</small></div></div>
      </div>`,
   );
 }
 
-// Последние отзывы о себе под вкладкой своей роли. Все отзывы открываются в анкете, как её видят другие
+// Последние отзывы о себе под вкладкой своей роли: одна строка карточек, листается вбок, чтобы меню «Ещё» не уезжало
+// вниз. Средняя и число отзывов уже на плитке наверху. Нажатие открывает все отзывы в анкете, как её видят другие.
+// Пока отзывов нет, блока нет: как их получить, подсказывают лига и статус заказчика
 const myReviewsBlock = (me, role) => {
   const r = me.ratings[role];
   const list = me.reviews?.[role] || [];
+  if (!r.count || !list.length) return '';
+  const all = `user/${me.user.id}/${role}`;
   const title = role === 'executor' ? 'Отзывы об исполнителе' : 'Отзывы о заказчике';
-  const sum = r.count
-    ? `<div class="rv-num">${fmtRating(r.avg)}</div><div><div class="stars">${'★'.repeat(Math.round(r.avg))}<span>${'★'.repeat(5 - Math.round(r.avg))}</span></div><div class="rv-cnt">${reviewsWord(r.count)}</div></div>`
-    : `<div><div class="rv-none">Отзывов пока нет</div><div class="rv-cnt">${role === 'executor' ? 'их оставляют заказчики, которым ты помог' : 'их оставляют исполнители, с которыми ты связался'}</div></div>`;
-  return `<h2>${title}${r.count ? `<span class="n">${r.count}</span>` : ''}</h2>
-    <div class="card rv-card"><div class="rv-sum">${sum}</div>
-      ${list.length ? `<div class="rv-list">${list.map(reviewRow).join('')}</div>` : ''}
-      ${r.count > list.length ? `<button class="lc-how chev-r" data-href="user/${me.user.id}/${role}">Все отзывы</button>` : ''}
-    </div>`;
+  const card = (x) =>
+    `<div class="rv-chip" data-href="${all}" role="button"><div class="head">${avatar(x.author, 'xs')}<div class="grow"><div class="who ellipsis">${esc(x.author.name)}</div><div class="when">${stars(x.rating)} · ${fmtDate(x.created_at)}</div></div></div>${
+      x.text ? `<div class="txt">${esc(x.text)}</div>` : ''
+    }</div>`;
+  return `<div class="sec-head"><h2>${title}<span class="n">${r.count}</span></h2><button class="sec-all" data-href="${all}">Все</button></div>
+    <div class="rv-strip">${list.map(card).join('')}</div>`;
 };
 
 // Свой профиль делится на две роли переключателем «Исполнитель / Заказчик», как «Отклики». Шапка и «Пригласи друзей»
@@ -2065,7 +2029,7 @@ async function renderProfile(_, alive) {
         <button class="btn block outline" data-href="executor/edit">Редактировать анкету</button>
         <button class="btn block ${ex.is_hidden ? '' : 'soft'}" data-hide="${ex.is_hidden ? '0' : '1'}">${ex.is_hidden ? 'Вернуть в каталог' : 'Скрыть из каталога'}</button>
       </div></div>`;
-    return `<div class="stat-row">${executorTiles({ ratings: me.ratings, stats: me.stats, uid: u.id, own: true }).join('')}</div>
+    return `<div class="stat-row three">${executorTiles({ ratings: me.ratings, stats: me.stats, uid: u.id, own: true }).join('')}</div>
       ${me.league ? `<div style="margin-top:10px">${leagueCard(me.league)}</div>` : ''}
       <div style="margin-top:10px">${card}</div>
       ${myReviewsBlock(me, 'executor')}`;
@@ -2126,12 +2090,6 @@ async function renderProfile(_, alive) {
       }
     });
   };
-  body.addEventListener('click', (e) => {
-    const b = e.target.closest('[data-full]');
-    if (!b) return;
-    b.previousElementSibling.classList.remove('clamp');
-    b.remove();
-  });
   paint();
   $app.querySelectorAll('[data-pf]').forEach((b) =>
     b.addEventListener('click', () => {
