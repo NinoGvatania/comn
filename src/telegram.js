@@ -22,7 +22,8 @@ export function validateInitData(initData, botToken, maxAgeSec = 24 * 3600) {
   try {
     const user = JSON.parse(params.get('user') || 'null');
     if (!user || !user.id) return null;
-    return { user, startParam: params.get('start_param') || '' };
+    // authDate: когда Telegram подписал данные, то есть когда открыли приложение. Имя и юзернейм в них на тот момент
+    return { user, startParam: params.get('start_param') || '', authDate };
   } catch {
     return null;
   }
