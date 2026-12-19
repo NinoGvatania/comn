@@ -802,7 +802,7 @@ test('история «Написать»: кто нажал, по какому 
     db.prepare('UPDATE users SET is_banned = 1 WHERE id = 43').run();
 
     let stats = (await author('GET', '/api/me')).data.stats;
-    // «Кто мне написал»: все обращения, и как к исполнителю, и по запросу
+    // «Кто нажал „Написать“»: все обращения, и как к исполнителю, и по запросу
     assert.deepEqual([stats.inbox, stats.inbox_new], [2, 2], 'заблокированный не считается');
     const { items, people } = (await author('GET', '/api/contacts')).data;
     assert.equal(people, 2);

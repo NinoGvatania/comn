@@ -241,7 +241,7 @@ export function createApp({ db, bot, config, log = console }) {
     const r = q('SELECT COUNT(*) AS count, AVG(rating) AS avg FROM reviews WHERE target_id = ? AND role = ?').get(userId, role);
     return { count: r.count, avg: r.count ? Math.round(r.avg * 10) / 10 : null };
   };
-  // Сколько человек нажали «Написать» этому человеку (раздел «Кто мне написал»). Заблокированные не считаются.
+  // Сколько человек нажали «Написать» этому человеку (раздел «Кто нажал „Написать“»). Заблокированные не считаются.
   // since: только нажатия новее этого contacts.id (то, что человек ещё не видел)
   const contactsCount = (userId, { since = 0 } = {}) =>
     q(`SELECT COUNT(DISTINCT c.from_user) AS c FROM contacts c JOIN users a ON a.id = c.from_user
