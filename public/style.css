@@ -265,7 +265,6 @@ html.dark .warn { background: rgba(255, 154, 26, .1); border-color: rgba(255, 15
 .fab .ic { background: color-mix(in srgb, var(--btn-text) 17%, transparent); }
 .fab .ic svg { width: 16px; height: 16px; stroke-width: 1.9; }
 .fab.round { padding: 12px; }
-.fab .new-dot { top: 7px; right: 9px; width: 9px; height: 9px; box-shadow: 0 0 0 2px var(--btn); }
 
 /* таббар: плавающая капсула, сплошная */
 .tabbar { position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(12px + var(--safe-bottom)); width: min(calc(100% - 32px), 420px); display: flex; gap: 4px; padding: 5px; border-radius: 24px; z-index: 10; background: color-mix(in srgb, var(--surface) 94%, transparent); border: 1px solid var(--line); box-shadow: var(--shadow-float); -webkit-backdrop-filter: blur(16px); backdrop-filter: blur(16px); }
@@ -670,7 +669,9 @@ html.dark .rc-price { background: var(--surface-3); }
 .rc-actions { display: flex; gap: 8px; margin-top: 12px; }
 .rc-hint { margin: 12px 4px 10px; }
 /* «Отклики»: над откликом цитата, к какому запросу он пришёл, как ответ на сообщение в Telegram */
-.rq-quote { display: flex; align-items: center; gap: 10px; margin: -2px 0 14px; padding: 7px 10px 8px 13px; border-radius: 12px; background: var(--surface-2); box-shadow: inset 3px 0 0 var(--accent); cursor: pointer; transition: opacity .15s; }
+.rq-quote { position: relative; display: flex; align-items: center; gap: 10px; margin: -2px 0 14px; padding: 8px 10px 9px 22px; border-radius: 12px; background: var(--surface-2); cursor: pointer; transition: opacity .15s; }
+/* прямая палка слева, как у цитаты в Telegram, а не рамка по скруглению */
+.rq-quote::before { content: ""; position: absolute; left: 11px; top: 9px; bottom: 9px; width: 3px; border-radius: 3px; background: var(--accent); }
 .rq-quote:active { opacity: .65; }
 .rq-quote .grow { min-width: 0; }
 .rq-k, .rq-t { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -687,6 +688,13 @@ html.dark .rq-quote .badge.grey { background: var(--surface-3); }
 .rc-mine .req-bottom { margin-top: 14px; }
 .rc-to { cursor: pointer; min-width: 0; }
 .rc-to .cl-badge { flex: none; }
+
+/* Профиль до анкеты или первого запроса: вместо картинки статусы, которые откроются. На узком экране сжимаются */
+.st-hero { display: flex; justify-content: center; gap: 6px; margin: 0 auto 16px; }
+.st-hero.many { gap: 4px; }
+.st-s { display: block; flex: 0 1 60px; min-width: 0; aspect-ratio: 1; }
+.st-hero.many .st-s { flex-basis: 44px; }
+.st-s .emblem { display: block; width: 100%; height: 100%; }
 
 /* «Моя анкета»: подпись над карточкой, переключатель уведомлений отдельной карточкой */
 .my-ex-label { margin: 0 4px 8px; }

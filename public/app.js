@@ -1161,10 +1161,10 @@ function filterSheet({ fields, draft, top = () => '', extra = () => '', onExtra,
 
 // Плавающие кнопки «Исполнителей» и «Запросов» устроены одинаково. Пока своего нет, кнопка создаёт:
 // «Заполнить анкету», «Новый запрос». Как только своё появилось, она ведёт к нему: «Моя анкета», «Мои запросы»,
-// а новый запрос создаёт отдельный плюсик рядом (анкета одна, ей плюсик не нужен). Точка: пришли новые отклики
+// а новый запрос создаёт отдельный плюсик рядом (анкета одна, ей плюсик не нужен). Новые отклики отмечены
+// только в «Откликах», на кнопках точек нет
 const fabCreate = (label, href) => `<button class="btn fab" data-href="${href}"><span class="plus">${ICON.plus}</span>${label}</button>`;
-const fabMine = (label, icon, href, fresh = false) =>
-  `<button class="btn fab mine" data-href="${href}"><span class="ic">${ICON[icon]}</span>${label}${fresh ? '<span class="new-dot" role="img" aria-label="есть новые отклики"></span>' : ''}</button>`;
+const fabMine = (label, icon, href) => `<button class="btn fab mine" data-href="${href}"><span class="ic">${ICON[icon]}</span>${label}</button>`;
 const fabs = (...btns) => `<div class="fabs">${btns.join('')}</div>`;
 const fabPlus = (href, label) => `<button class="btn fab round" data-href="${href}" aria-label="${label}"><span class="plus">${ICON.plus}</span></button>`;
 
@@ -1214,7 +1214,7 @@ async function renderRequests(_, alive) {
     <div class="search"><input type="search" placeholder="Поиск по запросам" value="${esc(state.reqQuery)}" data-q />${filterIcon(chipsFor.length)}</div>
     ${chipList.length ? `<div class="chips scroll">${chipList.map((c) => `<span class="chip on fchip"><button data-open="${c.key}"><span class="t">${esc(c.text)}</span>${c.more ? `<span class="n">+${c.more}</span>` : ''}</button><button class="x" data-clear="${c.key}" aria-label="Убрать фильтр">✕</button></span>`).join('')}</div>` : ''}</div>
     <div data-list class="list-gap">${skeleton()}</div>
-    ${me.stats.requests ? fabs(fabMine('Мои запросы', 'doc', 'my-requests', me.stats.requests_new > 0), fabPlus('request/new', 'Новый запрос')) : fabs(fabCreate('Новый запрос', 'request/new'))}`;
+    ${me.stats.requests ? fabs(fabMine('Мои запросы', 'doc', 'my-requests'), fabPlus('request/new', 'Новый запрос')) : fabs(fabCreate('Новый запрос', 'request/new'))}`;
   bindHrefs($app.querySelector('.fabs'));
   bindHrefs($app.querySelector('.search'));
   $app.querySelectorAll('[data-clear]').forEach((b) => b.addEventListener('click', () => {
@@ -1371,7 +1371,8 @@ async function renderMyRequests(_, alive) {
   const { items } = await api('/api/requests?scope=inbox', { fresh: true });
   if (!alive()) return;
   const list = $app.querySelector('[data-list]');
-  const card = (r) => requestCard(r, { showCustomer: false, when: r.last_response_at || r.created_at });
+  // Здесь просто запросы с числом откликов: новые отклики отмечены только в «Откликах», без точек и обводки
+  const card = (r) => requestCard({ ...r, responses_new: 0 }, { showCustomer: false, when: r.last_response_at || r.created_at });
   const open = items.filter((r) => r.status === 'open');
   const closed = items.filter((r) => r.status !== 'open');
   list.innerHTML = items.length
@@ -2250,7 +2251,7 @@ function customerLevelSheet(currentKey) {
   const cond = (x) =>
     x.deals
       ? `${closedWord(x.deals)} и ${x.reviews} ${plural(x.reviews, 'отзыв', 'отзыва', 'отзывов')}, средняя от ${fmtRating(x.avg)}★`
-      : 'сразу после регистрации';
+      : 'с первым запросом';
   const rows = list
     .map((x) => `<div class="info-row cl-${x.key} ${x.key === currentKey ? 'cur' : ''}">${clEmblem(x.key)}<div class="t">${esc(x.title)}<small>${x.key === currentKey ? 'ты здесь · ' : ''}${cond(x)}</small></div></div>`)
     .join('');
@@ -2320,19 +2321,24 @@ async function renderProfile(_, alive) {
 
   // В профиле только репутация: рейтинг, закрытые запросы, лига или статус заказчика, отзывы. Своё лежит на вкладках:
   // анкета с продвижением в «Моей анкете» на «Исполнителях», запросы в «Моих запросах» на «Запросах».
-  // Роль открывается, когда есть что показывать: исполнитель с анкетой, заказчик с первым запросом.
-  // До этого на месте вкладки карточка: что здесь появится и как открыть
-  const lockedTab = (role) => {
-    const L = role === 'executor'
-      ? { icon: 'hand', color: 'var(--c-lime)', title: 'Профиль исполнителя откроется после анкеты', text: 'Заполни анкету, и заказчики найдут тебя в каталоге. Здесь появятся рейтинг исполнителя, лига и отзывы.', btn: '<button class="btn small" data-href="executor/edit">Заполнить анкету</button>' }
-      : { icon: 'pencil', color: 'var(--c-sky)', title: 'Профиль заказчика откроется после первого запроса', text: 'Опиши задачу, и исполнители откликнутся. Здесь появятся статус заказчика и отзывы исполнителей.', btn: '<button class="btn small" data-href="request/new">Создать запрос</button>' };
-    return `<div class="card pf-locked">${emptyState({ icon: L.icon, color: L.color, title: L.title, text: L.text, actions: [L.btn] })}</div>`;
+  // Роль открывается целевым действием: исполнитель анкетой, заказчик первым запросом. До этого во вкладке только
+  // карточка: вместо картинки статусы, которые откроются, что здесь появится и кнопка. Цифр, статуса и отзывов нет:
+  // Студентом становишься с анкетой, Новичком с первым запросом
+  const startCard = (role) => {
+    const isEx = role === 'executor';
+    const stickers = (isEx ? leagueList() : clLevels())
+      .map((x) => `<span class="st-s${isEx ? ` lg-${x.key}` : ''}" title="${esc(x.title)}">${isEx ? emblem(x.key) : clEmblem(x.key)}</span>`)
+      .join('');
+    const L = isEx
+      ? { title: 'Профиль исполнителя откроется после анкеты', text: 'Заполни анкету, и заказчики найдут тебя в каталоге. Здесь появятся рейтинг, лига от Студента до Ректора и отзывы.', btn: '<button class="btn small" data-href="executor/edit">Заполнить анкету</button>' }
+      : { title: 'Профиль заказчика откроется после первого запроса', text: 'Опиши задачу, и исполнители откликнутся. С первым запросом станешь Новичком, дальше Надёжным и Проверенным.', btn: '<button class="btn small" data-href="request/new">Создать запрос</button>' };
+    return `<div class="card pf-locked"><div class="empty"><div class="st-hero${isEx ? ' many' : ''}">${stickers}</div><b>${L.title}</b><p>${L.text}</p><div class="empty-actions">${L.btn}</div></div></div>`;
   };
 
   // Вкладка «Исполнитель»: рейтинг и закрытые запросы, лига, последние отзывы. Анкета в «Моей анкете»
   const executorTab = () =>
     !ex
-      ? lockedTab('executor')
+      ? startCard('executor')
       : `<div class="stat-row">${executorTiles({ ratings: me.ratings, stats: me.stats, uid: u.id, own: true }).join('')}</div>
       ${me.league ? `<div style="margin-top:10px">${leagueCard(me.league)}</div>` : ''}
       ${myReviews(me, 'executor')}`;
@@ -2340,7 +2346,7 @@ async function renderProfile(_, alive) {
   // Вкладка «Заказчик»: рейтинг и закрытые запросы, статус заказчика, последние отзывы. Запросы в «Моих запросах»
   const customerTab = () =>
     !me.stats.requests
-      ? lockedTab('customer')
+      ? startCard('customer')
       : `<div class="stat-row">${customerTiles({ ratings: me.ratings, stats: me.stats, uid: u.id, own: true }).join('')}</div>
     ${me.customer_level ? `<div style="margin-top:10px">${clCard(me.customer_level)}</div>` : ''}
     ${myReviews(me, 'customer')}`;
