@@ -80,6 +80,7 @@ const ICON = {
   alert: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5v5M12 16h.01"/></svg>',
   hand: '<svg viewBox="0 0 24 24"><path d="M8 13V5.5a1.5 1.5 0 0 1 3 0V11m0-1V4a1.5 1.5 0 0 1 3 0v7m0-5.5a1.5 1.5 0 0 1 3 0V13m0-4a1.5 1.5 0 0 1 3 0v5.5a7 7 0 0 1-7 7h-.5a7 7 0 0 1-5.6-2.8L4 15.5a1.6 1.6 0 0 1 2.4-2.1L8 15"/></svg>',
   arrow: '<svg viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></svg>',
+  check: '<svg viewBox="0 0 24 24"><path d="m5.5 12.5 4.2 4.2 8.8-9.2"/></svg>',
   cap: '<svg viewBox="0 0 24 24"><path d="M2.5 9.5 12 5l9.5 4.5L12 14z"/><path d="M6.5 11.6v4.2c3.3 2.3 7.7 2.3 11 0v-4.2"/><path d="M21.5 9.5v5"/></svg>',
   tag: '<svg viewBox="0 0 24 24"><path d="M3.5 12.4V5.5a2 2 0 0 1 2-2h6.9a2 2 0 0 1 1.4.6l6.1 6.1a2 2 0 0 1 0 2.8l-6.9 6.9a2 2 0 0 1-2.8 0l-6.1-6.1a2 2 0 0 1-.6-1.4Z"/><path d="M8.2 8.2h.01"/></svg>',
   book: '<svg viewBox="0 0 24 24"><path d="M4 5.5c3-1 5.5-.6 8 1.2 2.5-1.8 5-2.2 8-1.2V19c-3-1-5.5-.6-8 1.2-2.5-1.8-5-2.2-8-1.2z"/><path d="M12 6.7v13.5"/></svg>',
@@ -344,6 +345,8 @@ async function apiFetch(path, method, body) {
 const state = {
   me: null,
   inboxSeg: localStorage.getItem('inboxSeg') === 'responded' ? 'responded' : 'incoming',
+  // Вкладка профиля: executor или customer. Пока человек сам не выбирал, решает анкета (см. renderProfile)
+  profileSeg: ['executor', 'customer'].includes(localStorage.getItem('profileSeg')) ? localStorage.getItem('profileSeg') : null,
   feedFilters: {},
   execFilters: {},
   execQuery: '',
@@ -384,7 +387,6 @@ const routes = [
   [/^(executors)?$/, renderExecutors],
   [/^requests$/, renderRequests],
   [/^my$/, renderMy],
-  [/^my-requests$/, renderMyRequests],
   [/^profile$/, renderProfile],
   [/^request\/new$/, renderRequestForm],
   // …/write/<id>: «Написать» из сообщения бота о новом отклике, сразу открывает чат с исполнителем
@@ -912,6 +914,8 @@ function bindHrefs(root = $app) {
     el.addEventListener('click', (e) => {
       if (e.target.closest('button:not([data-href]), a')) return;
       if (e.target.closest('[data-href]') !== el) return; // у вложенной ссылки свой обработчик
+      // Плитка «отклики» в профиле открывает «Отклики» сразу на «Моих откликах»
+      if (el.dataset.inbox) (state.inboxSeg = el.dataset.inbox), set('inboxSeg', el.dataset.inbox);
       go(el.dataset.href);
     }),
   );
@@ -1196,18 +1200,6 @@ async function renderMy(_, alive) {
   bindHrefs(list);
 }
 
-// «Мои запросы»: пункт в профиле и плитка с числом запросов. Все свои запросы, открытые сверху
-async function renderMyRequests(_, alive) {
-  const { items } = await api('/api/requests?scope=mine');
-  if (!alive()) return;
-  $app.innerHTML = `<h1>Мои запросы</h1>${
-    items.length
-      ? `<div class="list-gap">${items.map((r) => requestCard(r, { showCustomer: false })).join('')}</div>`
-      : emptyState({ icon: 'pencil', color: 'var(--c-lime)', center: true, title: 'Запросов пока нет', text: 'Опиши задачу во вкладке «Запросы», и студенты откликнутся. Это бесплатно.', actions: ['<button class="btn small" data-href="request/new">Создать запрос</button>'] })
-  }`;
-  bindHrefs();
-}
-
 async function renderRequestForm([, editId] = [], alive = () => true) {
   const me = state.me;
   const d = { category: 'work', title: '', description: '', subject: '', work_type: '', university: '', deadline: '', budget: '' };
@@ -1327,6 +1319,10 @@ async function renderRequest([, id, writeTo], alive) {
       ${r.description ? `<div class="req-desc">${esc(r.description)}</div>` : ''}
       <div class="facts">${fact('Бюджет', r.budget ? `до&nbsp;${fmtNum(r.budget)}&nbsp;₽` : 'договорной')}${fact('Срок', r.deadline ? esc(fmtDeadline(r.deadline)) : 'без срока')}</div>
       <div class="foot">${[r.university || 'Любой вуз', 'опубликован ' + ago(r.created_at), r.updated_at ? 'изменён ' + ago(r.updated_at) : ''].filter(Boolean).map(esc).join(' · ')}</div>
+      ${data.is_owner ? `<div class="req-actions">
+        <button class="btn small soft" data-href="request/${r.id}/edit">${ICON.pencil}Редактировать</button>
+        ${r.status === 'open' ? '<button class="btn small outline" data-close-req>Закрыть запрос</button>' : '<button class="btn small soft" data-reopen>Открыть снова</button>'}
+      </div>` : ''}
     </div>`;
 
   if (data.is_owner) {
@@ -1349,11 +1345,7 @@ async function renderRequest([, id, writeTo], alive) {
         <b>${r.is_bumped ? 'Запрос в топе' : 'Нужно быстрее?'}</b>
         ${r.is_bumped ? `<div>${promoPlate(r.bump_stars, r.bumped_until, r.bump_rank)}</div>` : `<p class="sub" style="margin:6px 0 10px">Подними запрос в топ ленты, и его увидит больше исполнителей. Это аукцион: ставка от ${fmtNum(state.me.config.prices.bumpMinStars)} ⭐, чья ставка больше, тот и выше. Публикация остаётся бесплатной.</p>`}
         <button class="btn block ${r.is_bumped ? 'soft' : ''}" data-bump-req>${ICON.flame}${r.is_bumped ? 'Поднять ставку' : 'Поднять в топ'}</button>
-      </div>` : ''}
-      <div class="stack" style="margin-top:16px">
-        <button class="btn block soft" data-href="request/${r.id}/edit">Редактировать запрос</button>
-        ${r.status === 'open' ? `<button class="btn block outline" data-close-req>Закрыть запрос</button>` : `<button class="btn block soft" data-reopen>Открыть снова</button>`}
-      </div>`;
+      </div>` : ''}`;
     $app.querySelectorAll('[data-contact]').forEach((b) => b.addEventListener('click', () => contact(Number(b.dataset.contact), r.id)));
     $app.querySelector('[data-bump-req]')?.addEventListener('click', () => bidSheet('request_bump', { request_id: r.id }));
     if (state.justPublished === r.id) {
@@ -1426,7 +1418,7 @@ async function renderRequest([, id, writeTo], alive) {
     action = responseForm(null);
   }
   $app.innerHTML = `${info}
-    <div class="card tap" data-href="user/${c.id}" style="margin-top:10px"><div class="row">${avatar(c)}<div class="grow"><div class="title ellipsis">${esc(c.name)}</div><div class="sub">заказчик · ${ratingLine(c.rating, 'отзывов пока нет')}</div></div><span class="chev-r"></span></div></div>
+    <div class="card tap" data-href="user/${c.id}" style="margin-top:10px"><div class="row">${avatar(c)}<div class="grow"><div class="title ellipsis">${esc(c.name)}</div><div class="sub cust-line">заказчик · ${ratingLine(c.rating, 'отзывов пока нет')}${clBadge(c.level)}</div></div><span class="chev-r"></span></div></div>
     <div style="margin-top:12px">${action}</div>`;
   $app.querySelector('[data-contact]')?.addEventListener('click', () => contact(c.id, r.id));
   $app.querySelector('[data-edit-resp]')?.addEventListener('click', () => ((state.editResponse = r.id), router()));
@@ -1597,40 +1589,39 @@ async function renderExecutors(_, alive) {
   await load();
 }
 
-// Плитки с цифрами профиля: сетка два на два без подписей над рядами. Верхний ряд про человека как заказчика
-// (рейтинг и запросы), нижний появляется вместе с анкетой исполнителя (рейтинг и сколько человек написали).
-// Чья цифра, видно по подписи на плитке рейтинга. В своём профиле под числом видно, что пришло нового
+// Плитки с цифрами профиля: по ряду из двух плиток на роль. Ряд заказчика: рейтинг и запросы (в своём профиле под
+// числом «+2 отклика», если пришли новые отклики). Ряд исполнителя: рейтинг и отклики, то есть сколько раз человек
+// сам откликнулся на чужие запросы. Чья цифра, видно по подписи на плитке рейтинга
 const reviewsWord = (n) => `${n} ${plural(n, 'отзыв', 'отзыва', 'отзывов')}`;
-// href: переход на другой экран, rev: прокрутка к отзывам этой стороны в анкете
-const tileAttrs = ({ href, rev } = {}) =>
-  `class="stat${href || rev ? ' tap' : ''}"${href ? ` data-href="${href}"` : ''}${rev ? ` data-rev="${rev}" role="button"` : ''}`;
+// href: переход на другой экран, rev: прокрутка к отзывам этой стороны в анкете,
+// inbox: «Отклики» откроются сразу на этой половине (incoming или responded)
+const tileAttrs = ({ href, rev, inbox } = {}) =>
+  `class="stat${href || rev ? ' tap' : ''}"${href ? ` data-href="${href}"` : ''}${inbox ? ` data-inbox="${inbox}"` : ''}${rev ? ` data-rev="${rev}" role="button"` : ''}`;
 const ratingTile = (r, label, opts) =>
   `<div ${tileAttrs(opts)}><div class="num${r.avg != null ? '' : ' none'}">${r.avg != null ? `${fmtRating(r.avg)}<small>★</small>` : '—'}</div><div class="lbl">${label}<span>${r.count ? reviewsWord(r.count) : 'нет отзывов'}</span></div></div>`;
 // Плитка-счётчик. fresh: что пришло нового («+2 отклика»), стоит акцентом вместо обычной второй строки
 const countTile = (n, word, sub, { fresh = '', ...opts } = {}) =>
   `<div ${tileAttrs(opts)}><div class="num${n ? '' : ' none'}">${fmtCount(n)}</div><div class="lbl">${word}<span${fresh ? ' class="fresh"' : ''}>${fresh || sub}</span></div></div>`;
 // own: свой профиль (плитки ведут на экраны, видно новое), иначе чужая анкета (рейтинги прокручивают к отзывам)
-const profileTiles = ({ ratings, stats, ex, uid, own = false }) => {
+const customerTiles = ({ ratings, stats, uid, own = false }) => {
   const nr = own ? stats.requests_new || 0 : 0;
-  const nc = own ? stats.contacts_new || 0 : 0;
-  const tiles = [
+  return [
     ratingTile(ratings.customer, 'заказчик', own ? { href: `user/${uid}/customer` } : { rev: 'customer' }),
     countTile(stats.requests, plural(stats.requests, 'запрос', 'запроса', 'запросов'), 'за всё время', {
-      ...(own ? { href: 'my-requests' } : {}),
+      ...(own ? { href: 'my', inbox: 'incoming' } : {}),
       fresh: nr ? `+${fmtCount(nr)} ${plural(nr, 'отклик', 'отклика', 'откликов')}` : '',
     }),
   ];
-  if (ex) {
-    tiles.push(
-      ratingTile(ratings.executor, 'исполнитель', own ? { href: `user/${uid}/executor` } : { rev: 'executor' }),
-      countTile(stats.contacts, plural(stats.contacts, 'написал', 'написали', 'написали'), 'в Telegram', {
-        ...(own ? { href: 'contacts' } : {}),
-        fresh: nc ? `+${fmtCount(nc)} ${plural(nc, 'новый', 'новых', 'новых')}` : '',
-      }),
-    );
-  }
-  return `<div class="stat-row">${tiles.join('')}</div>`;
 };
+const executorTiles = ({ ratings, stats, uid, own = false }) => {
+  const n = stats.responses || 0;
+  return [
+    ratingTile(ratings.executor, 'исполнитель', own ? { href: `user/${uid}/executor` } : { rev: 'executor' }),
+    countTile(n, plural(n, 'отклик', 'отклика', 'откликов'), 'за всё время', own ? { href: 'my', inbox: 'responded' } : {}),
+  ];
+};
+// Чужая анкета: оба ряда сразу, ряд исполнителя появляется вместе с анкетой
+const profileTiles = ({ ex, ...o }) => `<div class="stat-row">${[...customerTiles(o), ...(ex ? executorTiles(o) : [])].join('')}</div>`;
 // Метка нового в строке меню. Сколько всего, видно на плитках наверху профиля, тут не повторяем
 const menuNew = (fresh = 0) => (fresh ? `<span class="badge new">+${fmtCount(fresh)}</span>` : '');
 
@@ -1653,6 +1644,14 @@ const REVIEW_SIDE = {
 // Сколько отзывов видно сразу; остальные раскрываются кнопкой
 const REVIEWS_SHOWN = 3;
 
+// Отзыв в списке: автор, звёзды и дата, текст. Длинный свёрнут до пяти строк, «Читать полностью» раскрывает
+const reviewRow = (r) => {
+  const long = r.text.length > 260;
+  return `<div class="review"><div class="head">${avatar(r.author, 'xs')}<div class="grow"><div class="who ellipsis">${esc(r.author.name)}</div><div class="when">${stars(r.rating)} · ${fmtDate(r.created_at)}</div></div></div>${
+    r.text ? `<div class="txt${long ? ' clamp' : ''}">${esc(r.text)}</div>${long ? '<button class="rv-full" data-full>Читать полностью</button>' : ''}` : ''
+  }</div>`;
+};
+
 async function renderUser([, id, tab, side], alive) {
   let d = await api('/api/users/' + id);
   if (!alive()) return;
@@ -1669,12 +1668,6 @@ async function renderUser([, id, tab, side], alive) {
   };
   if (tab === 'review' && d.can_review) startDraft(rv.role);
 
-  const reviewRow = (r) => {
-    const long = r.text.length > 260;
-    return `<div class="review"><div class="head">${avatar(r.author, 'xs')}<div class="grow"><div class="who ellipsis">${esc(r.author.name)}</div><div class="when">${stars(r.rating)} · ${fmtDate(r.created_at)}</div></div></div>${
-      r.text ? `<div class="txt${long ? ' clamp' : ''}">${esc(r.text)}</div>${long ? '<button class="rv-full" data-full>Читать полностью</button>' : ''}` : ''
-    }</div>`;
-  };
   // Плашка «оцени и напиши отзыв»: приглашение, свой отзыв или поле, если человек уже ставит оценку
   const rateBox = (role) => {
     if (d.is_me) return '';
@@ -1840,28 +1833,194 @@ async function renderUser([, id, tab, side], alive) {
   if (tab) setTimeout(() => alive() && $app.querySelector('[data-reviews]')?.scrollIntoView({ block: 'start' }), 60);
 }
 
+// ---------- статус заказчика ----------
+// Лестница и условия на сервере (leagues.js → CUSTOMER_LEVELS), здесь только как её показать.
+// Запасной вариант, пока /api/me не ответил
+const CL_FALLBACK = [['newbie', 'Новичок', 0, 0, 0], ['reliable', 'Надёжный', 1, 1, 4], ['verified', 'Проверенный', 3, 3, 4.5]].map(([key, title, deals, reviews, avg]) => ({ key, title, deals, reviews, avg }));
+const clLevels = () => state.me?.customer_levels || CL_FALLBACK;
+// Родительный падеж: «До Надёжного»
+const CL_GEN = { newbie: 'Новичка', reliable: 'Надёжного', verified: 'Проверенного' };
+// Линейные значки статусов: росток, галочка, щит с галочкой
+const CL_ICONS = {
+  newbie: '<path d="M12 20v-7.5"/><path d="M12 13.5c-.3-3.8-2.6-6-6.5-6 0 3.8 2.5 6 6.5 6Z"/><path d="M12 11.5c.3-3.2 2.4-5 5.8-5 0 3.2-2.3 5-5.8 5Z"/>',
+  reliable: '<path d="m5.5 12.5 4.2 4.2 8.8-9.2"/>',
+  verified: '<path d="M12 3.5 19 6v5.5c0 4.5-3 7.6-7 9-4-1.4-7-4.5-7-9V6Z"/><path d="m8.8 12 2.3 2.3 4.3-4.6"/>',
+};
+const clIcon = (key) => `<svg class="lvl-ico" viewBox="0 0 24 24" aria-hidden="true">${CL_ICONS[key] || ''}</svg>`;
+// Наклейка статуса, как эмблема лиги: волнистая печать цвета статуса с чернильным контуром
+const SEAL = (() => {
+  const P = (a, r) => `${(32 + r * Math.cos(a)).toFixed(2)} ${(32 + r * Math.sin(a)).toFixed(2)}`;
+  const n = 14;
+  let d = `M${P(-Math.PI / 2, 22.5)}`;
+  for (let i = 0; i < n; i++) {
+    const a0 = -Math.PI / 2 + (2 * Math.PI * i) / n;
+    const a1 = a0 + (2 * Math.PI) / n;
+    d += `Q${P((a0 + a1) / 2, 28.2)} ${P(a1, 22.5)}`;
+  }
+  return d + 'Z';
+})();
+const CL_ART = {
+  newbie: `<path d="M32 44.5V31.5" fill="none" ${INK}/><path d="M32 33.6c-.6-6.4-4.6-9.8-11-9.8 0 6.3 4.3 9.8 11 9.8Z" fill="#c9ea4a" ${INK}/><path d="M32 31c.6-5.6 4.4-8.6 10.2-8.6 0 5.6-4 8.6-10.2 8.6Z" fill="#c9ea4a" ${INK}/>`,
+  reliable: `<path d="m22.5 32.5 6.5 6.5 12.5-13.5" fill="none" stroke="#141413" stroke-width="4.6" stroke-linecap="round" stroke-linejoin="round"/>`,
+  verified: `<circle cx="32" cy="32" r="13.5" fill="#fff" ${INK}/><path d="m25.4 32.4 4.7 4.7 8.7-9.5" fill="none" stroke="#141413" stroke-width="3.8" stroke-linecap="round" stroke-linejoin="round"/>`,
+};
+const clEmblem = (key, cls = 'emblem') =>
+  `<svg class="${cls} cl-${key}" viewBox="0 0 64 64" aria-hidden="true"><circle cx="32" cy="32" r="31" fill="var(--lg-tint)"/><path d="${SEAL}" fill="var(--lg)" ${INK}/>${CL_ART[key] || ''}</svg>`;
+// Значок статуса рядом с именем заказчика: только у Надёжного и Проверенного
+const clBadge = (l) => (l && l.rank > 0 ? `<span class="badge cl-badge cl-${l.key}">${clIcon(l.key)}${esc(l.title)}</span>` : '');
+// Неразрывный пробел: число не отрывается от слова на узком экране
+const closedWord = (n) => `${n}\u00a0${plural(n, 'закрытый запрос', 'закрытых запроса', 'закрытых запросов')}`;
+
+// Сколько сделано до следующего статуса. Шаги: закрытые с исполнителем запросы и отзывы, средняя отдельным условием.
+// to: до какого статуса считать (по умолчанию до следующего)
+const clProgress = (cl, to = cl.next) => {
+  if (!to) return null;
+  const d = Math.min(cl.deals, to.deals);
+  const r = Math.min(cl.reviews, to.reviews);
+  return {
+    d, r, total: to.deals + to.reviews, done: d + r, dLeft: to.deals - d, rLeft: to.reviews - r,
+    // средняя ниже порога: видно, только когда отзывы уже есть
+    avgLow: to.avg > 0 && cl.reviews > 0 && (cl.avg ?? 0) < to.avg,
+  };
+};
+// Что осталось и как это получить, одной-двумя фразами
+const clHint = (cl, p, to = cl.next) => {
+  const left = [p.dLeft ? closedWord(p.dLeft) : '', p.rLeft ? `${p.rLeft}\u00a0${plural(p.rLeft, 'отзыв', 'отзыва', 'отзывов')}` : ''].filter(Boolean).join(' и ');
+  const how = p.dLeft
+    ? 'Закрой запрос и выбери, кто помог: вы сможете оценить друг друга.'
+    : p.rLeft
+      ? 'Отзыв оставляет исполнитель, с которым вы связались через приложение.'
+      : '';
+  const avg = p.avgLow ? `Средняя оценка нужна от ${fmtRating(to.avg)}★, сейчас ${fmtRating(cl.avg)}★.` : '';
+  return [left ? `Осталось: ${left}.` : '', avg, how].filter(Boolean).join(' ');
+};
+const clSub = (cl) =>
+  !cl.next
+    ? 'исполнители видят значок у твоих запросов'
+    : cl.deals || cl.reviews
+      ? `${closedWord(cl.deals)} · ${cl.reviews}\u00a0${plural(cl.reviews, 'отзыв', 'отзыва', 'отзывов')}`
+      : 'растёт с закрытыми запросами и отзывами';
+
+const clHowLabel = (cl) => (cl.next ? 'Как получить статус' : 'Как работает статус');
+
+// Вариант А: как карточка лиги. Наклейка, название статуса, путь из трёх ступеней и цель с полосой
+const clCardA = (cl) => {
+  const list = clLevels();
+  const idx = cl.rank;
+  const p = clProgress(cl);
+  const nodes = list.map((x, i) => `<span class="node ${i < idx ? 'done' : i === idx ? 'cur' : ''} cl-${x.key}" title="${esc(x.title)}">${clIcon(x.key)}</span>`).join('');
+  const labels = list.map((x, i) => `<span class="${i === idx ? 'cur' : ''}">${esc(x.title)}</span>`).join('');
+  const next = p
+    ? `<div class="lc-next"><div class="head"><span>До <b>${CL_GEN[cl.next.key]}</b></span><span class="pts"><b>${p.done}</b> / ${p.total}</span></div>
+        <div class="lc-bar"><i style="width:${(p.done / p.total) * 100}%"></i></div><div class="hint">${clHint(cl, p)}</div></div>`
+    : `<div class="lc-next"><div class="head"><b>Ты Проверенный заказчик</b></div><div class="hint" style="margin-top:6px">Статус держится, пока средняя оценка от ${fmtRating(list.at(-1).avg)}★.</div></div>`;
+  return `<section class="card league-card cl-card cl-${cl.key}">
+    <div class="lc-top"><span class="lbl">Статус заказчика</span></div>
+    <div class="lc-hero">${clEmblem(cl.key)}
+      <div class="grow"><div class="lc-title" style="--w:${(cl.title.length * 0.75).toFixed(2)}">${esc(cl.title)}</div><div class="lc-sub">${clSub(cl)}</div></div>
+    </div>
+    <div class="lc-path cl-path"><div class="track"><i style="width:${(idx / (list.length - 1)) * 100}%"></i></div><div class="nodes">${nodes}</div><div class="labels">${labels}</div></div>
+    ${next}
+    <button class="lc-how chev-r" data-cl-how>${clHowLabel(cl)}</button>
+  </section>`;
+};
+
+// Вариант Б: яркая наклейка-афиша, как «Пригласи друзей». Цель крупно, толстая полоса и условия плашками
+const clCardB = (cl) => {
+  const top = clLevels().at(-1);
+  const got = cl.key === top.key;
+  const p = clProgress(cl, top);
+  const chip = (ok, text) => `<span class="${ok ? 'on' : ''}">${ok ? ICON.check : '<i></i>'}${text}</span>`;
+  const chips = got
+    ? chip(true, `${closedWord(cl.deals)}`) + chip(true, `${cl.reviews} ${plural(cl.reviews, 'отзыв', 'отзыва', 'отзывов')} · ${fmtRating(cl.avg)}★`)
+    : chip(!p.dLeft, `${p.d} из ${top.deals} запросов закрыто`) + chip(!p.rLeft && !p.avgLow, `${p.r} из ${top.reviews} отзывов от ${fmtRating(top.avg)}★`);
+  return `<section class="cl-poster cl-${top.key}">
+    ${clEmblem(top.key, 'cl-poster-seal')}
+    <div class="cl-poster-k">${got ? 'Твой статус' : `Сейчас: ${esc(cl.title)}`}</div>
+    <div class="cl-poster-title">${got ? 'Проверенный заказчик' : 'Стань проверенным'}</div>
+    <div class="cl-poster-text">${got ? 'Исполнители видят значок у твоих запросов и откликаются охотнее.' : 'Исполнители увидят значок у твоих запросов и будут откликаться охотнее.'}</div>
+    <div class="cl-meter"><i style="width:${got ? 100 : (p.done / p.total) * 100}%"></i></div>
+    <div class="cl-meter-cap"><span>${got ? 'Готово' : `${p.done} из ${p.total}`}</span>${got ? '' : `<span>${cl.next.key === top.key ? '' : `следующий шаг: ${esc(cl.next.title)}`}</span>`}</div>
+    <div class="cl-chips">${chips}</div>
+    <button class="btn small" data-cl-how>${clHowLabel(cl)}${ICON.arrow}</button>
+  </section>`;
+};
+
+// Вариант В: спокойный чек-лист. Статус сейчас и следующий, полоса из шагов и условия с галочками
+const clCardC = (cl) => {
+  const p = clProgress(cl);
+  const n = cl.next;
+  const row = (ok, text, val) => `<div class="cl-check${ok ? ' ok' : ''}"><span class="mark">${ok ? ICON.check : ''}</span><span class="grow">${text}</span><b>${val}</b></div>`;
+  const checks = n
+    ? row(!p.dLeft, 'Закрытые запросы с исполнителем', `${p.d} / ${n.deals}`) +
+      row(!p.rLeft, 'Отзывы исполнителей', `${p.r} / ${n.reviews}`) +
+      row(cl.reviews > 0 && !p.avgLow, `Средняя оценка от ${fmtRating(n.avg)}★`, cl.avg != null ? `${fmtRating(cl.avg)}★` : '—')
+    : row(true, 'Закрытые запросы с исполнителем', cl.deals) + row(true, 'Отзывы исполнителей', cl.reviews) + row(true, 'Средняя оценка', `${fmtRating(cl.avg)}★`);
+  const segs = n ? Array.from({ length: p.total }, (_, i) => `<i class="${i < p.done ? 'on' : ''}"></i>`).join('') : '<i class="on"></i>';
+  return `<section class="card cl-list cl-${cl.key}">
+    <div class="cl-head">${clEmblem(cl.key, 'cl-mini')}
+      <div class="grow"><div class="cl-k">Статус заказчика</div>
+        <div class="cl-v">${esc(cl.title)}${n ? `<span class="cl-to">${ICON.arrow}${esc(n.title)}</span>` : ''}</div></div>
+    </div>
+    <div class="cl-segs cl-${n ? n.key : cl.key}">${segs}</div>
+    <div class="cl-checks">${checks}</div>
+    ${n ? '' : '<p class="cl-note">Исполнители видят значок у твоих запросов.</p>'}
+    <button class="lc-how chev-r" data-cl-how>${clHowLabel(cl)}</button>
+  </section>`;
+};
+// Вариант оформления для макетов: ?cv=a|b|c. Останется один, когда выберем
+const CL_VARIANT = (new URLSearchParams(location.search).get('cv') || localStorage.getItem('cv') || 'a').toLowerCase();
+const clCard = (cl) => ({ b: clCardB, c: clCardC })[CL_VARIANT]?.(cl) ?? clCardA(cl);
+
+// Шторка «Как получить статус»: ступени, условия, что считается
+function customerLevelSheet(currentKey) {
+  const list = clLevels();
+  const cond = (x) =>
+    x.deals
+      ? `${closedWord(x.deals)} и ${x.reviews} ${plural(x.reviews, 'отзыв', 'отзыва', 'отзывов')}, средняя от ${fmtRating(x.avg)}★`
+      : 'сразу после регистрации';
+  const rows = list
+    .map((x) => `<div class="info-row cl-${x.key} ${x.key === currentKey ? 'cur' : ''}">${clEmblem(x.key)}<div class="t">${esc(x.title)}<small>${x.key === currentKey ? 'ты здесь · ' : ''}${cond(x)}</small></div></div>`)
+    .join('');
+  openSheet(
+    'Статус заказчика',
+    `<p class="how-intro">Статус показывает исполнителям, что с тобой спокойно работать. Надёжных и проверенных заказчиков видно по значку у запроса.</p>
+     <div class="opt-head">Статусы</div>
+     <div class="info-list">${rows}</div>
+     <div class="opt-head">Что считается</div>
+     <div class="info-list">
+       <div class="info-row"><span class="info-ic">${ICON.check}</span><div class="t">Закрытый запрос<small>ты закрыл запрос и выбрал, кто помог. После этого вы можете оценить друг друга</small></div></div>
+       <div class="info-row"><span class="info-ic">${ICON.star}</span><div class="t">Отзыв исполнителя<small>его оставляет тот, с кем вы связались через приложение</small></div></div>
+       <div class="info-row"><span class="info-ic">${ICON.reset}</span><div class="t">Без сезонов<small>статус не сгорает, но опустится, если средняя оценка станет ниже порога</small></div></div>
+     </div>`,
+  );
+}
+
+// Последние отзывы о себе под вкладкой своей роли. Все отзывы открываются в анкете, как её видят другие
+const myReviewsBlock = (me, role) => {
+  const r = me.ratings[role];
+  const list = me.reviews?.[role] || [];
+  const title = role === 'executor' ? 'Отзывы об исполнителе' : 'Отзывы о заказчике';
+  const sum = r.count
+    ? `<div class="rv-num">${fmtRating(r.avg)}</div><div><div class="stars">${'★'.repeat(Math.round(r.avg))}<span>${'★'.repeat(5 - Math.round(r.avg))}</span></div><div class="rv-cnt">${reviewsWord(r.count)}</div></div>`
+    : `<div><div class="rv-none">Отзывов пока нет</div><div class="rv-cnt">${role === 'executor' ? 'их оставляют заказчики, которым ты помог' : 'их оставляют исполнители, с которыми ты связался'}</div></div>`;
+  return `<h2>${title}${r.count ? `<span class="n">${r.count}</span>` : ''}</h2>
+    <div class="card rv-card"><div class="rv-sum">${sum}</div>
+      ${list.length ? `<div class="rv-list">${list.map(reviewRow).join('')}</div>` : ''}
+      ${r.count > list.length ? `<button class="lc-how chev-r" data-href="user/${me.user.id}/${role}">Все отзывы</button>` : ''}
+    </div>`;
+};
+
+// Свой профиль делится на две роли переключателем «Исполнитель / Заказчик», как «Отклики». Шапка и «Пригласи друзей»
+// над переключателем, меню «Ещё» под вкладкой: они общие. Переключатель закрепляется наверху, когда до него долистали.
+// Выбранная вкладка запоминается; пока человек не выбирал, открывается «Исполнитель», если есть анкета
 async function renderProfile(_, alive) {
   const me = await loadMe();
   if (!alive()) return;
   const u = me.user;
   const ex = me.executor;
   const p = me.config.prices;
-  const until = (ts) => fmtDateTime(ts);
-  let execBlock;
-  if (!ex) {
-    execBlock = `<div class="card"><b>Помогай и зарабатывай</b><p class="sub" style="margin:6px 0 12px">Заполни анкету исполнителя: студенты твоего вуза будут писать тебе напрямую в Telegram по предметам, в которых ты разбираешься. Анкета бесплатная, комиссии нет.</p><button class="btn block" data-href="executor/edit">Заполнить анкету</button></div>`;
-  } else {
-    execBlock = `<div class="card">
-      <div class="row between"><b>Анкета исполнителя</b>${ex.is_hidden ? '<span class="badge grey">Скрыта</span>' : '<span class="badge ok">В каталоге</span>'}</div>
-      ${!ex.is_hidden && ex.is_bumped ? promoPlate(ex.bump_stars, ex.bumped_until, ex.bump_rank) : `<div class="sub" style="margin:6px 0 10px">${ex.is_hidden ? 'Анкета скрыта: её нет в каталоге, и новые запросы не приходят. Откликаться на запросы можно.' : `Анкета видна заказчикам бесплатно. Подними её в топ, чтобы показываться выше. Это аукцион: ставка от ${fmtNum(p.bumpMinStars)} ⭐, чья ставка больше, тот и выше.`}</div>`}
-      <div class="chips" style="margin-bottom:12px">${ex.subjects.map((s) => `<span class="chip">${esc(s)}</span>`).join('')}</div>
-      <label class="switch notify-row${ex.is_hidden ? ' off' : ''}"><span class="grow"><b>Присылать новые запросы</b><span class="sub">${ex.is_hidden ? 'на паузе, пока анкета скрыта' : `по этим предметам${unisOf(ex).length ? ` в ${esc(unisText(ex))}` : ''}`}</span></span><input type="checkbox" data-notify ${ex.notify_new ? 'checked' : ''} ${ex.is_hidden ? 'disabled' : ''} /></label>
-      <div class="stack">
-        ${ex.is_hidden ? '' : `<button class="btn block ${ex.is_bumped ? 'soft' : ''}" data-buy="bump">${ICON.flame}${ex.is_bumped ? 'Поднять ставку' : 'Поднять в топ'}</button>`}
-        <button class="btn block outline" data-href="executor/edit">Редактировать анкету</button>
-        <button class="btn block ${ex.is_hidden ? '' : 'soft'}" data-hide="${ex.is_hidden ? '0' : '1'}">${ex.is_hidden ? 'Вернуть в каталог' : 'Скрыть из каталога'}</button>
-      </div></div>`;
-  }
+  let seg = state.profileSeg || (ex ? 'executor' : 'customer');
   const aff = me.affiliate;
   // Вход в партнёрку: рекламная плашка в духе афиши с приветствия, чтобы на неё хотелось нажать.
   // Что ссылка уже принесла, стоит меткой рядом с кнопкой; подробности на самом экране партнёрки
@@ -1883,12 +2042,45 @@ async function renderProfile(_, alive) {
     <div class="profile-head">${leagueAvatar(u, me.league)}<div class="name" style="--w:${nameW(u.name)}">${esc(u.name)}</div><div class="sub meta">${[u.username ? '@' + esc(u.username) : '', uniHead(me.executor) ? esc(uniHead(me.executor)) : ''].filter(Boolean).join(' · ')}</div></div>
     ${!u.can_open_chat ? '<div class="warn" style="margin:10px 0">У тебя скрыт профиль в настройках приватности Telegram и нет юзернейма, поэтому открыть чат с тобой нельзя. Когда кто-то захочет связаться, бот пришлёт тебе кнопку «Написать».</div>' : ''}
     ${affBlock ? `<div style="margin-top:14px">${affBlock}</div>` : ''}
-    <div style="margin:${affBlock ? 10 : 16}px 0 10px">${profileTiles({ ratings: me.ratings, stats: me.stats, ex, uid: u.id, own: true })}</div>
-    ${me.league ? `<div style="margin-bottom:10px">${leagueCard(me.league)}</div>` : ''}
-    ${execBlock}
-    <h2>Ещё</h2>
+    <div class="pf-anchor" data-pf-anchor></div>
+    <div class="pf-switch" data-pf-switch><div class="seg">
+      <button data-pf="executor">Исполнитель</button>
+      <button data-pf="customer">Заказчик</button>
+    </div></div>
+    <div class="pf-body" data-pf-body></div>`;
+  bindHrefs();
+  const body = $app.querySelector('[data-pf-body]');
+
+  // Вкладка «Исполнитель»: рейтинг и отклики, лига, анкета с продвижением, последние отзывы
+  const executorTab = () => {
+    if (!ex)
+      return `<div class="card"><b>Помогай и зарабатывай</b><p class="sub" style="margin:6px 0 12px">Заполни анкету исполнителя: студенты твоего вуза будут писать тебе напрямую в Telegram по предметам, в которых ты разбираешься. Анкета бесплатная, комиссии нет.</p><button class="btn block" data-href="executor/edit">Заполнить анкету</button></div>`;
+    const card = `<div class="card">
+      <div class="row between"><b>Анкета исполнителя</b>${ex.is_hidden ? '<span class="badge grey">Скрыта</span>' : '<span class="badge ok">В каталоге</span>'}</div>
+      ${!ex.is_hidden && ex.is_bumped ? promoPlate(ex.bump_stars, ex.bumped_until, ex.bump_rank) : `<div class="sub" style="margin:6px 0 10px">${ex.is_hidden ? 'Анкета скрыта: её нет в каталоге, и новые запросы не приходят. Откликаться на запросы можно.' : `Анкета видна заказчикам бесплатно. Подними её в топ, чтобы показываться выше. Это аукцион: ставка от ${fmtNum(p.bumpMinStars)} ⭐, чья ставка больше, тот и выше.`}</div>`}
+      <div class="chips" style="margin-bottom:12px">${ex.subjects.map((s) => `<span class="chip">${esc(s)}</span>`).join('')}</div>
+      <label class="switch notify-row${ex.is_hidden ? ' off' : ''}"><span class="grow"><b>Присылать новые запросы</b><span class="sub">${ex.is_hidden ? 'на паузе, пока анкета скрыта' : `по этим предметам${unisOf(ex).length ? ` в ${esc(unisText(ex))}` : ''}`}</span></span><input type="checkbox" data-notify ${ex.notify_new ? 'checked' : ''} ${ex.is_hidden ? 'disabled' : ''} /></label>
+      <div class="stack">
+        ${ex.is_hidden ? '' : `<button class="btn block ${ex.is_bumped ? 'soft' : ''}" data-buy="bump">${ICON.flame}${ex.is_bumped ? 'Поднять ставку' : 'Поднять в топ'}</button>`}
+        <button class="btn block outline" data-href="executor/edit">Редактировать анкету</button>
+        <button class="btn block ${ex.is_hidden ? '' : 'soft'}" data-hide="${ex.is_hidden ? '0' : '1'}">${ex.is_hidden ? 'Вернуть в каталог' : 'Скрыть из каталога'}</button>
+      </div></div>`;
+    return `<div class="stat-row">${executorTiles({ ratings: me.ratings, stats: me.stats, uid: u.id, own: true }).join('')}</div>
+      ${me.league ? `<div style="margin-top:10px">${leagueCard(me.league)}</div>` : ''}
+      <div style="margin-top:10px">${card}</div>
+      ${myReviewsBlock(me, 'executor')}`;
+  };
+
+  // Вкладка «Заказчик»: рейтинг и число запросов, статус заказчика, последние отзывы. Самих запросов здесь нет:
+  // они все во вкладке «Отклики», в «Мне откликнулись», туда ведёт плитка с их числом
+  const customerTab = () => `
+    <div class="stat-row">${customerTiles({ ratings: me.ratings, stats: me.stats, uid: u.id, own: true }).join('')}</div>
+    ${me.customer_level ? `<div style="margin-top:10px">${clCard(me.customer_level)}</div>` : ''}
+    ${myReviewsBlock(me, 'customer')}`;
+
+  // Общее меню под вкладкой
+  const menu = `<h2>Ещё</h2>
     <div class="menu">
-      <button class="chev" data-href="my-requests"><span class="grow">Мои запросы</span>${menuNew(me.stats.requests_new)}</button>
       ${ex || me.stats.inbox ? `<button class="chev" data-href="contacts"><span class="grow">Кто мне написал</span>${menuNew(me.stats.inbox_new)}</button>` : ''}
       <button class="chev" data-href="favorites">Избранное</button>
       <button class="chev" data-href="user/${u.id}">Как меня видят другие</button>
@@ -1899,36 +2091,74 @@ async function renderProfile(_, alive) {
       <button class="chev" data-href="rules">Правила</button>
     </div>
     <p class="sub" style="text-align:center;margin-top:16px">Comn Course · студенты для студентов</p>`;
-  $app.querySelectorAll('[data-buy]').forEach((b) => b.addEventListener('click', () => bidSheet(b.dataset.buy)));
-  $app.querySelector('[data-support]').addEventListener('click', () => supportSheet());
-  bindLaunch($app);
-  $app.querySelector('[data-notify]')?.addEventListener('change', async (e) => {
-    const on = e.target.checked;
-    haptic(on ? 'medium' : 'soft');
-    try {
-      await api('/api/executor/notify', { method: 'PUT', body: { on } });
-      toast(on ? 'Бот пришлёт новые запросы по твоим предметам' : 'Новые запросы больше не придут');
-      loadMe(true);
-    } catch (err) {
-      e.target.checked = !on;
-      toast(err.message);
-    }
+
+  const paint = () => {
+    for (const b of $app.querySelectorAll('[data-pf]')) b.classList.toggle('on', b.dataset.pf === seg);
+    body.innerHTML = (seg === 'executor' ? executorTab() : customerTab()) + menu;
+    bindHrefs(body);
+    bindLaunch(body);
+    body.querySelectorAll('[data-buy]').forEach((b) => b.addEventListener('click', () => bidSheet(b.dataset.buy)));
+    body.querySelector('[data-support]').addEventListener('click', () => supportSheet());
+    body.querySelectorAll('[data-cl-how]').forEach((b) => b.addEventListener('click', () => (haptic('soft'), customerLevelSheet(me.customer_level?.key))));
+    body.querySelector('[data-notify]')?.addEventListener('change', async (e) => {
+      const on = e.target.checked;
+      haptic(on ? 'medium' : 'soft');
+      try {
+        await api('/api/executor/notify', { method: 'PUT', body: { on } });
+        toast(on ? 'Бот пришлёт новые запросы по твоим предметам' : 'Новые запросы больше не придут');
+        loadMe(true);
+      } catch (err) {
+        e.target.checked = !on;
+        toast(err.message);
+      }
+    });
+    body.querySelector('[data-hide]')?.addEventListener('click', async (e) => {
+      const btn = e.currentTarget;
+      const hidden = btn.dataset.hide === '1';
+      btn.disabled = true;
+      try {
+        await api('/api/executor/visibility', { method: 'PUT', body: { hidden } });
+        toast(hidden ? 'Анкета скрыта из каталога' : 'Анкета снова в каталоге');
+        router();
+      } catch (err) {
+        btn.disabled = false;
+        toast(err.message);
+      }
+    });
+  };
+  body.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-full]');
+    if (!b) return;
+    b.previousElementSibling.classList.remove('clamp');
+    b.remove();
   });
-  $app.querySelector('[data-hide]')?.addEventListener('click', async (e) => {
-    const btn = e.currentTarget;
-    const hidden = btn.dataset.hide === '1';
-    btn.disabled = true;
-    try {
-      await api('/api/executor/visibility', { method: 'PUT', body: { hidden } });
-      toast(hidden ? 'Анкета скрыта из каталога' : 'Анкета снова в каталоге');
-      router();
-    } catch (err) {
-      btn.disabled = false;
-      toast(err.message);
-    }
-  });
-  bindHrefs();
+  paint();
+  $app.querySelectorAll('[data-pf]').forEach((b) =>
+    b.addEventListener('click', () => {
+      if (b.dataset.pf === seg) return;
+      haptic('soft');
+      const anchor = $app.querySelector('[data-pf-anchor]');
+      const sw = $app.querySelector('[data-pf-switch]');
+      const stuck = sw.classList.contains('stuck');
+      seg = state.profileSeg = b.dataset.pf;
+      set('profileSeg', seg);
+      paint();
+      // Переключатель закреплён наверху: другая вкладка открывается с начала, а переключатель остаётся на месте
+      if (stuck) window.scrollTo(0, anchor.getBoundingClientRect().bottom + window.scrollY - parseFloat(getComputedStyle(sw).top));
+      pfStuck();
+    }),
+  );
+  pfStuck();
 }
+// Закреплённый переключатель профиля: когда он доходит до верха, над ним появляется фон, как у шапки «Откликов»,
+// иначе под системной панелью Telegram просвечивала бы шапка профиля
+function pfStuck() {
+  const anchor = $app.querySelector('[data-pf-anchor]');
+  const sw = anchor?.nextElementSibling;
+  if (!sw) return;
+  sw.classList.toggle('stuck', anchor.getBoundingClientRect().bottom <= parseFloat(getComputedStyle(sw).top) + 0.5);
+}
+addEventListener('scroll', pfStuck, { passive: true });
 
 function renderExecutorForm() {
   const me = state.me;

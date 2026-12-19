@@ -544,7 +544,7 @@ test('лиги: обращения и отзывы к человеку как к
 
     let r = await petya('GET', '/api/me');
     assert.equal(r.data.league.points, 0, 'очки лиги только за то, что связано с исполнителем');
-    assert.equal(r.data.stats.contacts, 0, 'плитка «написали» только про обращения к исполнителю');
+    assert.equal(r.data.stats.responses, 0, 'плитка исполнителя считает его отклики, обращения к нему не в счёт');
     assert.equal(r.data.ratings.executor.count, 0);
     assert.equal(r.data.ratings.customer.count, 2);
     r = await vasya('GET', '/api/executors');
@@ -557,7 +557,7 @@ test('лиги: обращения и отзывы к человеку как к
     await vasya('POST', '/api/reviews', { target_id: 20, role: 'executor', rating: 5 });
     r = await petya('GET', '/api/me');
     assert.equal(r.data.league.points, 5, 'очки только за отзыв, нажатие «Написать» не в счёт');
-    assert.equal(r.data.stats.contacts, 1);
+    assert.equal(r.data.stats.responses, 0);
     assert.equal(r.data.ratings.executor.count, 1);
   } finally {
     server.close();
@@ -758,8 +758,8 @@ test('история «Написать»: кто нажал, по какому 
     db.prepare('UPDATE users SET is_banned = 1 WHERE id = 43').run();
 
     let stats = (await author('GET', '/api/me')).data.stats;
-    // Плитка «написали» в анкете: только обращения к исполнителю. «Кто мне написал»: все
-    assert.deepEqual([stats.contacts, stats.contacts_new, stats.inbox, stats.inbox_new], [1, 1, 2, 2], 'заблокированный не считается');
+    // «Кто мне написал»: все обращения, и как к исполнителю, и по запросу
+    assert.deepEqual([stats.inbox, stats.inbox_new], [2, 2], 'заблокированный не считается');
     const { items, people } = (await author('GET', '/api/contacts')).data;
     assert.equal(people, 2);
     assert.deepEqual(items.map((i) => [i.user.id, i.user.name, i.role, i.request?.title ?? null, i.is_new]), [
@@ -771,9 +771,9 @@ test('история «Написать»: кто нажал, по какому 
 
     // Открыл раздел: новых больше нет, а всего столько же
     stats = (await author('GET', '/api/me')).data.stats;
-    assert.deepEqual([stats.contacts, stats.contacts_new, stats.inbox, stats.inbox_new], [1, 0, 2, 0]);
-    // Чужие видят только число «написали», без новых
-    assert.deepEqual((await kate('GET', '/api/users/40')).data.stats, { contacts: 1, requests: 1 });
+    assert.deepEqual([stats.inbox, stats.inbox_new], [2, 0]);
+    // Чужие видят число откликов и запросов, без новых и без того, кто написал
+    assert.deepEqual((await kate('GET', '/api/users/40')).data.stats, { responses: 0, requests: 1 });
     assert.ok((await author('GET', '/api/contacts')).data.items.every((i) => !i.is_new));
     // Чужую историю не видно: у Кати своя, пустая
     assert.equal((await kate('GET', '/api/contacts')).data.items.length, 0);
@@ -1861,6 +1861,89 @@ test('отметки интерфейса на аккаунте: онборди�
     // Обнулённый аккаунт начинает с чистого листа
     db.prepare('DELETE FROM users WHERE id = 10').run();
     assert.deepEqual((await masha('GET', '/api/me')).data.flags, {});
+  } finally {
+    server.close();
+  }
+});
+
+test('статус заказчика: лестница, средняя с одним знаком, без сделок и отзывов не растёт', async () => {
+  const { customerLevel, CUSTOMER_LEVELS } = await import('../src/leagues.js');
+  assert.deepEqual(CUSTOMER_LEVELS.map((l) => l.key), ['newbie', 'reliable', 'verified']);
+  const key = (o) => customerLevel(o).key;
+  assert.equal(key({}), 'newbie');
+  assert.equal(key({ deals: 5, reviews: 0 }), 'newbie', 'без отзывов статус не растёт');
+  assert.equal(key({ deals: 0, reviews: 4, avg: 5 }), 'newbie', 'без закрытых запросов тоже');
+  assert.equal(key({ deals: 1, reviews: 1, avg: 4 }), 'reliable');
+  assert.equal(key({ deals: 1, reviews: 1, avg: 3.9 }), 'newbie');
+  assert.equal(key({ deals: 3, reviews: 3, avg: 4.46 }), 'verified', '4,46 показывается как 4,5 и проходит');
+  assert.equal(key({ deals: 3, reviews: 3, avg: 4.44 }), 'reliable');
+  assert.equal(key({ deals: 9, reviews: 9, avg: 3.5 }), 'newbie', 'упала средняя: статус опускается');
+  const l = customerLevel({ deals: 2, reviews: 2, avg: 5 });
+  assert.deepEqual([l.title, l.rank, l.avg, l.next], ['Надёжный', 1, 5, { key: 'verified', title: 'Проверенный', deals: 3, reviews: 3, avg: 4.5 }]);
+  assert.equal(customerLevel({ deals: 3, reviews: 3, avg: 5 }).next, null);
+});
+
+test('статус заказчика: сделки и отзывы исполнителей, заблокированные не в счёт, значок виден у запроса', async () => {
+  const { db, server, port } = await setup();
+  try {
+    const cust = client(port, { id: 60, first_name: 'Заказчик' });
+    const [e1, e2, e3, e4] = [61, 62, 63, 64].map((id) => client(port, { id, first_name: 'Исп' + id }));
+    for (const x of [e1, e2, e3, e4]) await x('PUT', '/api/executor', { university: 'МГУ', subjects: ['Физика'] });
+    const level = async () => (await cust('GET', '/api/me')).data.customer_level;
+    const newRequest = async (n) => {
+      const r = (await cust('POST', '/api/requests', { category: 'work', title: 'Задача ' + n, subject: 'Физика' })).data;
+      return r.id ?? r.request?.id;
+    };
+    // Сделка: исполнитель откликнулся, заказчик закрыл запрос и выбрал его, исполнитель оценил заказчика
+    const deal = async (x, id, rating) => {
+      const reqId = await newRequest(id);
+      await x('POST', `/api/requests/${reqId}/responses`, { message: 'Помогу' });
+      assert.equal((await cust('POST', `/api/requests/${reqId}/close`, { executor_id: id })).status, 200);
+      if (rating) assert.equal((await x('POST', '/api/reviews', { target_id: 60, role: 'customer', rating, text: 'Отзыв ' + id })).status, 200);
+    };
+
+    let me = (await cust('GET', '/api/me')).data;
+    assert.deepEqual([me.customer_level.key, me.customer_level.deals, me.customer_level.reviews, me.customer_level.avg], ['newbie', 0, 0, null]);
+    assert.deepEqual(me.customer_levels.map((l) => l.key), ['newbie', 'reliable', 'verified']);
+    assert.deepEqual(me.reviews, { executor: [], customer: [] });
+
+    await deal(e1, 61, 5);
+    let l = await level();
+    assert.deepEqual([l.key, l.deals, l.reviews, l.avg, l.next.key], ['reliable', 1, 1, 5, 'verified']);
+    assert.equal((await e1('GET', '/api/me')).data.stats.responses, 1, 'плитка исполнителя: сколько раз он откликнулся');
+
+    // Закрыл без выбранного исполнителя: это не сделка
+    const lone = await newRequest('без исполнителя');
+    await cust('POST', `/api/requests/${lone}/close`, {});
+    // Отзыв без сделки считается, сделка без отзыва тоже
+    const open = await newRequest('открытый');
+    await e2('POST', `/api/requests/${open}/responses`, { message: 'И я помогу' });
+    await e2('POST', '/api/reviews', { target_id: 60, role: 'customer', rating: 5 });
+    await deal(e3, 63, 4);
+    l = await level();
+    assert.deepEqual([l.key, l.deals, l.reviews, l.avg], ['reliable', 2, 3, 4.7]);
+
+    // Третья сделка, но оценка 1: средняя 3,8 ниже порога Надёжного, статус опускается до Новичка
+    await deal(e4, 64, 1);
+    l = await level();
+    assert.deepEqual([l.key, l.deals, l.reviews, l.avg], ['newbie', 3, 4, 3.8]);
+    // Исполнитель передумал и поставил 5: средняя 4,8, все условия Проверенного выполнены
+    await e4('POST', '/api/reviews', { target_id: 60, role: 'customer', rating: 5 });
+    l = await level();
+    assert.deepEqual([l.key, l.deals, l.reviews, l.avg, l.next], ['verified', 3, 4, 4.8, null]);
+
+    // Заблокированный исполнитель: ни его сделка, ни его отзыв не считаются
+    db.prepare('UPDATE users SET is_banned = 1 WHERE id = 64').run();
+    l = await level();
+    assert.deepEqual([l.key, l.deals, l.reviews], ['reliable', 2, 3]);
+    me = (await cust('GET', '/api/me')).data;
+    assert.equal(me.reviews.customer.length, 3, 'последние три отзыва');
+    assert.ok(me.reviews.customer.every((r) => r.author.id !== 64 && r.rating >= 1 && 'text' in r && r.created_at > 0));
+
+    // Статус виден в чужом профиле и исполнителю на экране запроса, рядом с заказчиком
+    assert.equal((await e2('GET', '/api/users/60')).data.customer_level.key, 'reliable');
+    const view = (await e2('GET', `/api/requests/${open}`)).data;
+    assert.deepEqual([view.request.customer.level.key, view.request.customer.level.title], ['reliable', 'Надёжный']);
   } finally {
     server.close();
   }

@@ -4,7 +4,7 @@ import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { validateInitData, escapeHtml, displayName, mention, linkName, chatUrl } from './telegram.js';
 import { CATEGORIES, UNIVERSITIES, UNIVERSITY_GROUPS, SUBJECTS, SUBJECT_GROUPS, WORK_TYPES } from './catalog.js';
-import { POINTS, LEGEND, DIAMOND, LEGEND_TOP, LEAGUES, seasonAt, prevSeason, rankByPoints, leagueInfo } from './leagues.js';
+import { POINTS, LEGEND, DIAMOND, LEGEND_TOP, LEAGUES, seasonAt, prevSeason, rankByPoints, leagueInfo, CUSTOMER_LEVELS, customerLevel } from './leagues.js';
 import { AFF_PREFIX, isAffiliateParam, findAffiliateLinks, affiliateTerms, toNano, fromNano, fmtNum, plural, SHARE_TEXT } from './affiliate.js';
 import { rulesList } from './rules.js';
 import { createAdmin } from './admin.js';
@@ -241,29 +241,45 @@ export function createApp({ db, bot, config, log = console }) {
     const r = q('SELECT COUNT(*) AS count, AVG(rating) AS avg FROM reviews WHERE target_id = ? AND role = ?').get(userId, role);
     return { count: r.count, avg: r.count ? Math.round(r.avg * 10) / 10 : null };
   };
-  // Сколько человек нажали «Написать» этому человеку. role 'executor': только как исполнителю (плитка «написали»
-  // в анкете), без role: все обращения, как в разделе «Кто мне написал». Заблокированные не считаются.
+  // Сколько человек нажали «Написать» этому человеку (раздел «Кто мне написал»). Заблокированные не считаются.
   // since: только нажатия новее этого contacts.id (то, что человек ещё не видел)
-  const contactsCount = (userId, { role = null, since = 0 } = {}) =>
+  const contactsCount = (userId, { since = 0 } = {}) =>
     q(`SELECT COUNT(DISTINCT c.from_user) AS c FROM contacts c JOIN users a ON a.id = c.from_user
-       WHERE c.to_user = ? AND a.is_banned = 0 AND c.id > ? ${role ? 'AND c.role = ?' : ''}`).get(userId, since, ...(role ? [role] : [])).c;
+       WHERE c.to_user = ? AND a.is_banned = 0 AND c.id > ?`).get(userId, since).c;
   const requestsCount = (userId) => q('SELECT COUNT(*) AS c FROM requests WHERE customer_id = ?').get(userId).c;
+  // Сколько раз человек откликнулся на чужие запросы как исполнитель. Отозванные отклики удалены, их тут нет
+  const responsesCount = (userId) => q('SELECT COUNT(*) AS c FROM responses WHERE executor_id = ?').get(userId).c;
   // Новые отклики на запросы человека: пришли после того, как он последний раз открывал этот запрос
   const responsesNew = (userId) => q(`SELECT COUNT(*) AS c FROM responses r JOIN requests rq ON rq.id = r.request_id
     JOIN users a ON a.id = r.executor_id WHERE rq.customer_id = ? AND r.id > rq.responses_seen_id AND a.is_banned = 0`).get(userId).c;
-  // Цифры профиля: «написали» и запросы, у своего профиля ещё и сколько из них новых
+  // Цифры профиля: отклики как исполнителя и запросы как заказчика, у своего профиля ещё и что пришло нового
   const statsOf = (u, own = false) => {
-    const out = { contacts: contactsCount(u.id, { role: 'executor' }), requests: requestsCount(u.id) };
+    const out = { responses: responsesCount(u.id), requests: requestsCount(u.id) };
     if (!own) return out;
     const seen = u.contacts_seen_id || 0;
     return {
       ...out,
-      contacts_new: contactsCount(u.id, { role: 'executor', since: seen }),
       inbox: contactsCount(u.id),
       inbox_new: contactsCount(u.id, { since: seen }),
       requests_new: responsesNew(u.id),
     };
   };
+  // Статус заказчика (см. leagues.js): сделки, то есть свои запросы, закрытые с выбранным исполнителем,
+  // и отзывы исполнителей о нём. Заблокированные не считаются ни там, ни там
+  const customerLevelOf = (userId) => {
+    const deals = q(`SELECT COUNT(*) AS c FROM requests rq JOIN users e ON e.id = rq.chosen_executor_id
+      WHERE rq.customer_id = ? AND rq.status = 'closed' AND e.is_banned = 0`).get(userId).c;
+    const r = q(`SELECT COUNT(*) AS n, AVG(r.rating) AS avg FROM reviews r JOIN users a ON a.id = r.author_id
+      WHERE r.target_id = ? AND r.role = 'customer' AND a.is_banned = 0`).get(userId);
+    return customerLevel({ deals, reviews: r.n, avg: r.n ? r.avg : null });
+  };
+  // Последние отзывы о человеке в одной из ролей: в своём профиле под каждой вкладкой
+  const recentReviews = (userId, role, limit = 3) =>
+    q(`SELECT r.rating, r.text, r.updated_at, u.id, u.first_name, u.last_name, u.username, u.photo_url
+       FROM reviews r JOIN users u ON u.id = r.author_id WHERE r.target_id = ? AND r.role = ? AND u.is_banned = 0
+       ORDER BY r.updated_at DESC LIMIT ?`)
+      .all(userId, role, limit)
+      .map((r) => ({ rating: r.rating, text: r.text, created_at: r.updated_at, author: publicUser(r) }));
 
   // ---------- лиги исполнителей (см. leagues.js) ----------
   // Очки всех исполнителей вуза за сезон одним запросом
@@ -578,6 +594,11 @@ export function createApp({ db, bot, config, log = console }) {
       ratings: { executor: ratingOf(user.id, 'executor'), customer: ratingOf(user.id, 'customer') },
       stats: statsOf(user, true),
       league: leagueOf(user.id, ex),
+      customer_level: customerLevelOf(user.id),
+      // Лестница статусов заказчика: шторка «Как получить статус» рисуется по ней
+      customer_levels: CUSTOMER_LEVELS,
+      // Последние отзывы о себе: в профиле под вкладками «Исполнитель» и «Заказчик»
+      reviews: { executor: ex ? recentReviews(user.id, 'executor') : [], customer: recentReviews(user.id, 'customer') },
       flags: flagsOf(user),
       // Лестница лиг и правила очков: экран «Как работают лиги» рисуется по ним
       leagues: { list: LEAGUES.map(({ key, title, points }) => ({ key, title, points })), top: LEGEND_TOP, points: POINTS },
@@ -689,6 +710,7 @@ export function createApp({ db, bot, config, log = console }) {
       executor: executorRow(ex),
       stats: statsOf(target),
       league: leagueOf(target.id, ex),
+      customer_level: customerLevelOf(target.id),
       ratings: { executor: ratingOf(target.id, 'executor'), customer: ratingOf(target.id, 'customer') },
       reviews: {
         executor: ex ? reviewsOf('executor') : [],
@@ -898,6 +920,8 @@ export function createApp({ db, bot, config, log = console }) {
       const mine = q('SELECT * FROM responses WHERE request_id = ? AND executor_id = ?').get(r.id, user.id);
       out.my_response = mine ? { ...responseView(mine, user), is_seen: mine.id <= r.responses_seen_id } : null;
       out.has_executor_profile = !!getExecutor(user.id);
+      // Статус заказчика рядом с его именем: исполнитель видит, что заказчик проверенный
+      out.request.customer.level = customerLevelOf(r.customer_id);
     }
     return out;
   });
