@@ -2152,7 +2152,13 @@ test('закрытая личка: анкету и запрос не опубл�
     assert.match(warn.text, /Настройки → Конфиденциальность → Пересылка сообщений → «Все»/);
     assert.equal(appUrl(warn), 'https://app.example/#privacy');
 
-    // Анкету не опубликовать: 409 с code chat_closed, анкеты нет. Запрос тоже. Второй раз бот не пишет
+    // Перед формой анкеты или запроса приложение спрашивает, откроется ли чат: закрытую личку сверяем с Telegram заново
+    stale(50, 10);
+    const c0 = asks(50);
+    assert.equal((await anya('GET', '/api/me/chat')).data.user.can_open_chat, false);
+    assert.equal(asks(50), c0 + 1);
+
+    // Анкету не опубликовать и в обход формы: 409 с code chat_closed, анкеты нет. Запрос тоже. Второй раз бот не пишет
     let r = await anya('PUT', '/api/executor', form);
     assert.deepEqual([r.status, r.data.code, r.data.user.can_open_chat], [409, 'chat_closed', false]);
     assert.match(r.data.error, /^Анкету не опубликовать, пока тебе не смогут написать/);
@@ -2168,6 +2174,10 @@ test('закрытая личка: анкету и запрос не опубл�
     assert.equal((await vera('POST', '/api/requests', req)).status, 200);
     await app.profilesIdle();
     assert.equal(warnsTo(51).length + warnsTo(52).length, 0);
+    // Открытую личку, сверенную недавно, перед формой Telegram не спрашиваем
+    const vAsks = asks(52);
+    assert.equal((await vera('GET', '/api/me/chat')).data.user.can_open_chat, true);
+    assert.equal(asks(52), vAsks);
 
     // Вера нажала «Написать» Ане: Ане «начни разговор» и под ним «Как открыть личку»
     await vera('POST', '/api/contact', { user_id: 50 });
@@ -2193,9 +2203,12 @@ test('закрытая личка: анкету и запрос не опубл�
     await app.profilesIdle();
     assert.deepEqual([asks(50) - a0, asks(52) - v0], [1, 0]);
 
-    // Аня задала юзернейм и сразу жмёт «Опубликовать»: закрытую личку перед публикацией сверяем заново, и анкета выходит
+    // Аня задала юзернейм: ни перезаходить, ни писать боту не нужно, следующая же проверка его видит
     chats[50] = { ...chats[50], username: 'anya_k' };
     stale(50, 10);
+    r = (await anya('GET', '/api/me/chat')).data.user;
+    assert.deepEqual([r.can_open_chat, r.username], [true, 'anya_k']);
+    // и анкета с запросом публикуются
     r = await anya('PUT', '/api/executor', form);
     assert.deepEqual([r.status, r.data.executor.subjects[0], r.data.user.can_open_chat], [200, 'Физика', true]);
     r = await anya('POST', '/api/requests', req);

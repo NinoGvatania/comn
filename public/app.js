@@ -619,33 +619,24 @@ async function contact(userId, requestId, as) {
 // ---------- закрытая личка ----------
 // Чат с человеком открывается по юзернейму или по ссылке на аккаунт (tg://user?id). Если юзернейма нет, а в приватности
 // Telegram закрыта ссылка на аккаунт (пункт «Пересылка сообщений»), «Написать» у других чат с ним не откроет:
-// сервер отдаёт user.can_open_chat = false. Опубликовать анкету или запрос тогда нельзя: сервер отвечает 409
-// с code 'chat_closed', и вместо публикации открывается инструкция (chatGate). Карточка в профиле и плашка в формах
-// предупреждают заранее. Мини-макеты экранов Telegram нарисованы вёрсткой, как в «Как получить ссылку»
+// сервер отдаёт user.can_open_chat = false. Анкету и запрос тогда не создать: перед формой приложение сверяется
+// с Telegram (openChatFirst) и вместо формы показывает шторку с инструкцией. Поменял настройки и вернулся: проверка
+// проходит сама, и открывается форма. Сервер вдобавок не пускает публикацию (409, code 'chat_closed', chatGate).
+// Мини-макеты экранов Telegram нарисованы вёрсткой, как в «Как получить ссылку»
 const CLOSED_WHY = 'Кнопка «Написать» у других не откроет чат с тобой: в Telegram у тебя нет юзернейма и закрыта ссылка на аккаунт.';
-// data-closed-ui: всё, что пропадает, когда личка открылась (onChatOpened)
-const closedCard = ({ title = 'Тебе не смогут написать', text, cls = '' }) => `<div class="closed-card ${cls}" data-closed-ui>
-    <div class="closed-ic">${ICON.lock}</div>
-    <div class="grow">
-      <div class="closed-title">${title}</div>
-      <div class="closed-text">${text}</div>
-      <button class="btn small" data-privacy>Как исправить${ICON.arrow}</button>
-    </div>
-  </div>`;
-// Плашка над формой анкеты или запроса: сразу видно, что опубликовать не выйдет. what: 'анкету' или 'запрос'
-const closedFormCard = (what) =>
-  state.me?.user?.can_open_chat === false ? closedCard({ title: 'Сначала открой личку', text: `Без этого ${what} не опубликовать. ${CLOSED_WHY}`, cls: 'in-form' }) : '';
 
-// gate: 'Анкету' или 'Запрос', когда публикация упёрлась в закрытую личку. onOpen: что сделать, когда личка открылась
-// (опубликовать снова). Без gate это просто инструкция: из профиля, плашки или сообщения бота
+// gate: 'Анкету' или 'Запрос', когда это шторка перед формой (before) или при публикации. onOpen: что сделать, когда
+// личка открылась (открыть форму, опубликовать). onDismiss: шторку закрыли, не исправив. Без gate это просто
+// инструкция: из «Кто нажал «Написать»», «Как меня видят другие» или сообщения бота
 let chatOpenHook = null;
-function privacySheet({ gate = '', onOpen = null } = {}) {
+function privacySheet({ gate = '', before = false, onOpen = null, onDismiss = null } = {}) {
   const mock = (body) => `<div class="tg-mock">${body}</div>`;
-  const check = gate ? 'Проверить и опубликовать' : 'Проверить';
+  const check = !gate ? 'Проверить' : before ? 'Проверить и продолжить' : 'Проверить и опубликовать';
+  const head = !gate ? 'Сейчас тебе не смогут написать' : `${gate} пока не ${before ? 'создать' : 'опубликовать'}`;
   chatOpenHook = onOpen;
   openSheet(
     gate ? 'Сначала открой личку' : 'Как открыть личку',
-    `<div class="closed-note"><b>${gate ? `${gate} пока не опубликовать` : 'Сейчас тебе не смогут написать'}</b>${CLOSED_WHY} Исправь одно из двух, это минута${gate ? `, и ${gate === 'Анкету' ? 'анкета опубликуется' : 'запрос опубликуется'}` : ''}.</div>
+    `<div class="closed-note"><b>${head}</b>${CLOSED_WHY} Исправь одно из двух, это минута.</div>
      <div class="fix-way">
        <div class="fix-head"><span class="step-n">1</span><b>Задай юзернейм</b><span class="badge ok">чат откроется сразу</span></div>
        <p class="sub">Открой <b>Настройки → Имя пользователя</b> (на iPhone сначала нажми «Изм.»), придумай имя латиницей и нажми «Готово».</p>
@@ -656,10 +647,39 @@ function privacySheet({ gate = '', onOpen = null } = {}) {
        <p class="sub">Открой <b>Настройки → Конфиденциальность → Пересылка сообщений</b> и выбери «Все».</p>
        ${mock(`<div class="tg-title">Пересылка сообщений</div><div class="tg-row hot">Все${ICON.check}</div><div class="tg-row">Мои контакты</div><div class="tg-row">Никто</div>`)}
      </div>
-     <p class="sub fix-foot" data-note>Поменял? Вернись сюда и нажми «${check}».</p>
+     <p class="sub fix-foot" data-note>Как поменяешь, возвращайся сюда: приложение проверит само. Ничего перезапускать не нужно.</p>
      <button class="btn block" data-check data-label="${check}" data-again="${gate ? check : 'Проверить ещё раз'}">${check}</button>`,
-    (s) => s.querySelector('[data-check]').addEventListener('click', () => (haptic('soft'), recheckChat())),
+    (s) => {
+      s.querySelector('[data-check]').addEventListener('click', () => (haptic('soft'), recheckChat()));
+      const bg = s.parentElement;
+      if (onDismiss) bg.addEventListener('click', (e) => (e.target === bg || e.target.closest('[data-close]')) && onDismiss());
+      // Пока шторка открыта и приложение на экране, сверяемся сами раз в 10 секунд, до 3 минут: Telegram может
+      // отдать новые настройки не сразу, и снова нажимать «Проверить» не нужно
+      const started = Date.now();
+      const poll = setInterval(() => {
+        if (!s.isConnected || Date.now() - started > 180_000) return clearInterval(poll);
+        if (!document.hidden) recheckChat({ silent: true });
+      }, 10_000);
+    },
   );
+}
+
+// Перед формой анкеты или запроса: откроется ли чат со мной, по свежим данным Telegram. Закрыт: вместо формы шторка
+// с инструкцией, а когда личка откроется, форма откроется сама. Закрыл шторку: возвращаемся, откуда пришли.
+// what: 'Анкету' или 'Запрос', title: заголовок страницы под шторкой
+const leavePage = () => (history.length > 1 ? history.back() : go('executors'));
+async function openChatFirst(what, title, alive) {
+  let u = null;
+  try {
+    u = (await api('/api/me/chat', { fresh: true })).user;
+  } catch {}
+  if (!alive()) return false;
+  if (u && state.me) state.me.user = { ...state.me.user, ...u };
+  if (!u || u.can_open_chat) return true; // сервер не ответил: пускаем, публикацию он всё равно проверит
+  recheckedAt = Date.now(); // сервер только что сверился с Telegram
+  $app.innerHTML = `<h1>${title}</h1>`;
+  privacySheet({ gate: what, before: true, onOpen: () => router(), onDismiss: leavePage });
+  return false;
 }
 
 // Публикация упёрлась в закрытую личку (сервер ответил code 'chat_closed'): вместо тоста инструкция, а когда личка
@@ -673,25 +693,26 @@ function chatGate(err, what, retry) {
   return true;
 }
 
-// Личка открылась: предупреждения больше не нужны. Профиль и «Как меня видят другие» перерисовываем,
-// а на остальных экранах только убираем плашки: там бывают формы, и введённое не должно пропасть
+// Личка открылась: предупреждения больше не нужны. «Как меня видят другие» перерисовываем,
+// а на остальных экранах только убираем плашки (data-closed-ui): там бывают формы, и введённое не должно пропасть
 function onChatOpened() {
   const route = location.hash.replace(/^#/, '');
-  if (route === 'profile' || new RegExp(`^user/${state.me?.user?.id}(/|$)`).test(route)) router();
+  if (new RegExp(`^user/${state.me?.user?.id}(/|$)`).test(route)) router();
   else document.querySelectorAll('[data-closed-ui]').forEach((el) => el.remove());
 }
 
-// Сверить настройки Telegram сейчас же: «Проверить» в инструкции, возврат в приложение, открытие профиля или формы.
-// Личка открылась: если открыта инструкция из публикации, публикуем, иначе «Готово» и предупреждения пропадают.
-// Нет: тихие проверки молчат, а «Проверить» просит подождать, потому что Telegram может ещё минуту отдавать
-// прежние настройки. Одновременно идёт только одна проверка
+// Сверить настройки Telegram сейчас же: «Проверить» в инструкции, возврат в приложение, раз в 10 секунд, пока открыта
+// инструкция. Личка открылась: если шторка открыта перед формой или из публикации, идём дальше сами (форма,
+// публикация), иначе «Готово» и предупреждения пропадают. Нет: тихие проверки молчат, а «Проверить» просит подождать,
+// потому что Telegram может ещё минуту отдавать прежние настройки. Одновременно идёт только одна проверка
 let rechecking = null;
 let recheckedAt = 0;
 function recheckChat({ silent = false } = {}) {
   if (rechecking) return rechecking;
-  if (silent && Date.now() - recheckedAt < 10_000) return Promise.resolve(false);
+  if (silent && Date.now() - recheckedAt < 9_000) return Promise.resolve(false);
   recheckedAt = Date.now();
-  const busy = $sheetRoot.querySelector('[data-check]');
+  // Тихие проверки кнопку не трогают: иначе она мигала бы «Проверяем…» каждые 10 секунд
+  const busy = silent ? null : $sheetRoot.querySelector('[data-check]');
   if (busy) (busy.disabled = true), (busy.textContent = 'Проверяем…');
   rechecking = (async () => {
     let u;
@@ -709,15 +730,15 @@ function recheckChat({ silent = false } = {}) {
       const hook = btn ? chatOpenHook : null;
       chatOpenHook = null;
       if (btn) closeSheet();
-      if (hook) hook();
+      if (hook) (toast('Готово: теперь тебе смогут написать'), hook());
       else (toast('Готово: теперь тебе смогут написать'), onChatOpened());
       return true;
     }
-    if (btn) (btn.disabled = false), (btn.textContent = u && !silent ? btn.dataset.again : btn.dataset.label);
+    if (busy?.isConnected) (busy.disabled = false), (busy.textContent = u ? busy.dataset.again : busy.dataset.label);
     if (u && !silent && note) {
       tg?.HapticFeedback?.notificationOccurred?.('warning');
       note.classList.add('warn');
-      note.textContent = 'Пока Telegram показывает прежние настройки. Если уже поменял, подожди минуту и проверь ещё раз.';
+      note.textContent = 'Пока Telegram показывает прежние настройки. Если уже поменял, подожди минуту: мы проверим ещё раз сами.';
     }
     return false;
   })().finally(() => (rechecking = null));
@@ -1346,6 +1367,8 @@ async function renderMy(_, alive) {
 
 async function renderRequestForm([, editId] = [], alive = () => true) {
   const me = state.me;
+  // Новый запрос с закрытой личкой не заполнить: сначала шторка с инструкцией, форма откроется после исправления
+  if (!editId && !(await openChatFirst('Запрос', 'Новый запрос', alive))) return;
   const d = { category: 'work', title: '', description: '', subject: '', work_type: '', university: '', deadline: '', budget: '' };
   if (editId) {
     const data = await api('/api/requests/' + editId);
@@ -1356,7 +1379,6 @@ async function renderRequestForm([, editId] = [], alive = () => true) {
   }
   const draw = () => {
     $app.innerHTML = `<h1>${editId ? 'Редактировать запрос' : 'Новый запрос'}</h1>
-      ${editId ? '' : closedFormCard('запрос')}
       <label class="field"><span>Что нужно</span></label>
       <div class="cat-grid" style="margin-bottom:14px">${me.catalog.categories.map((c) => `<button class="cat ${d.category === c.id ? 'on' : ''}" data-cat="${c.id}"><b>${esc(c.title)}</b><span class="sub">${esc(c.hint)}</span></button>`).join('')}</div>
       <label class="field"><span>Коротко о задаче</span><input type="text" data-k="title" maxlength="120" placeholder="Например: разобрать билеты по матану" value="${esc(d.title)}" /></label>
@@ -1410,8 +1432,6 @@ async function renderRequestForm([, editId] = [], alive = () => true) {
     }
   };
   draw();
-  // Личка была закрыта: вдруг уже поменял настройки, тогда плашка пропадёт сама
-  if (!editId && me.user.can_open_chat === false) recheckChat({ silent: true });
 }
 
 // Время в углу пузыря, как в Telegram: сегодня «14:32», вчера «вчера, 14:32», раньше «16 дек, 14:32»
@@ -2221,7 +2241,6 @@ async function renderProfile(_, alive) {
     : '';
   $app.innerHTML = `
     <div class="profile-head">${leagueAvatar(u, me.league)}<div class="name" style="--w:${nameW(u.name)}">${esc(u.name)}</div><div class="sub meta">${[u.username ? '@' + esc(u.username) : '', uniHead(me.executor) ? esc(uniHead(me.executor)) : ''].filter(Boolean).join(' · ')}</div></div>
-    ${u.can_open_chat ? '' : closedCard({ text: `${CLOSED_WHY} ${me.executor && !me.executor.is_hidden ? 'Заказчики видят твою анкету, но написать тебе не смогут.' : 'Пока это так, анкету и запрос не опубликовать.'}` })}
     ${affBlock ? `<div style="margin-top:14px">${affBlock}</div>` : ''}
     <div class="pf-anchor" data-pf-anchor></div>
     <div class="pf-switch" data-pf-switch><div class="seg">
@@ -2326,8 +2345,6 @@ async function renderProfile(_, alive) {
     }),
   );
   pfStuck();
-  // Личка закрыта: сверяемся с Telegram в фоне. Человек уже поменял настройки — карточка пропадёт сама
-  if (!u.can_open_chat) recheckChat({ silent: true });
 }
 // Закреплённый переключатель профиля: когда он доходит до верха, над ним появляется фон, как у шапки «Откликов»,
 // иначе под системной панелью Telegram просвечивала бы шапка профиля
@@ -2339,15 +2356,16 @@ function pfStuck() {
 }
 addEventListener('scroll', pfStuck, { passive: true });
 
-function renderExecutorForm() {
+async function renderExecutorForm(_, alive) {
   const me = state.me;
   const ex = me.executor;
+  // Новую анкету с закрытой личкой не заполнить: сначала шторка с инструкцией, форма откроется после исправления
+  if (!ex && !(await openChatFirst('Анкету', 'Стать исполнителем', alive))) return;
   const d = ex
     ? { universities: unisOf(ex), subjects: [...ex.subjects], work_types: [...ex.work_types], about: ex.about, price_from: ex.price_from ?? '', notify_new: ex.notify_new }
     : { universities: [], subjects: [], work_types: [], about: '', price_from: '', notify_new: true };
   const draw = () => {
     $app.innerHTML = `<h1>${ex ? 'Анкета исполнителя' : 'Стать исполнителем'}</h1>
-      ${ex ? '' : closedFormCard('анкету')}
       <label class="field"><span>Вузы, где можешь помочь</span><button class="picker" data-p="universities"><span class="val ${d.universities.length ? '' : 'ph'}">${esc(d.universities.join(', ') || 'Выбери вузы')}</span>${CHEV}</button>
         <div class="field-hint" style="margin:7px 4px 0">До 5 вузов. Запросы будут приходить из всех, а лига считается по первому.</div></label>
       <label class="field"><span>Предметы, в которых можешь помочь</span><button class="picker" data-p="subjects"><span class="val ${d.subjects.length ? '' : 'ph'}">${esc(d.subjects.join(', ') || 'Выбери предметы')}</span>${CHEV}</button></label>
@@ -2386,8 +2404,6 @@ function renderExecutorForm() {
     }
   };
   draw();
-  // Личка была закрыта: вдруг уже поменял настройки, тогда плашка пропадёт сама
-  if (!ex && state.me.user.can_open_chat === false) recheckChat({ silent: true });
 }
 
 async function renderFavorites(_, alive) {

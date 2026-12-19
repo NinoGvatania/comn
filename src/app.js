@@ -484,13 +484,20 @@ export function createApp({ db, bot, config, log = console }) {
     return notify(u.id, `🔒 <b>Тебе не смогут написать</b>\n\n${why}\n\n${CHAT_FIX}`, [fixButton('Проверить', true)]);
   };
 
+  // Откроется ли чат с человеком, по свежим данным Telegram: открытого сверяем, если не сверяли дольше PROFILE_TTL,
+  // закрытого, если дольше 3 секунд (вдруг только что поменял настройки), и всегда, если не сверяли ни разу.
+  // Так новый юзернейм или открытая ссылка на аккаунт подтягиваются сами: ни перезаходить, ни писать боту не нужно
+  const freshChat = async (user) => {
+    let me = getUser(user.id);
+    if (config.botToken && isStale(me, chatClosed(me) ? 3 : PROFILE_TTL)) me = (await Promise.race([refreshProfile(user.id), sleep(2500)])) || getUser(user.id);
+    return me;
+  };
   // Опубликовать анкету или запрос можно, только если чат с человеком открывается: иначе «Написать» у других
-  // ничего не откроет. Открытого сверяем с Telegram, если не сверяли дольше PROFILE_TTL, а закрытого, если дольше
-  // 3 секунд: вдруг только что поменял настройки. Нельзя: 409 с code 'chat_closed', и приложение показывает инструкцию
+  // ничего не откроет. Приложение не пускает в форму заранее (GET /api/me/chat), а это последняя проверка
+  // при публикации. Нельзя: 409 с code 'chat_closed', и приложение показывает инструкцию
   const requireOpenChat = async (user, what) => {
     if (!config.botToken) return user;
-    let me = getUser(user.id);
-    if (isStale(me, chatClosed(me) ? 3 : PROFILE_TTL)) me = (await Promise.race([refreshProfile(user.id), sleep(2500)])) || getUser(user.id);
+    const me = await freshChat(user);
     if (!chatClosed(me)) return me;
     warnChatClosed(me);
     throw new HttpError(409, `${what} не опубликовать, пока тебе не смогут написать: в Telegram у тебя нет юзернейма и закрыта ссылка на аккаунт. Как исправить, смотри в профиле.`, { code: 'chat_closed', user: publicUser(me) });
@@ -720,6 +727,9 @@ export function createApp({ db, bot, config, log = console }) {
     }
     return { executor: executorRow(getExecutor(user.id)), user: publicUser(me) };
   });
+
+  // Перед формой анкеты или запроса: откроется ли чат со мной. Закрыт: приложение вместо формы показывает инструкцию
+  route('GET', '/api/me/chat', async ({ user }) => ({ user: publicUser(await freshChat(user)) }));
 
   // «Проверить» в инструкции «Как открыть личку»: сверяем настройки Telegram сейчас же. Чаще раза в 3 секунды
   // Telegram не спрашиваем. Telegram может ещё минуту отдавать прежние настройки: тогда приложение просит подождать
