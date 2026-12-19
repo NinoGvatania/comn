@@ -729,31 +729,6 @@ html.dark .onb-card { border-color: transparent; }
 .tg-link { padding: 9px 10px; border-radius: 10px; background: var(--line); font-family: ui-monospace, monospace; font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tg-btn { padding: 9px 10px; border-radius: 10px; text-align: center; font-weight: 600; }
 .tg-btn.hot { background: var(--accent); color: #fff; }
-.tg-row svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
-
-/* Закрытая личка: «Написать» у других не откроет чат (нет юзернейма, закрыта ссылка на аккаунт).
-   Карточка в профиле заметная, как плашка запуска, но розовая: это проблема, которую надо решить */
-.closed-card { display: flex; gap: 12px; align-items: flex-start; margin: 14px 0 0; padding: 14px 14px 14px 12px; border-radius: var(--radius); background: var(--c-pink); color: var(--c-ink); border: 2px solid var(--c-ink); }
-.closed-ic { flex: none; width: 40px; height: 40px; margin-top: 2px; border-radius: 13px; display: grid; place-items: center; background: #fff; color: var(--c-ink); border: 2px solid var(--c-ink); box-shadow: 2px 2px 0 var(--c-ink); transform: rotate(-4deg); }
-.closed-ic svg { width: 21px; height: 21px; fill: none; stroke: currentColor; stroke-width: 2.1; stroke-linecap: round; stroke-linejoin: round; }
-.closed-title { font: 400 17px/1.2 var(--display); }
-.closed-text { margin-top: 5px; font-size: 14px; line-height: 1.35; }
-.closed-card .btn { margin-top: 11px; background: var(--c-ink); color: #fff; }
-html.dark .closed-card { border-color: transparent; }
-html.dark .closed-ic { box-shadow: none; }
-/* Инструкция «Как открыть личку»: в чём дело, два способа на выбор, «Проверить» */
-.closed-note { padding: 13px 14px; border-radius: var(--radius-sm); background: var(--c-pink); color: var(--c-ink); font-size: 14px; line-height: 1.38; }
-.closed-note b { display: block; margin-bottom: 3px; font: 400 16px/1.2 var(--display); }
-.fix-way { margin-top: 12px; padding: 14px; border-radius: var(--radius); background: var(--surface); border: 1px solid var(--line); }
-.fix-head { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; }
-.fix-head b { font-weight: 600; font-size: 15.5px; }
-.fix-head .badge { margin-left: auto; }
-.fix-way .sub { margin: 8px 0 0; line-height: 1.4; }
-.fix-way .sub b { color: var(--text); font-weight: 600; }
-.fix-way .tg-mock { background: var(--bg); }
-.fix-foot { text-align: center; margin: 16px 0 10px; }
-.fix-foot.warn { text-align: left; color: var(--text); }
-a[data-privacy] { cursor: pointer; font-weight: 600; }
 
 /* Пустой экран вкладки стоит фоном строго по центру экрана, что бы ни было выше. Шапка с поиском,
    плашки и заголовки идут слоем поверх и могут на него наезжать. Чуть выше середины: внизу таббар
