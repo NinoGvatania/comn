@@ -2112,7 +2112,7 @@ async function renderProfile(_, alive) {
   // Общее меню под вкладкой
   const menu = `<h2>Ещё</h2>
     <div class="menu">
-      ${ex || me.stats.inbox ? `<button class="chev" data-href="contacts"><span class="grow">Кто мне написал</span>${menuNew(me.stats.inbox_new)}</button>` : ''}
+      ${ex || me.stats.inbox ? `<button class="chev" data-href="contacts"><span class="grow">Кто нажал «Написать»</span>${menuNew(me.stats.inbox_new)}</button>` : ''}
       <button class="chev" data-href="favorites">Избранное</button>
       <button class="chev" data-href="user/${u.id}/${seg === 'executor' && ex ? 'executor' : 'customer'}">Как меня видят другие</button>
       <button class="chev" data-href="payments">История оплат</button>
@@ -2258,14 +2258,19 @@ async function renderFavorites(_, alive) {
 }
 
 // Кто нажимал «Написать» в моей анкете, отклике или запросе: вся история, свежие сверху
+// Где нажали: в моём запросе, в моём отклике на чужой запрос или без запроса, в анкете (каталог, избранное,
+// ссылка) либо в профиле заказчика
 const contactWhere = (c) =>
-  c.request ? `по запросу «${esc(c.request.title)}»` : c.role === 'executor' ? 'из твоей анкеты' : 'из твоего профиля';
+  c.request
+    ? `${c.request.mine ? 'в твоём запросе' : 'в отклике на запрос'} «${esc(c.request.title)}»`
+    : c.role === 'executor' ? 'в твоей анкете' : 'в твоём профиле';
 async function renderContacts(_, alive) {
   const { items, people } = await api('/api/contacts', { fresh: true });
   if (!alive()) return;
   // Новые просмотрены: метка в профиле должна пропасть
   if (state.me?.stats) state.me.stats.contacts_new = state.me.stats.inbox_new = 0;
-  const head = `<h1>Кто мне написал</h1>`;
+  // Название точное: приложение видит только нажатие кнопки, само сообщение уходит в Telegram мимо нас
+  const head = `<h1>Кто нажал «Написать»</h1>`;
   if (!items.length) {
     $app.innerHTML = head + emptyState({
       icon: 'chat', color: 'var(--c-sky)', center: true, title: 'Пока никто',
@@ -2286,7 +2291,7 @@ async function renderContacts(_, alive) {
   ].filter(Boolean).join(' · ');
   // Карточка как у исполнителя в каталоге: кто и когда сверху, откуда и «Написать» в нижней строке
   $app.innerHTML = `${head}
-    <p class="sub" style="margin:-4px 0 12px">${summary}</p>
+    <p class="sub" style="margin:-4px 0 12px">Мы видим только нажатие кнопки. Написал ли тебе человек в Telegram, не знаем.<br>${summary}</p>
     <div class="list-gap">${items.map((c) => `
       <div class="card tap contact-item${c.is_new ? ' is-new' : ''}" data-href="user/${c.user.id}/${c.role === 'executor' ? 'customer' : 'executor'}">
         <div class="ex-head">${avatar(c.user)}<div class="grow" style="min-width:0">
@@ -2294,7 +2299,7 @@ async function renderContacts(_, alive) {
           <div class="sub ellipsis">${[c.user.username ? '@' + esc(c.user.username) : '', ago(c.created_at)].filter(Boolean).join(' · ')}</div>
         </div></div>
         <div class="ex-foot">
-          <span class="sub ellipsis contact-where">${c.request ? `<span class="link" role="link" data-href="request/${c.request.id}">${contactWhere(c)}</span>` : contactWhere(c)}</span>
+          <span class="sub contact-where">${c.request ? `<span class="link" role="link" data-href="request/${c.request.id}">${contactWhere(c)}</span>` : contactWhere(c)}</span>
           <button class="btn small soft" data-contact="${c.user.id}" data-as="${c.role === 'executor' ? 'customer' : 'executor'}">${ICON.send}Написать</button>
         </div>
       </div>`).join('')}</div>`;

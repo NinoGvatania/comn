@@ -241,7 +241,7 @@ export function createApp({ db, bot, config, log = console }) {
     const r = q('SELECT COUNT(*) AS count, AVG(rating) AS avg FROM reviews WHERE target_id = ? AND role = ?').get(userId, role);
     return { count: r.count, avg: r.count ? Math.round(r.avg * 10) / 10 : null };
   };
-  // Сколько человек нажали «Написать» этому человеку (раздел «Кто мне написал»). Заблокированные не считаются.
+  // Сколько человек нажали «Написать» этому человеку (раздел «Кто нажал „Написать“»). Заблокированные не считаются.
   // since: только нажатия новее этого contacts.id (то, что человек ещё не видел)
   const contactsCount = (userId, { since = 0 } = {}) =>
     q(`SELECT COUNT(DISTINCT c.from_user) AS c FROM contacts c JOIN users a ON a.id = c.from_user
@@ -1119,14 +1119,15 @@ export function createApp({ db, bot, config, log = console }) {
   route('GET', '/api/contacts', ({ user }) => {
     const seen = user.contacts_seen_id || 0;
     const items = q(`
-      SELECT a.*, c.id AS contact_id, c.role AS contact_role, c.created_at AS contact_at, c.request_id AS contact_request, rq.title AS request_title
+      SELECT a.*, c.id AS contact_id, c.role AS contact_role, c.created_at AS contact_at, c.request_id AS contact_request, rq.title AS request_title, rq.customer_id AS request_customer
       FROM contacts c JOIN users a ON a.id = c.from_user LEFT JOIN requests rq ON rq.id = c.request_id
       WHERE c.to_user = ? AND a.is_banned = 0
       ORDER BY c.created_at DESC, c.id DESC LIMIT 300`).all(user.id).map((r) => ({
       id: r.contact_id,
       user: publicUser(r),
       role: r.contact_role,
-      request: r.contact_request && r.request_title != null ? { id: r.contact_request, title: r.request_title } : null,
+      // mine: нажали в моём запросе; иначе в моём отклике на чужой запрос
+      request: r.contact_request && r.request_title != null ? { id: r.contact_request, title: r.request_title, mine: r.request_customer === user.id } : null,
       created_at: r.contact_at,
       is_new: r.contact_id > seen,
     }));

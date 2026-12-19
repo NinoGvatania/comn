@@ -802,13 +802,13 @@ test('история «Написать»: кто нажал, по какому 
     db.prepare('UPDATE users SET is_banned = 1 WHERE id = 43').run();
 
     let stats = (await author('GET', '/api/me')).data.stats;
-    // «Кто мне написал»: все обращения, и как к исполнителю, и по запросу
+    // «Кто нажал „Написать“»: все обращения, и как к исполнителю, и по запросу
     assert.deepEqual([stats.inbox, stats.inbox_new], [2, 2], 'заблокированный не считается');
     const { items, people } = (await author('GET', '/api/contacts')).data;
     assert.equal(people, 2);
-    assert.deepEqual(items.map((i) => [i.user.id, i.user.name, i.role, i.request?.title ?? null, i.is_new]), [
-      [42, 'Лёва', 'customer', 'Курсовая по праву', true],
-      [41, 'Катя', 'executor', null, true],
+    assert.deepEqual(items.map((i) => [i.user.id, i.user.name, i.role, i.request?.title ?? null, i.request?.mine ?? null, i.is_new]), [
+      [42, 'Лёва', 'customer', 'Курсовая по праву', true, true],
+      [41, 'Катя', 'executor', null, null, true],
     ]);
     assert.equal(items[1].user.username, 'kate');
     assert.ok(items[0].created_at > 0);
@@ -821,6 +821,14 @@ test('история «Написать»: кто нажал, по какому 
     assert.ok((await author('GET', '/api/contacts')).data.items.every((i) => !i.is_new));
     // Чужую историю не видно: у Кати своя, пустая
     assert.equal((await kate('GET', '/api/contacts')).data.items.length, 0);
+
+    // Миша нажал «Написать» в отклике автора на свой запрос: запрос чужой, к автору как к исполнителю
+    const misha = client(port, { id: 44, first_name: 'Миша' });
+    await misha('GET', '/api/me');
+    const own = (await misha('POST', '/api/requests', { category: 'work', title: 'Эссе по истории', subject: 'История' })).data;
+    await misha('POST', '/api/contact', { user_id: 40, request_id: own.id ?? own.request?.id });
+    const top = (await author('GET', '/api/contacts')).data.items[0];
+    assert.deepEqual([top.user.id, top.role, top.request.title, top.request.mine], [44, 'executor', 'Эссе по истории', false]);
   } finally {
     server.close();
   }
