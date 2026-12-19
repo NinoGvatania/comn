@@ -255,10 +255,17 @@ html.dark .empty .em { box-shadow: 3px 3px 0 #000; }
 .warn { background: #fff4e3; color: var(--text); border-radius: var(--radius-sm); padding: 12px 14px; font-size: 13.5px; border: 1px solid #f6dcb6; }
 html.dark .warn { background: rgba(255, 154, 26, .1); border-color: rgba(255, 154, 26, .28); }
 
-/* кнопка «Новый запрос» */
-.fab { position: fixed; right: 16px; bottom: calc(96px + var(--safe-bottom)); padding: 12px 18px 12px 12px; z-index: 5; border-radius: 999px; box-shadow: var(--shadow-float); }
-.fab .plus { width: 26px; height: 26px; border-radius: 50%; background: var(--accent); color: var(--c-ink); display: grid; place-items: center; }
+/* Плавающие кнопки над таббаром: «Новый запрос» / «Мои запросы» и плюсик, «Заполнить анкету» / «Моя анкета».
+   Оранжевый кружок с плюсом значит «создать», серый кружок с иконкой ведёт к своему */
+.fabs { position: fixed; right: 16px; bottom: calc(96px + var(--safe-bottom)); z-index: 5; display: flex; align-items: center; gap: 8px; }
+.fab { position: relative; padding: 12px 18px 12px 12px; border-radius: 999px; box-shadow: var(--shadow-float); }
+.fab .plus, .fab .ic { width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center; }
+.fab .plus { background: var(--accent); color: var(--c-ink); }
 .fab .plus svg { width: 15px; height: 15px; stroke-width: 2.6; }
+.fab .ic { background: color-mix(in srgb, var(--btn-text) 17%, transparent); }
+.fab .ic svg { width: 16px; height: 16px; stroke-width: 1.9; }
+.fab.round { padding: 12px; }
+.fab .new-dot { top: 7px; right: 9px; width: 9px; height: 9px; box-shadow: 0 0 0 2px var(--btn); }
 
 /* таббар: плавающая капсула, сплошная */
 .tabbar { position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(12px + var(--safe-bottom)); width: min(calc(100% - 32px), 420px); display: flex; gap: 4px; padding: 5px; border-radius: 24px; z-index: 10; background: color-mix(in srgb, var(--surface) 94%, transparent); border: 1px solid var(--line); box-shadow: var(--shadow-float); -webkit-backdrop-filter: blur(16px); backdrop-filter: blur(16px); }
@@ -572,7 +579,7 @@ html.dark .step-n { background: #fff; color: var(--c-ink); }
 .btn.pulse { animation: pulse-ring 1.1s ease-out 3; }
 @keyframes pulse-ring { from { box-shadow: 0 0 0 0 color-mix(in srgb, var(--c-orange) 70%, transparent); } to { box-shadow: 0 0 0 14px transparent; } }
 /* Пока на телефоне открыта клавиатура, таббар и плавающая кнопка не нужны */
-html.typing .tabbar, html.typing .fab { display: none; }
+html.typing .tabbar, html.typing .fabs { display: none; }
 .earn-rules p { margin: 0; }
 .earn-rules p + p { margin-top: 8px; }
 /* вход в партнёрку из профиля: рекламная плашка, как афиша на приветствии */
@@ -662,6 +669,32 @@ html.dark .rc-price { background: var(--surface-3); }
 .rc-ticks.seen { color: var(--ok); }
 .rc-actions { display: flex; gap: 8px; margin-top: 12px; }
 .rc-hint { margin: 12px 4px 10px; }
+/* «Отклики»: над откликом цитата, к какому запросу он пришёл, как ответ на сообщение в Telegram */
+.rq-quote { display: flex; align-items: center; gap: 10px; margin: -2px 0 14px; padding: 7px 10px 8px 13px; border-radius: 12px; background: var(--surface-2); box-shadow: inset 3px 0 0 var(--accent); cursor: pointer; transition: opacity .15s; }
+.rq-quote:active { opacity: .65; }
+.rq-quote .grow { min-width: 0; }
+.rq-k, .rq-t { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rq-k { font-size: 12.5px; font-weight: 600; color: var(--accent-text); }
+.rq-t { font-size: 14.5px; font-weight: 600; margin-top: 1px; }
+.rq-quote .badge { flex: none; }
+.rq-quote .badge.grey { background: var(--surface); }
+html.dark .rq-quote .badge.grey { background: var(--surface-3); }
+.rq-quote .chev-r { line-height: 0; }
+/* свой отклик в «Моих откликах»: исходящее сообщение справа, хвостик смотрит вправо */
+.rc-bubble.out { margin: 0 7px 0 auto; width: fit-content; min-width: 62%; max-width: calc(100% - 22px); border-radius: 18px 0 18px 18px; background: var(--accent-soft); }
+.rc-bubble.out::before { left: auto; right: -7px; clip-path: path("M0 0H6.3C7.5 0 8.2 1.4 7.4 2.3L0 13Z"); }
+.rc-bubble.out .rc-row { margin-left: -4px; }
+.rc-mine .req-bottom { margin-top: 14px; }
+.rc-to { cursor: pointer; min-width: 0; }
+.rc-to .cl-badge { flex: none; }
+
+/* «Моя анкета»: подпись над карточкой, переключатель уведомлений отдельной карточкой */
+.my-ex-label { margin: 0 4px 8px; }
+.notify-card { margin-top: 12px; cursor: pointer; }
+.notify-card .grow { display: flex; flex-direction: column; gap: 2px; }
+.notify-card b { font-weight: 600; font-size: 15px; }
+.notify-card .sub { font-size: 13px; }
+.notify-card.off { opacity: .6; }
 
 /* Переключатель «Присылать новые запросы» в карточке анкеты */
 .notify-row { padding: 12px 14px; margin: 0 0 12px; border-radius: var(--radius-sm); background: var(--surface-2); cursor: pointer; }
