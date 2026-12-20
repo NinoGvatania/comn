@@ -309,10 +309,6 @@ const toast = (text) => {
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => ($toast.hidden = true), 2600);
 };
-// Избранное: кнопка-сердечко и одно делегированное нажатие на весь экран
-const HEART = '<svg viewBox="0 0 24 24"><path d="M12 20.5s-7.5-4.6-7.5-10.4A4.3 4.3 0 0 1 12 7.4a4.3 4.3 0 0 1 7.5 2.7c0 5.8-7.5 10.4-7.5 10.4Z"/></svg>';
-const favBtn = (kind, id, on) =>
-  `<button class="fav-btn ${on ? 'on' : ''}" data-fav="${kind}:${id}" aria-label="${on ? 'Убрать из избранного' : 'В избранное'}" aria-pressed="${on ? 'true' : 'false'}">${HEART}</button>`;
 const catTitle = (id) => state.me?.catalog.categories.find((c) => c.id === id)?.title || id;
 
 // ---------- API ----------
@@ -401,7 +397,6 @@ const routes = [
   // …/write/<id>: «Написать» из сообщения бота о новом отклике, сразу открывает чат с исполнителем
   [/^request\/(\d+)(?:\/write\/(\d+)|\/(respond))?$/, renderRequest],
   [/^request\/(\d+)\/edit$/, renderRequestForm],
-  [/^favorites$/, renderFavorites],
   [/^user\/(\d+)(?:\/(review|executor|customer))?(?:\/(executor|customer|reviews))?$/, renderUser],
   [/^reviews\/(\d+)\/(executor|customer)$/, renderReviews],
   [/^closed\/(executor|customer)$/, renderClosed],
@@ -456,26 +451,6 @@ async function router() {
   }
   go('executors');
 }
-
-$app.addEventListener('click', async (e) => {
-  const b = e.target.closest('[data-fav]');
-  if (!b) return;
-  e.stopPropagation();
-  const [kind, id] = b.dataset.fav.split(':');
-  const on = !b.classList.contains('on');
-  b.classList.toggle('on', on); // сразу, без ожидания сервера
-  b.setAttribute('aria-pressed', String(on));
-  haptic(on ? 'medium' : 'soft');
-  try {
-    await api(`/api/favorites/${kind}/${id}`, { method: on ? 'POST' : 'DELETE' });
-    if (on) toast(kind === 'executor' ? 'Исполнитель в избранном' : 'Запрос в избранном');
-    if (location.hash === '#favorites' && !on) router();
-  } catch (err) {
-    b.classList.toggle('on', !on);
-    b.setAttribute('aria-pressed', String(!on));
-    toast(err.message);
-  }
-});
 
 // Плашка лиги и строка «Как работают лиги» открывают шторку с правилами
 $app.addEventListener('click', (e) => {
@@ -1070,14 +1045,14 @@ const responsesWord = (n) => `${n} ${plural(n, 'отклик', 'отклика',
 // fresh: сколько из них автор ещё не видел, оранжевой меткой рядом
 const responsesMark = (n, fresh = 0) =>
   n ? `<span class="resp-mark"><b class="price">${responsesWord(n)}</b>${fresh ? `<span class="badge new">+${fmtCount(fresh)}</span>` : ''}</span>` : '<span class="sub nowrap">нет откликов</span>';
-// Карточка запроса. В ленте как пост: сверху заказчик (кто выложил) со значком статуса, если он Надёжный
-// или Проверенный, и избранное. Ниже предмет с меткой «Топ» или «Закрыт», задача и факты, внизу цена крупно
+// Карточка запроса. В ленте сверху маленькой спокойной строкой заказчик (аватар и имя, без рейтинга: главное
+// в карточке сам запрос), справа в углу пометка его статуса, если он Надёжный или Проверенный: запрос от
+// проверенного заказчика. Ниже предмет с меткой «Топ» или «Закрыт», задача и факты, внизу цена крупно
 // и «Откликнуться»: кнопка открывает запрос сразу на форме отклика.
 // В «Моих запросах» (showCustomer: false) заказчика нет, это ты сам: внизу цена и число откликов.
 // when: время справа от предмета (в «Моих запросах» это время последнего отклика)
 const requestCard = (r, { showCustomer = true, when = 0 } = {}) => {
   const c = showCustomer ? r.customer : null;
-  const fav = r.is_favorite !== undefined && showCustomer && !r.is_mine ? favBtn('request', r.id, r.is_favorite) : '';
   const price = r.budget ? `<b class="price">до ${fmtNum(r.budget)} ₽</b>` : '<span class="sub">цена договорная</span>';
   const action = !showCustomer || r.is_mine
     ? responsesMark(r.responses_count, r.responses_new)
@@ -1086,9 +1061,7 @@ const requestCard = (r, { showCustomer = true, when = 0 } = {}) => {
       : r.status === 'open' ? `<button class="btn small" data-href="request/${r.id}/respond">Откликнуться</button>` : '';
   return `
   <div class="card tap req-card${!showCustomer && r.responses_new ? ' is-new' : ''}" data-href="request/${r.id}">
-    ${c ? `<div class="req-cust">${avatar(c, 'xs')}
-      <div class="grow"><div class="nm"><span class="ellipsis">${esc(c.name)}</span>${r.is_mine ? '<span class="badge mine">Твой запрос</span>' : clBadge(c.level)}</div>${ratingLine(c.rating, 'отзывов пока нет')}</div>
-      ${fav}</div>` : ''}
+    ${c ? `<div class="req-cust">${avatar(c, 'sm')}<span class="nm ellipsis">${esc(c.name)}</span>${r.is_mine ? '<span class="badge mine">Твой запрос</span>' : clBadge(c.level)}</div>` : ''}
     <div class="row between req-top"><span class="ellipsis">${esc(r.subject || reqKind(r))}</span><span class="row" style="gap:6px;flex:none">${when ? `<span class="nowrap">${ago(when)}</span>` : ''}${r.is_bumped && r.status === 'open' ? `<span class="badge top">${ICON.flame}Топ</span>` : ''}${r.status === 'closed' && showCustomer ? '<span class="badge grey">Закрыт</span>' : ''}</span></div>
     <div class="title">${esc(r.title)}</div>
     <div class="req-facts">${reqFacts(r)}</div>
@@ -1645,7 +1618,7 @@ async function renderRequest([, id, writeTo, respond], alive) {
   const r = data.request;
   const fact = (k, v) => `<div class="fact"><span>${k}</span><b>${v}</b></div>`;
   const info = `<div class="card req-info">
-      <div class="row between"><span class="badge">${esc(catTitle(r.category))}</span><span class="row" style="gap:6px"><span class="${r.status === 'open' ? 'badge ok' : 'badge grey'}">${r.status === 'open' ? 'Открыт' : 'Закрыт'}</span>${data.is_owner ? '' : favBtn('request', r.id, data.is_favorite)}</span></div>
+      <div class="row between"><span class="badge">${esc(catTitle(r.category))}</span><span class="${r.status === 'open' ? 'badge ok' : 'badge grey'}">${r.status === 'open' ? 'Открыт' : 'Закрыт'}</span></div>
       <div class="title">${esc(r.title)}</div>
       <div class="chips">${[r.subject, r.work_type].filter(Boolean).map((x) => `<span class="chip accent">${esc(x)}</span>`).join('')}</div>
       ${r.description ? `<div class="req-desc">${esc(r.description)}</div>` : ''}
@@ -1814,8 +1787,9 @@ async function renderRequest([, id, writeTo, respond], alive) {
   bindHrefs();
 }
 
-// Карточка исполнителя: имя на всю ширину, лига и рейтинг строкой ниже, цена и «Написать» внизу.
-// Своя анкета стоит в общем списке на своём месте, с пометкой «это ты» и без сердечка
+// Карточка исполнителя: имя, а справа в углу «Топ», если анкета поднята. Лига и рейтинг строкой ниже во всю
+// ширину, поэтому «Топ» их не переносит. Цена и «Написать» внизу.
+// Своя анкета стоит в общем списке на своём месте, с пометкой «это ты»
 // preview: своя анкета на экране «Моя анкета», как её видят заказчики: внизу только цена, кнопки ниже карточки
 const executorCard = (x, { preview = false } = {}) => {
   const ex = x.executor;
@@ -1825,10 +1799,9 @@ const executorCard = (x, { preview = false } = {}) => {
   <div class="card tap ex-card" data-href="user/${x.user.id}/executor">
     <div class="ex-head">${listAvatar(x.user, x.league)}
       <div class="grow">
-        <div class="ex-name">${esc(x.user.name)}${mine ? '<span class="me">это ты</span>' : ''}</div>
-        <div class="ex-meta">${ex.is_hidden ? '<span class="badge grey">скрыта</span>' : ''}${ex.is_bumped ? `<span class="badge top">${ICON.flame}Топ</span>` : ''}${leagueTag(x.league)}${ratingLine(x.rating, '')}</div>
+        <div class="ex-title"><div class="ex-name">${esc(x.user.name)}${mine ? '<span class="me">это ты</span>' : ''}</div>${ex.is_bumped ? `<span class="badge top">${ICON.flame}Топ</span>` : ''}</div>
+        <div class="ex-meta">${ex.is_hidden ? '<span class="badge grey">скрыта</span>' : ''}${leagueTag(x.league)}${ratingLine(x.rating, '')}</div>
       </div>
-      ${!mine && x.is_favorite !== undefined ? favBtn('executor', x.user.id, x.is_favorite) : ''}
     </div>
     <div class="ex-uni" title="${esc(unisOf(ex).join(', '))}">${ICON.uni}${unisShort(ex)}</div>
     <div class="chips">${subj}</div>
@@ -2027,7 +2000,7 @@ async function renderUser([, id, tab, side], alive) {
   let d = await api('/api/users/' + id);
   if (!alive()) return;
   const meId = state.me.user.id;
-  // Анкета по контексту: человек открыт в одной роли. Из каталога, откликов и избранного он исполнитель,
+  // Анкета по контексту: человек открыт в одной роли. Из каталога и откликов он исполнитель,
   // из запроса заказчик. Роль приходит в ссылке: user/1/customer, user/1/customer/reviews (сразу к отзывам),
   // user/1/review/customer (из уведомления «оцени заказчика»). Без роли исполнитель, если есть анкета
   const want = tab === 'review' ? side : tab;
@@ -2091,8 +2064,7 @@ async function renderUser([, id, tab, side], alive) {
     $app.innerHTML = `
     <div class="profile-head">${leagueAvatar(u, ex ? d.league : null)}<div class="name" style="--w:${nameW(u.name)}">${esc(u.name)}</div>
       <div class="sub meta">${[u.username ? '@' + esc(u.username) : '', where ? esc(where) : ''].filter(Boolean).join(' · ')}</div>
-      ${chips.length ? `<div class="chips">${chips.join('')}</div>` : ''}
-      ${ex ? `<div class="fav-corner">${favBtn('executor', u.id, d.is_favorite)}</div>` : ''}</div>
+      ${chips.length ? `<div class="chips">${chips.join('')}</div>` : ''}</div>
     <div class="stat-row" style="margin-top:16px">${tiles.join('')}</div>
     ${ex ? '' : `<p class="sub since">В Comn Course с ${fmtDate(u.created_at)}</p>`}
     ${ex && d.league ? `<div style="margin-top:10px">${leagueCard(d.league, { compact: true, mine: d.is_me })}</div>` : ''}
@@ -2465,7 +2437,6 @@ async function renderProfile(_, alive) {
   const menu = `<h2>Ещё</h2>
     <div class="menu">
       ${ex || me.stats.inbox ? `<button class="chev" data-href="contacts"><span class="grow">Кто нажал «Написать»</span>${menuNew(me.stats.inbox_new)}</button>` : ''}
-      <button class="chev" data-href="favorites">Избранное</button>
       <button class="chev" data-href="user/${u.id}/${seg === 'executor' && ex ? 'executor' : 'customer'}">Как меня видят другие</button>
       <button class="chev" data-href="payments">История оплат</button>
       ${me.launch?.community_url ? '<button class="chev" data-community><span class="grow">Чат Comn Course</span></button>' : ''}
@@ -2564,35 +2535,9 @@ async function renderExecutorForm(_, alive) {
   draw();
 }
 
-async function renderFavorites(_, alive) {
-  const seg = state.favSeg || 'executors';
-  $app.innerHTML = `<h1>Избранное</h1>
-    <div class="seg"><button data-seg="executors">Исполнители</button><button data-seg="requests">Запросы</button></div>
-    <div data-list class="list-gap">${skeleton()}</div>`;
-  $app.querySelectorAll('[data-seg]').forEach((b) => {
-    b.classList.toggle('on', b.dataset.seg === seg);
-    b.addEventListener('click', () => ((state.favSeg = b.dataset.seg), router()));
-  });
-  const data = await api('/api/favorites');
-  if (!alive()) return;
-  const list = $app.querySelector('[data-list]');
-  const items = data[seg];
-  if (!items.length) {
-    list.innerHTML = seg === 'executors'
-      ? emptyState({ icon: 'heart', color: 'var(--c-pink)', center: true, title: 'Пока никого', text: 'Нажми на сердечко в карточке исполнителя, и он появится здесь.', actions: ['<button class="btn small soft" data-href="executors">К исполнителям</button>'] })
-      : emptyState({ icon: 'heart', color: 'var(--c-pink)', center: true, title: 'Пока пусто', text: 'Нажми на сердечко в карточке запроса, и он появится здесь.', actions: ['<button class="btn small soft" data-href="requests">К запросам</button>'] });
-  } else if (seg === 'executors') {
-    list.innerHTML = items.map((x) => executorCard(x)).join('');
-    list.querySelectorAll('[data-contact]').forEach((b) => b.addEventListener('click', () => contact(Number(b.dataset.contact))));
-  } else {
-    list.innerHTML = items.map((r) => requestCard(r)).join('');
-  }
-  bindHrefs(list);
-}
-
 // Кто нажимал «Написать» в моей анкете, отклике или запросе: вся история, свежие сверху
-// Где нажали: в моём запросе, в моём отклике на чужой запрос или без запроса, в анкете (каталог, избранное,
-// ссылка) либо в профиле заказчика
+// Где нажали: в моём запросе, в моём отклике на чужой запрос или без запроса, в анкете (каталог, ссылка)
+// либо в профиле заказчика
 const contactWhere = (c) =>
   c.request
     ? `${c.request.mine ? 'в твоём запросе' : 'в отклике на запрос'} «${esc(c.request.title)}»`

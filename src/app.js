@@ -436,10 +436,6 @@ export function createApp({ db, bot, config, log = console }) {
     notify(userId, `${after.emoji} <b>Новая лига: ${after.title}</b>\n\nВ этом сезоне у тебя ${after.points} ${plural(after.points, 'очко', 'очка', 'очков')}. ${tail}`.trim(), [appButton('Посмотреть лигу', 'profile')]);
   };
 
-  // Избранное
-  const favSet = (userId, kind) => new Set(q('SELECT target_id FROM favorites WHERE user_id = ? AND kind = ?').all(userId, kind).map((r) => r.target_id));
-  const isFav = (userId, kind, id) => !!q('SELECT 1 FROM favorites WHERE user_id = ? AND kind = ? AND target_id = ?').get(userId, kind, id);
-
   // Кнопка, которая открывает экран мини-приложения. Главная кнопка сообщения цветная (style: primary),
   // второстепенная обычная. Без WEBAPP_URL кнопки нет.
   const appButton = (text, hash = '', main = true) =>
@@ -763,7 +759,7 @@ export function createApp({ db, bot, config, log = console }) {
     return { executor: executorRow(getExecutor(user.id)) };
   });
 
-  // Скрыть анкету из каталога или вернуть. Скрытая не видна в каталоге и избранном, пуши о новых запросах не приходят
+  // Скрыть анкету из каталога или вернуть. Скрытая не видна в каталоге, пуши о новых запросах не приходят
   route('PUT', '/api/executor/visibility', async ({ user, body }) => {
     const ex = getExecutor(user.id);
     if (!ex) throw new HttpError(404, 'Анкеты пока нет');
@@ -775,7 +771,7 @@ export function createApp({ db, bot, config, log = console }) {
 
   // Каталог исполнителей. Своя анкета стоит в общем списке на своём месте, как её видят другие:
   // с теми же фильтрами и сортировкой, скрытой её нет. Наверх она не закрепляется
-  route('GET', '/api/executors', ({ user, query }) => {
+  route('GET', '/api/executors', ({ query }) => {
     const t = now();
     const where = ['u.is_banned = 0', 'p.is_hidden = 0'];
     const args = [];
@@ -788,7 +784,6 @@ export function createApp({ db, bot, config, log = console }) {
       args.push(like, like, like);
     }
     const minRating = Number(query.min_rating) || 0;
-    const favs = favSet(user.id, 'executor');
     const SELECT = `SELECT u.*, p.*, p.user_id AS uid, p.created_at AS p_created_at,
         (SELECT AVG(rating) FROM reviews r WHERE r.target_id = p.user_id AND r.role = 'executor') AS avg_rating,
         (SELECT COUNT(*) FROM reviews r WHERE r.target_id = p.user_id AND r.role = 'executor') AS reviews_count
@@ -798,7 +793,6 @@ export function createApp({ db, bot, config, log = console }) {
       executor: executorRow(r, t),
       rating: { avg: r.avg_rating ? Math.round(r.avg_rating * 10) / 10 : null, count: r.reviews_count },
       league: leagueOf(r.uid, { ...r, user_id: r.uid, created_at: r.p_created_at }),
-      is_favorite: favs.has(r.uid),
     });
     const rows = q(`${SELECT}
       WHERE ${where.join(' AND ')}
@@ -836,7 +830,6 @@ export function createApp({ db, bot, config, log = console }) {
       can_review: { executor: !!ex && canReview(user.id, target.id, 'executor'), customer: canReview(user.id, target.id, 'customer') },
       my_reviews: { executor: my('executor'), customer: my('customer') },
       is_me: user.id === target.id,
-      is_favorite: isFav(user.id, 'executor', target.id),
     };
   });
 
@@ -903,7 +896,7 @@ export function createApp({ db, bot, config, log = console }) {
     responses_count: r.responses_count ?? undefined,
     customer: r.c_id ? { ...publicUser({ id: r.c_id, first_name: r.c_first, last_name: r.c_last, username: r.c_username, photo_url: r.c_photo }), rating: ratingOf(r.c_id, 'customer'), level: levelBadge(r.c_id) } : undefined,
   });
-  // Статус заказчика для шапки карточки в ленте: значок «Надёжный» или «Проверенный» стоит рядом с именем.
+  // Статус заказчика для карточки в ленте: пометка «Надёжный» или «Проверенный» в правом углу строки заказчика.
   // Только ключ, название и ступень, без счётчиков до следующего статуса
   const levelBadge = (userId) => {
     const l = customerLevelOf(userId);
@@ -927,10 +920,8 @@ export function createApp({ db, bot, config, log = console }) {
   const withNew = (r, row) => ({ ...row, responses_new: r.responses_new });
 
   route('GET', '/api/requests', ({ user, query }) => {
-    const favs = favSet(user.id, 'request');
-    const withFav = (r) => ({ ...requestRow(r), is_favorite: favs.has(r.id) });
     if (query.scope === 'mine') {
-      return { items: q(`${REQ_SELECT} WHERE rq.customer_id = ? ORDER BY rq.status = 'open' DESC, rq.created_at DESC LIMIT 100`).all(user.id).map((r) => withNew(r, withFav(r))) };
+      return { items: q(`${REQ_SELECT} WHERE rq.customer_id = ? ORDER BY rq.status = 'open' DESC, rq.created_at DESC LIMIT 100`).all(user.id).map((r) => withNew(r, requestRow(r))) };
     }
     // «Отклики» → «Мне откликнулись»: все мои запросы, и с откликами, и без. Открытые сверху, закрытые всегда под ними.
     // В каждой группе наверху тот, на который откликнулись последним; запрос без откликов стоит по времени публикации.
@@ -942,7 +933,7 @@ export function createApp({ db, bot, config, log = console }) {
               WHERE r.request_id = rq.id AND a.is_banned = 0) AS last_response_at
           FROM requests rq`)} WHERE rq.customer_id = ?) ORDER BY status = 'open' DESC, COALESCE(last_response_at, created_at) DESC, id DESC LIMIT 100`)
           .all(user.id)
-          .map((r) => ({ ...withNew(r, withFav(r)), last_response_at: r.last_response_at || null })),
+          .map((r) => ({ ...withNew(r, requestRow(r)), last_response_at: r.last_response_at || null })),
       };
     }
     // «Мои» → «Мои отклики»: запросы, на которые я откликнулся. Открытые сверху, закрытые под ними;
@@ -951,7 +942,7 @@ export function createApp({ db, bot, config, log = console }) {
       return {
         items: q(`${REQ_SELECT.replace(' FROM requests rq', ', me.created_at AS my_response_at FROM requests rq')} JOIN responses me ON me.request_id = rq.id AND me.executor_id = ? ORDER BY rq.status = 'open' DESC, me.created_at DESC, me.id DESC LIMIT 100`)
           .all(user.id)
-          .map((r) => ({ ...withFav(r), my_response_at: r.my_response_at })),
+          .map((r) => ({ ...requestRow(r), my_response_at: r.my_response_at })),
       };
     }
     // Своих запросов в ленте нет совсем: они во вкладке «Отклики», в «Мне откликнулись» (scope=inbox)
@@ -985,7 +976,7 @@ export function createApp({ db, bot, config, log = console }) {
       ORDER BY (CASE WHEN rq.bumped_until > ${now()} THEN rq.bump_stars ELSE 0 END) DESC, (rq.bumped_until > ${now()}) DESC,
         rq.created_at + ${CUSTOMER_BOOST_SQL} DESC, rq.id DESC LIMIT 100`).all(...args);
     const mineResp = new Set(q('SELECT request_id FROM responses WHERE executor_id = ?').all(user.id).map((r) => r.request_id));
-    return { items: rows.map((r) => ({ ...withFav(r), i_responded: mineResp.has(r.id) })) };
+    return { items: rows.map((r) => ({ ...requestRow(r), i_responded: mineResp.has(r.id) })) };
   });
 
   // «Отклики» → «Мне откликнулись»: сами отклики на мои запросы, кто и к какому запросу, свежие сверху.
@@ -1097,7 +1088,7 @@ export function createApp({ db, bot, config, log = console }) {
     const r = q(`${REQ_SELECT} WHERE rq.id = ?`).get(params.id);
     if (!r) throw new HttpError(404, 'Запрос не найден');
     const isOwner = r.customer_id === user.id;
-    const out = { request: requestRow(r), is_owner: isOwner, chosen_executor_id: r.chosen_executor_id, is_favorite: isFav(user.id, 'request', r.id) };
+    const out = { request: requestRow(r), is_owner: isOwner, chosen_executor_id: r.chosen_executor_id };
     if (isOwner) {
       if (r.bumped_until > now() && r.status === 'open') out.request.bump_rank = bumpPlace('requests', 'id', r.id, r.bump_stars);
       out.responses = q(`SELECT r.*, u.id AS uid, u.first_name, u.last_name, u.username, u.photo_url, u.private_forwards FROM responses r
@@ -1207,47 +1198,6 @@ export function createApp({ db, bot, config, log = console }) {
     q('INSERT INTO response_withdrawals (request_id, executor_id, response_created_at, created_at) VALUES (?, ?, ?, ?)').run(r.id, user.id, mine.created_at, now());
     q('DELETE FROM responses WHERE id = ?').run(mine.id);
     return { ok: true };
-  });
-
-  // ---------- избранное ----------
-  route('GET', '/api/favorites', ({ user }) => {
-    const t = now();
-    const executors = q(`
-      SELECT u.*, p.*, p.user_id AS uid, p.created_at AS p_created_at,
-        (SELECT AVG(rating) FROM reviews r WHERE r.target_id = p.user_id AND r.role = 'executor') AS avg_rating,
-        (SELECT COUNT(*) FROM reviews r WHERE r.target_id = p.user_id AND r.role = 'executor') AS reviews_count
-      FROM favorites f JOIN executor_profiles p ON p.user_id = f.target_id JOIN users u ON u.id = p.user_id
-      WHERE f.user_id = ? AND f.kind = 'executor' AND u.is_banned = 0 AND p.is_hidden = 0
-      ORDER BY f.created_at DESC LIMIT 200`).all(user.id).map((r) => ({
-      user: publicUser({ ...r, id: r.uid }),
-      executor: executorRow(r, t),
-      rating: { avg: r.avg_rating ? Math.round(r.avg_rating * 10) / 10 : null, count: r.reviews_count },
-      league: leagueOf(r.uid, { ...r, user_id: r.uid, created_at: r.p_created_at }),
-      is_favorite: true,
-    }));
-    const requests = q(`${REQ_SELECT} JOIN favorites f ON f.target_id = rq.id AND f.kind = 'request' AND f.user_id = ?
-      WHERE u.is_banned = 0 ORDER BY rq.status = 'open' DESC, f.created_at DESC LIMIT 200`).all(user.id)
-      .map((r) => ({ ...requestRow(r), is_favorite: true }));
-    return { executors, requests };
-  });
-
-  const favRoute = (kind, check) => {
-    route('POST', `/api/favorites/${kind}/:id`, ({ user, params }) => {
-      check(user, params.id);
-      q('INSERT OR IGNORE INTO favorites (user_id, kind, target_id, created_at) VALUES (?, ?, ?, ?)').run(user.id, kind, params.id, now());
-      return { ok: true, is_favorite: true };
-    });
-    route('DELETE', `/api/favorites/${kind}/:id`, ({ user, params }) => {
-      q('DELETE FROM favorites WHERE user_id = ? AND kind = ? AND target_id = ?').run(user.id, kind, params.id);
-      return { ok: true, is_favorite: false };
-    });
-  };
-  // Себя и свои запросы тоже можно добавить в избранное: всё как с чужими
-  favRoute('executor', (user, id) => {
-    if (!getExecutor(id)) throw new HttpError(404, 'Исполнитель не найден');
-  });
-  favRoute('request', (user, id) => {
-    if (!q('SELECT 1 FROM requests WHERE id = ?').get(id)) throw new HttpError(404, 'Запрос не найден');
   });
 
   // ---------- связь ----------
