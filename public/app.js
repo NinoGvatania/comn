@@ -1046,8 +1046,8 @@ const responsesWord = (n) => `${n} ${plural(n, 'отклик', 'отклика',
 const responsesMark = (n, fresh = 0) =>
   n ? `<span class="resp-mark"><b class="price">${responsesWord(n)}</b>${fresh ? `<span class="badge new">+${fmtCount(fresh)}</span>` : ''}</span>` : '<span class="sub nowrap">нет откликов</span>';
 // Карточка запроса. В ленте сверху маленькой спокойной строкой заказчик (аватар и имя, без рейтинга: главное
-// в карточке сам запрос), справа в углу пометка его статуса, если он Надёжный или Проверенный: запрос от
-// проверенного заказчика. Ниже предмет с меткой «Топ» или «Закрыт», задача и факты, внизу цена крупно
+// в карточке сам запрос), справа в углу его статус, если он Надёжный или Проверенный: запрос от проверенного
+// заказчика. Статус со значком в кружке, как лига у исполнителя. Ниже предмет с меткой «Топ» или «Закрыт», задача и факты, внизу цена крупно
 // и «Откликнуться»: кнопка открывает запрос сразу на форме отклика.
 // В «Моих запросах» (showCustomer: false) заказчика нет, это ты сам: внизу цена и число откликов.
 // when: время справа от предмета (в «Моих запросах» это время последнего отклика)
@@ -1061,7 +1061,7 @@ const requestCard = (r, { showCustomer = true, when = 0 } = {}) => {
       : r.status === 'open' ? `<button class="btn small" data-href="request/${r.id}/respond">Откликнуться</button>` : '';
   return `
   <div class="card tap req-card${!showCustomer && r.responses_new ? ' is-new' : ''}" data-href="request/${r.id}">
-    ${c ? `<div class="req-cust">${avatar(c, 'sm')}<span class="nm ellipsis">${esc(c.name)}</span>${r.is_mine ? '<span class="badge mine">Твой запрос</span>' : clBadge(c.level)}</div>` : ''}
+    ${c ? `<div class="req-cust">${avatar(c, 'sm')}<span class="nm ellipsis">${esc(c.name)}</span>${r.is_mine ? '<span class="badge mine">Твой запрос</span>' : clTag(c.level)}</div>` : ''}
     <div class="row between req-top"><span class="ellipsis">${esc(r.subject || reqKind(r))}</span><span class="row" style="gap:6px;flex:none">${when ? `<span class="nowrap">${ago(when)}</span>` : ''}${r.is_bumped && r.status === 'open' ? `<span class="badge top">${ICON.flame}Топ</span>` : ''}${r.status === 'closed' && showCustomer ? '<span class="badge grey">Закрыт</span>' : ''}</span></div>
     <div class="title">${esc(r.title)}</div>
     <div class="req-facts">${reqFacts(r)}</div>
@@ -1728,7 +1728,7 @@ async function renderRequest([, id, writeTo, respond], alive) {
     action = responseForm(null);
   }
   $app.innerHTML = `${info}
-    <div class="card tap" data-href="user/${c.id}/customer" style="margin-top:10px"><div class="row">${avatar(c)}<div class="grow"><div class="title ellipsis">${esc(c.name)}</div><div class="sub cust-line">заказчик · ${ratingLine(c.rating, 'отзывов пока нет')}${clBadge(c.level)}</div></div><span class="chev-r"></span></div></div>
+    <div class="card tap" data-href="user/${c.id}/customer" style="margin-top:10px"><div class="row">${avatar(c)}<div class="grow"><div class="title ellipsis">${esc(c.name)}</div><div class="sub cust-line">заказчик · ${ratingLine(c.rating, 'отзывов пока нет')}${clTag(c.level)}</div></div><span class="chev-r"></span></div></div>
     <div style="margin-top:12px">${action}</div>`;
   $app.querySelector('[data-contact]')?.addEventListener('click', () => contact(c.id, r.id));
   $app.querySelector('[data-edit-resp]')?.addEventListener('click', () => ((state.editResponse = r.id), router()));
@@ -2271,6 +2271,9 @@ const clEmblem = (key, cls = 'emblem') =>
 // где рядом нет слова «заказчик»
 const clBadge = (l, full = false) =>
   l && l.rank > 0 ? `<span class="badge cl-badge cl-${l.key}">${clIcon(l.key)}${esc(l.title)}${full ? ' заказчик' : ''}</span>` : '';
+// Статус заказчика в строке рядом с именем, так же, как лига исполнителя (leagueTag): кружок цвета статуса
+// со значком и название, без плашки. Только у Надёжного и Проверенного
+const clTag = (l) => (l && l.rank > 0 ? `<span class="lg-tag cl-${l.key}"><span class="lg-dot">${clIcon(l.key)}</span>${esc(l.title)}</span>` : '');
 // Неразрывный пробел: число не отрывается от слова на узком экране
 const closedWord = (n) => `${n}\u00a0${plural(n, 'закрытый запрос', 'закрытых запроса', 'закрытых запросов')}`;
 
