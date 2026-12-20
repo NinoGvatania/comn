@@ -61,6 +61,8 @@ const stars = (n) => `<span class="stars">${'★'.repeat(Math.round(n))}${'☆'.
 // Рейтинг всегда с одним знаком: 5,0 и 4,9 читаются как оценка и стоят ровно в списке
 const fmtRating = (v) => Number(v).toFixed(1).replace('.', ',');
 // Линейные иконки интерфейса (сетка 24×24, обводка)
+// Самолётик (ICON.send) только на кнопках, которые открывают чат в Telegram: «Написать», «Написать заказчику».
+// На остальных кнопках, в том числе «Откликнуться» и «Попросить написать мне», его нет, чтобы не обманывать
 const ICON = {
   flame: '<svg viewBox="0 0 24 24"><path d="M12.5 2.5c.4 3.4 5.5 5.6 5.5 11a6 6 0 0 1-12 0c0-2.6 1.2-4.4 2.6-5.6.1 1.8.9 3 2 3.6-.2-3.7.4-6.4 1.9-9Z"/></svg>',
   send: '<svg viewBox="0 0 24 24"><path d="M21 3 3.5 10.2l6.8 2.9L13.2 20 21 3Z"/><path d="m10.3 13.1 4.2-4.2"/></svg>',
@@ -1024,7 +1026,7 @@ const requestCard = (r, { showCustomer = true, when = 0 } = {}) => {
     ? responsesMark(r.responses_count, r.responses_new)
     : r.i_responded
       ? '<span class="badge ok">Отклик отправлен</span>'
-      : r.status === 'open' ? `<button class="btn small" data-href="request/${r.id}/respond">${ICON.send}Откликнуться</button>` : '';
+      : r.status === 'open' ? `<button class="btn small" data-href="request/${r.id}/respond">Откликнуться</button>` : '';
   return `
   <div class="card tap req-card${!showCustomer && r.responses_new ? ' is-new' : ''}" data-href="request/${r.id}">
     ${c ? `<div class="req-cust">${avatar(c, 'xs')}
@@ -2016,7 +2018,7 @@ async function renderUser([, id, tab, side], alive) {
         <div class="foot">В Comn Course с ${fmtDate(u.created_at)}</div>
       </div>` : ''}
     ${d.is_me ? `<p class="sub" style="text-align:center;margin-top:14px">${ex ? 'Так твою анкету видят заказчики' : 'Так тебя видят исполнители, когда открывают твой запрос'}. У них здесь кнопка «${u.can_open_chat ? 'Написать в Telegram' : 'Попросить написать мне'}»${u.can_open_chat ? '.' : ': чат с тобой по ней не откроется. <a data-privacy>Как исправить</a>'}</p>` : ''}
-    ${!d.is_me ? `<button class="btn block" style="margin-top:12px" data-contact>${ICON.send}${u.can_open_chat ? 'Написать в Telegram' : 'Попросить написать мне'}</button>
+    ${!d.is_me ? `<button class="btn block" style="margin-top:12px" data-contact>${u.can_open_chat ? `${ICON.send}Написать в Telegram` : 'Попросить написать мне'}</button>
       ${u.can_open_chat ? '' : '<p class="sub" style="text-align:center;margin-top:8px">У этого человека скрыт профиль в Telegram, поэтому чат отсюда не открыть. Мы сообщим ему, и он напишет тебе первым.</p>'}` : ex ? '<button class="btn block soft" style="margin-top:10px" data-href="executor/edit">Редактировать анкету</button>' : ''}
     <section class="rv" data-reviews>${reviewsHtml()}</section>
     ${!d.is_me ? '<button class="btn danger block" style="margin-top:18px" data-complain>Пожаловаться</button>' : ''}`;
