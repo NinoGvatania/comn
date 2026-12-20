@@ -36,6 +36,11 @@
   --danger: #d92d20;
   --ok: #1a7f4b;
   --ok-soft: #e1f3e8;
+  /* «Срок вышел»: тёплый жёлтый, плашка на своём запросе и метка */
+  --late: #a8640a;
+  --late-soft: #fff1d6;
+  --late-plate: #fff8e6;
+  --late-line: #f3cf7a;
   --star: #f08c00;
   --btn: #141413;
   --btn-text: #faf9f5;
@@ -68,6 +73,10 @@ html.dark {
   --danger: #ff6b5e;
   --ok: #5fd08f;
   --ok-soft: rgba(95, 208, 143, .14);
+  --late: #ffc35c;
+  --late-soft: rgba(255, 195, 92, .16);
+  --late-plate: rgba(255, 216, 77, .08);
+  --late-line: rgba(255, 216, 77, .32);
   --star: #ffa53a;
   --btn: #f3f2ee;
   --btn-text: #141413;
@@ -150,6 +159,7 @@ button.chip { cursor: pointer; padding: 8px 13px; }
 .badge.ok { background: var(--ok-soft); color: var(--ok); }
 .badge.mine { background: var(--accent-soft); color: var(--accent-text); }
 .badge.grey { background: var(--surface-2); color: var(--hint); }
+.badge.late { background: var(--late-soft); color: var(--late); }
 
 .avatar { width: 44px; height: 44px; border-radius: 50%; flex: none; display: grid; place-items: center; position: relative; overflow: hidden; background: var(--ava, #8a8a8a); font: 400 16px/1 var(--display); color: #fff; }
 /* фото лежит поверх буквы: пока грузится, видна буква */
@@ -317,6 +327,7 @@ html.dark .warn { background: rgba(255, 154, 26, .1); border-color: rgba(255, 15
 .req-facts { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 13.5px; color: var(--text-2); }
 .req-facts > span { display: inline-flex; align-items: center; gap: 5px; min-width: 0; max-width: 100%; }
 .req-facts > span > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.req-facts .hot { color: var(--accent-text); font-weight: 600; }
 .req-facts svg { width: 15px; height: 15px; fill: none; stroke: var(--hint); stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 /* экран запроса */
 .req-info .title { font-size: 19px; margin: 10px 0 8px; }
@@ -868,3 +879,15 @@ html.dark .cl-verified { --lg-tint: #2f3a12; --lg-ink: #d8f27a; }
    На узком экране кнопки встают друг под другом во всю ширину */
 .req-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--line); }
 .req-actions .btn { flex: 1 1 0; min-width: max-content; }
+
+/* Свой запрос, у которого вышел срок: плашка над карточкой с тремя ответами, как в сообщении бота */
+.late-plate { background: var(--late-plate); border: 1.5px solid var(--late-line); margin-bottom: 12px; }
+.late-plate .head { display: flex; gap: 10px; align-items: flex-start; }
+.late-plate .ic { width: 34px; height: 34px; flex: none; border-radius: 50%; background: var(--c-yellow); border: 2px solid var(--c-ink); display: grid; place-items: center; }
+.late-plate .ic svg { width: 18px; height: 18px; fill: none; stroke: var(--c-ink); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.late-plate .sub { margin-top: 3px; }
+.late-plate .acts { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 12px; }
+.late-plate .acts .btn:first-child { grid-column: 1 / -1; }
+.fact .late-note { display: block; margin-top: 3px; font: 500 12.5px/1.2 var(--body); color: var(--late); }
+.field.need .picker { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+.field .req-star { color: var(--accent); font-weight: 700; }

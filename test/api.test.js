@@ -5,12 +5,13 @@ import { openDb } from '../src/db.js';
 import { createApp } from '../src/app.js';
 import { createBotHandler } from '../src/bot.js';
 import { signInitData, validateInitData } from '../src/telegram.js';
+import { parseDeadlineText, fmtDate, addDays, mskDate } from '../src/deadline.js';
 
 const TOKEN = '123456:TEST';
 const config = {
   botToken: TOKEN, webappUrl: 'https://app.example', adminIds: [999], devAuth: false,
   prices: { bumpMinStars: 50, bumpMaxStars: 10000, bumpHours: 24, bumpPresets: [50, 100, 250, 500, 1000] },
-  reviewAskAfterHours: 48,
+  reviewAskAfterHours: 72,
 };
 
 // stars: транзакции бота для getStarTransactions (массив в том порядке, в каком их отдаёт Telegram)
@@ -55,9 +56,14 @@ const appUrl = (m, row = 0) => m.reply_markup.inline_keyboard[row]?.[0]?.web_app
 
 const initFor = (user, extra = {}) => signInitData({ auth_date: String(Math.floor(Date.now() / 1000)), user: JSON.stringify(user), query_id: 'x', ...extra }, TOKEN);
 
+// Срок по Москве через n дней (YYYY-MM-DD), как его присылает календарь приложения
+const inDays = (n) => new Date(Date.now() + 3 * 3600 * 1000 + n * 86400 * 1000).toISOString().slice(0, 10);
+
 function client(port, user, extra) {
   const init = user ? initFor(user, extra) : '';
   return async (method, path, body) => {
+    // Срок у запроса обязателен: где тест его не задаёт, ставим через неделю
+    if (method === 'POST' && path === '/api/requests' && body && !('deadline_date' in body) && !('deadline' in body)) body = { ...body, deadline_date: inDays(7) };
     const res = await fetch(`http://127.0.0.1:${port}${path}`, {
       method, headers: { 'content-type': 'application/json', ...(init ? { authorization: 'tma ' + init } : {}) },
       body: body ? JSON.stringify(body) : undefined,
@@ -305,44 +311,43 @@ test('полный сценарий: запрос → отклик → конт�
     await botHandler.handleUpdate({ update_id: 6, message: { message_id: 3, chat: { id: 999, type: 'private' }, from: { id: 999, first_name: 'Admin' }, text: '/ban 30' } });
     assert.equal((await exec2('GET', '/api/me')).status, 403);
 
-    // Напоминания бота через 48 ч. Пара Маша и Петя: запрос закрыт, оба уже оценили друг друга, писать некому
-    db.prepare('UPDATE contacts SET created_at = created_at - 49*3600').run();
-    db.prepare('UPDATE requests SET closed_at = closed_at - 49*3600').run();
+    // Напоминание об отзыве через 3 дня после сделки. Пара Маша и Петя: запрос закрыт, оба уже оценили друг друга
+    const day = { hour: 12 }; // днём по Москве: ночью бот молчит
+    db.prepare('UPDATE contacts SET created_at = created_at - 73*3600').run();
+    db.prepare('UPDATE requests SET closed_at = closed_at - 73*3600').run();
     sent.length = 0;
-    assert.equal(app.tick(), 0, 'Маша уже оценила Петю как исполнителя, Петя Машу как заказчика: спрашивать некого');
+    assert.equal(app.tick(day), 0, 'Маша уже оценила Петю как исполнителя, Петя Машу как заказчика: спрашивать некого');
     const msgTo = (id) => sent.find((s) => s.method === 'sendMessage' && s.body.chat_id === id)?.body;
-    const H49 = Math.floor(Date.now() / 1000) - 49 * 3600;
-    // Переписка по открытому запросу: заказчика один раз зовут закрыть запрос и выбрать, кто помог
+    const H73 = Math.floor(Date.now() / 1000) - 73 * 3600;
+    // Переписка по открытому запросу больше не повод писать: о сделке бот спросит, когда выйдет срок
     db.prepare("INSERT INTO users (id, first_name, created_at, last_seen_at) VALUES (50, 'Н', 0, 0), (51, 'О', 0, 0)").run();
-    const open50 = Number(db.prepare("INSERT INTO requests (customer_id, category, title, created_at) VALUES (50, 'work', 'Контрольная', ?)").run(H49).lastInsertRowid);
-    db.prepare('INSERT INTO contacts (from_user, to_user, request_id, created_at) VALUES (50, 20, ?, ?), (51, 50, ?, ?)').run(open50, H49, open50, H49);
-    assert.equal(app.tick(), 1, 'одно напоминание на запрос, хотя писали двое');
-    assert.match(msgTo(50).text, /Договорились\?<\/b>\n\nПо запросу «Контрольная» вы связались с <a href="tg:\/\/user\?id=20">Петя<\/a>\.\n\nЕсли тебе помогли, закрой запрос и выбери, кто помог/);
-    assert.equal(appUrl(msgTo(50)), `https://app.example/#request/${open50}`);
-    assert.equal(msgTo(20), undefined, 'исполнителю закрывать нечего');
-    assert.equal(app.tick(), 0, 'второй раз не зовём');
-    // Переписка из каталога без запроса сделкой не станет: о ней бот молчит
+    const open50 = Number(db.prepare("INSERT INTO requests (customer_id, category, title, deadline_date, created_at) VALUES (50, 'work', 'Контрольная', ?, ?)").run(inDays(5), H73).lastInsertRowid);
+    db.prepare('INSERT INTO contacts (from_user, to_user, request_id, created_at) VALUES (50, 20, ?, ?), (51, 50, ?, ?)').run(open50, H73, open50, H73);
+    // Переписка из каталога без запроса сделкой не станет: о ней бот тоже молчит
     db.prepare("INSERT INTO users (id, first_name, created_at, last_seen_at) VALUES (52, 'П', 0, 0)").run();
-    db.prepare('INSERT INTO contacts (from_user, to_user, created_at) VALUES (52, 20, ?)').run(H49);
-    assert.equal(app.tick(), 0);
-    // Сделка закрыта двое суток назад, оценок нет: зовём обоих
+    db.prepare('INSERT INTO contacts (from_user, to_user, created_at) VALUES (52, 20, ?)').run(H73);
+    assert.equal(app.tick(day), 0);
+    // Сделка закрыта 3 дня назад, оценок нет: зовём обоих
     sent.length = 0;
-    const d50 = deal(db, 50, 20, 49 * 3600);
+    const d50 = deal(db, 50, 20, 73 * 3600);
     db.prepare("UPDATE requests SET title = 'Контрольная' WHERE id = ?").run(d50);
-    assert.equal(app.tick(), 2, 'напоминание получают оба');
-    assert.match(msgTo(50).text, /Как всё прошло\?<\/b>\n\nЗапрос «Контрольная» закрыт\. Исполнитель: <a href="tg:\/\/user\?id=20">Петя<\/a>\./);
+    assert.equal(app.tick({ hour: 22 }), 0, 'в 22:00 по Москве не пишем');
+    assert.equal(app.tick(day), 2, 'напоминание получают оба');
+    assert.match(msgTo(50).text, /Пара слов об исполнителе\?<\/b>\n\nВы договорились по запросу «Контрольная»\. Исполнитель: <a href="tg:\/\/user\?id=20">Петя<\/a>\./);
     assert.equal(appUrl(msgTo(50)), 'https://app.example/#user/20/review/executor', 'кнопка сразу открывает отзыв об исполнителе');
-    assert.match(msgTo(20).text, /Заказчик: /);
+    assert.match(msgTo(20).text, /Как прошло с заказчиком\?<\/b>\n\nЗапрос «Контрольная», заказчик: /);
     assert.equal(appUrl(msgTo(20)), 'https://app.example/#user/50/review/customer', 'исполнителю кнопка на отзыв о заказчике');
-    assert.equal(app.tick(), 0, 'второй раз не спрашиваем');
-    // Свежая сделка ждёт двое суток; кто свою оценку уже поставил, того не беспокоим
+    assert.equal(app.tick(day), 0, 'второй раз не спрашиваем');
+    // Свежая сделка ждёт 3 дня; кто свою оценку уже поставил, того не беспокоим
     db.prepare("INSERT INTO users (id, first_name, created_at, last_seen_at) VALUES (60, 'К', 0, 0)").run();
     deal(db, 60, 20);
-    assert.equal(app.tick(), 0, 'ещё рано');
-    db.prepare("UPDATE requests SET closed_at = closed_at - 49*3600 WHERE customer_id = 60").run();
+    assert.equal(app.tick(day), 0, 'ещё рано');
+    db.prepare("UPDATE requests SET closed_at = closed_at - 73*3600 WHERE customer_id = 60").run();
     db.prepare("INSERT INTO reviews (author_id, target_id, role, rating, text, created_at, updated_at) VALUES (60, 20, 'executor', 5, '', 0, 0)").run();
     sent.length = 0;
-    assert.equal(app.tick(), 1);
+    assert.equal(app.tick(day), 0, 'Пете сегодня уже напоминали: не чаще раза в сутки');
+    db.prepare('UPDATE users SET nudged_at = nudged_at - 21*3600').run();
+    assert.equal(app.tick(day), 1);
     assert.equal(sent[0].body.chat_id, 20, 'спрашиваем только Петю');
   } finally {
     server.close();
@@ -2372,6 +2377,186 @@ test('закрытая личка: тех, кто был таким ещё до 
     // Второй проход никого не трогает: предупреждённым не повторяем, а у Дины теперь юзернейм
     assert.equal(await app.warnClosedChats(), 0);
     assert.deepEqual([60, 61, 62].map(warnsTo), [1, 0, 1]);
+  } finally {
+    server.close();
+  }
+});
+
+test('срок: дата из старой записи словами', () => {
+  const dec18 = Date.parse('2026-12-18T09:00:00Z') / 1000;
+  assert.equal(parseDeadlineText('20 декабря', dec18), '2026-12-20');
+  assert.equal(parseDeadlineText('сегодня, 18 декабря', dec18), '2026-12-18');
+  assert.equal(parseDeadlineText('5 января', dec18), '2027-01-05', 'без года: ближайшая такая дата после публикации');
+  assert.equal(parseDeadlineText('5 января 2028', dec18), '2028-01-05');
+  assert.equal(parseDeadlineText('до пятницы', dec18), null);
+  assert.equal(parseDeadlineText('31 февраля', dec18), null);
+  assert.equal(fmtDate('2026-12-20', '2026-12-18'), '20 декабря');
+  assert.equal(fmtDate('2027-01-05', '2026-12-18'), '5 января 2027');
+});
+
+test('срок запроса: обязателен, после него запрос уходит из ленты, бот спрашивает, как всё сложилось', async () => {
+  const { db, sent, app, botHandler, server, port } = await setup();
+  try {
+    const masha = client(port, { id: 10, first_name: 'Маша', username: 'masha' });
+    const petya = client(port, { id: 20, first_name: 'Петя', username: 'petya' });
+    const olya = client(port, { id: 30, first_name: 'Оля', username: 'olya' });
+    await petya('PUT', '/api/executor', { university: 'НИУ ВШЭ', subjects: ['Физика'] });
+    await olya('PUT', '/api/executor', { university: 'МФТИ', subjects: ['Физика'] });
+    const day = { hour: 12 };
+    const base = { category: 'work', title: 'Задачи по физике', subject: 'Физика' };
+
+    // Без срока, в прошлом и дальше трёх месяцев не опубликовать
+    let r = await masha('POST', '/api/requests', { ...base, deadline_date: '' });
+    assert.equal(r.status, 400);
+    assert.match(r.data.error, /Выбери срок/);
+    assert.equal((await masha('POST', '/api/requests', { ...base, deadline_date: addDays(mskDate(), -1) })).status, 400);
+    assert.equal((await masha('POST', '/api/requests', { ...base, deadline_date: addDays(mskDate(), 93) })).status, 400);
+    assert.equal((await masha('POST', '/api/requests', { ...base, deadline_date: '2026-02-30' })).status, 400);
+    // Старое приложение присылает срок словами: тоже годится
+    r = await masha('POST', '/api/requests', { ...base, deadline: fmtDate(addDays(mskDate(), 2)) });
+    assert.equal(r.status, 200);
+    assert.equal((await masha('GET', `/api/requests/${r.data.id}`)).data.request.deadline_date, addDays(mskDate(), 2));
+
+    sent.length = 0;
+    const id = (await masha('POST', '/api/requests', { ...base, deadline_date: inDays(3) })).data.id;
+    r = await masha('GET', `/api/requests/${id}`);
+    assert.equal(r.data.request.deadline_date, inDays(3));
+    assert.equal(r.data.request.deadline, fmtDate(inDays(3)));
+    assert.match(textOf(sent.find((s) => s.body?.chat_id === 20)), new RegExp(`срок: до ${fmtDate(inDays(3))}`), 'срок в уведомлении исполнителю');
+    await petya('POST', `/api/requests/${id}/responses`, { message: 'Решу', price: 1500 });
+    await masha('POST', '/api/contact', { user_id: 30, request_id: id });
+
+    // Срок прошёл: запрос уходит из ленты, откликнуться нельзя
+    db.prepare('UPDATE requests SET deadline_date = ? WHERE id = ?').run(addDays(mskDate(), -1), id);
+    sent.length = 0;
+    assert.equal(app.tick({ hour: 23 }), 0, 'ночью из ленты убирает, но не пишет');
+    assert.equal(db.prepare('SELECT status FROM requests WHERE id = ?').get(id).status, 'expired');
+    assert.ok(!(await olya('GET', '/api/requests')).data.items.some((x) => x.id === id), 'в ленте его нет');
+    r = await olya('POST', `/api/requests/${id}/responses`, { message: 'Я!' });
+    assert.equal(r.status, 400);
+    assert.match(r.data.error, /Срок по запросу вышел/);
+    r = await masha('GET', `/api/requests/${id}`);
+    assert.equal(r.data.request.status, 'expired');
+    assert.ok(r.data.request.expired_at);
+
+    // Днём один вопрос с кнопками прямо в чате
+    assert.equal(app.tick(day), 1);
+    const ask = sent.find((s) => s.method === 'sendMessage' && s.body.chat_id === 10).body;
+    assert.match(ask.text, /Срок по запросу вышел<\/b>\n\n«Задачи по физике», срок был .+\. Запрос убран из ленты/);
+    const kb = ask.reply_markup.inline_keyboard;
+    assert.deepEqual(kb.map((row) => row.map((b) => b.callback_data)), [[`dl:${id}:deal`], [`dl:${id}:more`, `dl:${id}:no`]]);
+    assert.equal(app.tick(day), 0, 'второй раз не спрашиваем');
+
+    const press = async (from, data) => {
+      sent.length = 0;
+      await botHandler.handleUpdate({ update_id: 1, callback_query: { id: 'cq', from: { id: from, first_name: 'X' }, data, message: { message_id: 77, chat: { id: from } } } });
+      return { answer: sent.find((s) => s.method === 'answerCallbackQuery')?.body, edit: sent.find((s) => s.method === 'editMessageText')?.body };
+    };
+    // Чужой человек кнопкой ничего не сделает
+    let p = await press(30, `dl:${id}:no`);
+    assert.equal(p.answer.text, 'Запрос не найден');
+    assert.equal(p.edit, undefined);
+    assert.equal(db.prepare('SELECT status FROM requests WHERE id = ?').get(id).status, 'expired');
+
+    // «Договорились» → кто откликнулся и кому писали
+    p = await press(10, `dl:${id}:deal`);
+    assert.match(p.edit.text, /С кем договорились\?/);
+    assert.equal(p.edit.message_id, 77, 'то же сообщение меняется на месте');
+    const names = p.edit.reply_markup.inline_keyboard.map((row) => row[0].text);
+    assert.deepEqual(names, ['Петя · 1\u00a0500 ₽', 'Оля', 'С кем-то не отсюда', '← Назад']);
+    assert.equal((await press(10, `dl:${id}:w:999`)).answer.text, 'Этот человек не связан с запросом');
+    p = await press(10, `dl:${id}:w:20`);
+    assert.match(p.edit.text, /Запрос закрыт<\/b>\n\nИсполнитель: <a href="tg:\/\/user\?id=20">Петя<\/a>/);
+    assert.equal(p.edit.reply_markup.inline_keyboard[0][0].web_app.url, 'https://app.example/#user/20/review/executor');
+    assert.match(textOf(sent.find((s) => s.method === 'sendMessage' && s.body.chat_id === 20)), /Тебя выбрали исполнителем/);
+    const closed = db.prepare('SELECT status, chosen_executor_id FROM requests WHERE id = ?').get(id);
+    assert.deepEqual({ ...closed }, { status: 'closed', chosen_executor_id: 20 });
+    assert.equal((await masha('POST', '/api/reviews', { target_id: 20, role: 'executor', rating: 5 })).status, 200, 'сделка есть: можно оценить');
+    // Старое сообщение после закрытия ничего не ломает
+    assert.equal((await press(10, `dl:${id}:more`)).answer.text, 'Запрос уже закрыт');
+
+    // «Ещё нужен» → +неделя: запрос снова в ленте с новым сроком
+    const id2 = (await masha('POST', '/api/requests', { ...base, title: 'Лабы', deadline_date: inDays(1) })).data.id;
+    db.prepare("UPDATE requests SET deadline_date = ?, status = 'expired', expired_at = 1 WHERE id = ?").run(addDays(mskDate(), -2), id2);
+    p = await press(10, `dl:${id2}:deal`);
+    assert.deepEqual(p.edit.reply_markup.inline_keyboard.map((row) => row[0].text), ['С кем-то не отсюда', '← Назад'], 'откликов нет: только «не отсюда»');
+    p = await press(10, `dl:${id2}:more`);
+    assert.deepEqual(p.edit.reply_markup.inline_keyboard[0].map((b) => b.callback_data), [`dl:${id2}:x:3`, `dl:${id2}:x:7`, `dl:${id2}:x:14`]);
+    assert.equal(p.edit.reply_markup.inline_keyboard[1][0].web_app.url, `https://app.example/#request/${id2}/edit`);
+    p = await press(10, `dl:${id2}:x:7`);
+    assert.match(p.edit.text, new RegExp(`Новый срок: ${fmtDate(inDays(7))}`));
+    let row = db.prepare('SELECT * FROM requests WHERE id = ?').get(id2);
+    assert.equal(row.status, 'open');
+    assert.equal(row.deadline_date, inDays(7));
+    assert.equal(row.deadline_asked, 0, 'после нового срока спросим снова');
+    assert.ok((await olya('GET', '/api/requests')).data.items.some((x) => x.id === id2), 'снова в ленте');
+    // «Уже не нужен»
+    db.prepare("UPDATE requests SET status = 'expired' WHERE id = ?").run(id2);
+    p = await press(10, `dl:${id2}:no`);
+    assert.match(p.edit.text, /Запрос закрыт/);
+    row = db.prepare('SELECT * FROM requests WHERE id = ?').get(id2);
+    assert.equal(row.status, 'closed');
+    assert.equal(row.chosen_executor_id, null);
+
+    // Открыть снова после срока можно только с новой датой; пока срок не прошёл, он остаётся прежним
+    assert.equal((await masha('POST', `/api/requests/${id2}/reopen`, {})).status, 200);
+    assert.equal(db.prepare('SELECT deadline_date FROM requests WHERE id = ?').get(id2).deadline_date, inDays(7));
+    db.prepare("UPDATE requests SET status = 'closed', deadline_date = ? WHERE id = ?").run(addDays(mskDate(), -1), id2);
+    r = await masha('POST', `/api/requests/${id2}/reopen`, {});
+    assert.equal(r.status, 400);
+    assert.equal(r.data.code, 'deadline_required');
+    assert.equal((await masha('POST', `/api/requests/${id2}/reopen`, { deadline_date: inDays(5) })).status, 200);
+    assert.equal(db.prepare('SELECT deadline_date FROM requests WHERE id = ?').get(id2).deadline_date, inDays(5));
+
+    // Перенести срок из приложения и правкой формы
+    db.prepare("UPDATE requests SET status = 'expired', deadline_date = ? WHERE id = ?").run(addDays(mskDate(), -1), id2);
+    r = await masha('POST', `/api/requests/${id2}/extend`, { deadline_date: inDays(10) });
+    assert.equal(r.status, 200);
+    assert.equal(r.data.deadline_date, inDays(10));
+    assert.equal(db.prepare('SELECT status FROM requests WHERE id = ?').get(id2).status, 'open');
+    db.prepare("UPDATE requests SET status = 'expired', deadline_date = ? WHERE id = ?").run(addDays(mskDate(), -1), id2);
+    assert.equal((await masha('PUT', `/api/requests/${id2}`, { ...base, title: 'Лабы' })).status, 200, 'правка без новой даты: срок прежний');
+    assert.equal(db.prepare('SELECT status FROM requests WHERE id = ?').get(id2).status, 'expired');
+    assert.equal((await masha('PUT', `/api/requests/${id2}`, { ...base, title: 'Лабы', deadline_date: inDays(4) })).status, 200);
+    assert.equal(db.prepare('SELECT status FROM requests WHERE id = ?').get(id2).status, 'open', 'новая дата в форме возвращает запрос в ленту');
+    assert.equal((await olya('POST', `/api/requests/${id2}/extend`, { deadline_date: inDays(4) })).status, 404, 'чужой запрос');
+
+    // Месяц без ответа: запрос закрывается сам, без сообщений
+    db.prepare("UPDATE requests SET status = 'expired', expired_at = ?, deadline_asked = 1 WHERE id = ?").run(Math.floor(Date.now() / 1000) - 31 * 86400, id2);
+    sent.length = 0;
+    app.tick(day);
+    assert.equal(db.prepare('SELECT status FROM requests WHERE id = ?').get(id2).status, 'closed');
+    assert.equal(sent.filter((s) => s.method === 'sendMessage').length, 0);
+  } finally {
+    server.close();
+  }
+});
+
+test('совет «пока без откликов»: один раз, через сутки, не чаще раза в день на человека', async () => {
+  const { db, sent, app, server, port } = await setup();
+  try {
+    const masha = client(port, { id: 10, first_name: 'Маша', username: 'masha' });
+    const day = { hour: 12 };
+    const mk = async (extra) => (await masha('POST', '/api/requests', { category: 'work', title: 'Задачи', subject: 'Физика', ...extra })).data.id;
+    const a = await mk({ university: 'МГУ', deadline_date: inDays(7) });
+    const b = await mk({ budget: 2000, deadline_date: inDays(7) });
+    const soon = await mk({ deadline_date: inDays(1) });
+    assert.equal(app.tick(day), 0, 'сутки ещё не прошли');
+    db.prepare('UPDATE requests SET created_at = created_at - 25*3600').run();
+    sent.length = 0;
+    assert.equal(app.tick(day), 1, 'два запроса ждут совета, но человеку не больше одного напоминания в сутки');
+    const msg = sent.find((s) => s.method === 'sendMessage').body;
+    assert.match(msg.text, /Пока без откликов<\/b>\n\nНа запрос «Задачи» за сутки никто не откликнулся\. Обычно помогает одно из этого:\n• указать бюджет: с ценой откликаются охотнее\n• показать запрос всем вузам, а не только МГУ\n• поднять запрос в топ ленты/);
+    assert.equal(appUrl(msg), `https://app.example/#request/${a}/edit`);
+    assert.equal(db.prepare('SELECT hint_asked FROM requests WHERE id = ?').get(soon).hint_asked, 1, 'до срока меньше двух дней: совет не нужен');
+    db.prepare('UPDATE users SET nudged_at = nudged_at - 21*3600').run();
+    sent.length = 0;
+    assert.equal(app.tick(day), 1);
+    const msgB = sent.find((s) => s.method === 'sendMessage').body;
+    assert.ok(!/бюджет/.test(msgB.text) && !/вузам/.test(msgB.text), 'бюджет и вуз уже не советуем');
+    assert.equal(appUrl(msgB), `https://app.example/#request/${b}/edit`);
+    db.prepare('UPDATE users SET nudged_at = 0').run();
+    assert.equal(app.tick(day), 0, 'каждому запросу один раз');
   } finally {
     server.close();
   }

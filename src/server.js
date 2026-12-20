@@ -24,7 +24,7 @@ if (config.botToken) {
     await bot.call('setWebhook', {
       url: `${config.webappUrl}/tg/webhook`,
       secret_token: app.webhookSecret(),
-      allowed_updates: ['message', 'pre_checkout_query'],
+      allowed_updates: ['message', 'pre_checkout_query', 'callback_query'],
     });
     console.log('Бот: вебхук', `${config.webappUrl}/tg/webhook`);
   } else {

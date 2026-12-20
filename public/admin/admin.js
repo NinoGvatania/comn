@@ -456,7 +456,7 @@ const VIEWS = {
       title: 'Запросы',
       path: '/requests',
       search: 'Текст, предмет, #номер или id заказчика',
-      filters: [['status', [['all', 'Все'], ['open', 'Открытые'], ['bumped', 'В топе'], ['closed', 'Закрытые'], ['removed', 'Сняты модератором']]]],
+      filters: [['status', [['all', 'Все'], ['open', 'Открытые'], ['bumped', 'В топе'], ['expired', 'Срок вышел'], ['closed', 'Закрытые'], ['removed', 'Сняты модератором']]]],
       columns: ['#', 'Запрос', 'Заказчик', 'Откликов ', 'Статус', 'Создан'],
       row: (r) => `<td class="hint">${r.id}</td><td><div class="clip"><b>${h(r.title)}</b></div><div class="hint clip">${h([r.subject, r.university].filter(Boolean).join(' · '))}</div></td>
         <td>${person(r.customer)}</td><td class="num">${num(r.responses_count)}</td><td>${requestStatus(r)}</td><td class="nowrap">${fmtDate(r.created_at)}</td>`,
@@ -540,7 +540,7 @@ const VIEWS = {
 };
 
 const requestStatus = (r) =>
-  r.moderated ? '<span class="badge red">снят</span>' : r.status === 'open' ? `<span class="badge green">открыт</span>${r.is_bumped ? ' <span class="badge orange">в топе</span>' : ''}` : '<span class="badge">закрыт</span>';
+  r.moderated ? '<span class="badge red">снят</span>' : r.status === 'open' ? `<span class="badge green">открыт</span>${r.is_bumped ? ' <span class="badge orange">в топе</span>' : ''}` : r.status === 'expired' ? '<span class="badge orange">срок вышел</span>' : '<span class="badge">закрыт</span>';
 
 const paymentRow = (p, withUser) => `<td class="nowrap">${fmtDate(p.created_at)}</td>${withUser ? `<td>${person(p.user)}</td>` : ''}
   <td>${h(p.product_title)}${p.request_id ? ` <a href="#requests/${p.request_id}">#${p.request_id}</a>` : ''}<div class="hint" style="font-size:11.5px;word-break:break-all">${h(p.charge_id || '')}</div></td>

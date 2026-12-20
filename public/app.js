@@ -914,8 +914,15 @@ const fmtDay = (dt) => {
   if (sameDay(dt, addDays(today, 1))) return 'завтра, ' + s;
   return s;
 };
-function pickDate({ selected, onDone }) {
+// Дата для сервера: YYYY-MM-DD по календарю телефона, и обратно
+const isoDay = (dt) => `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`;
+const fromIso = (s) => (s ? new Date(+s.slice(0, 4), +s.slice(5, 7) - 1, +s.slice(8, 10)) : null);
+// Срок запроса не дальше трёх месяцев (сервер проверяет то же)
+const MAX_DEADLINE_DAYS = 92;
+// required: «Без срока» нет, вместо неё совет брать дату с запасом (срок запроса обязателен)
+function pickDate({ selected, onDone, required = false }) {
   const today = dayStart(new Date());
+  const last = required ? addDays(today, MAX_DEADLINE_DAYS) : null;
   let view = new Date((selected || today).getFullYear(), (selected || today).getMonth(), 1);
   const quick = [['Сегодня', today], ['Завтра', addDays(today, 1)], ['Через 3 дня', addDays(today, 3)], ['Через неделю', addDays(today, 7)]];
   openSheet('Срок', '<div data-cal></div>', (sheet) => {
@@ -927,24 +934,27 @@ function pickDate({ selected, onDone }) {
       for (let i = 1; i <= days; i++) {
         const dt = new Date(view.getFullYear(), view.getMonth(), i);
         const cls = [sameDay(dt, selected) && 'on', sameDay(dt, today) && 'today'].filter(Boolean).join(' ');
-        cells.push(`<button class="${cls}" data-day="${i}" ${dt < today ? 'disabled' : ''}>${i}</button>`);
+        cells.push(`<button class="${cls}" data-day="${i}" ${dt < today || (last && dt > last) ? 'disabled' : ''}>${i}</button>`);
       }
       const canPrev = view > new Date(today.getFullYear(), today.getMonth(), 1);
+      const canNext = !last || view < new Date(last.getFullYear(), last.getMonth(), 1);
       box.innerHTML = `
         <div class="chips" style="margin-bottom:14px">${quick.map(([t, dt], i) => `<button class="chip ${sameDay(dt, selected) ? 'on' : ''}" data-q="${i}">${t}</button>`).join('')}</div>
         <div class="cal card">
           <div class="cal-head"><button class="icon-btn" data-m="-1" ${canPrev ? '' : 'disabled'} aria-label="Назад"><svg viewBox="0 0 24 24"><path d="m14 6-6 6 6 6"/></svg></button>
             <b>${MONTHS[view.getMonth()]} ${view.getFullYear() !== today.getFullYear() ? view.getFullYear() : ''}</b>
-            <button class="icon-btn" data-m="1" aria-label="Вперёд"><svg viewBox="0 0 24 24"><path d="m10 6 6 6-6 6"/></svg></button></div>
+            <button class="icon-btn" data-m="1" ${canNext ? '' : 'disabled'} aria-label="Вперёд"><svg viewBox="0 0 24 24"><path d="m10 6 6 6-6 6"/></svg></button></div>
           <div class="cal-grid cal-wd">${['пн', 'вт', 'ср', 'чт', 'пт', 'сб', 'вс'].map((w) => `<span>${w}</span>`).join('')}</div>
           <div class="cal-grid">${cells.join('')}</div>
         </div>
-        <button class="btn soft block" style="margin-top:12px" data-none>Без срока</button>`;
+        ${required
+          ? '<p class="sub" style="margin:12px 2px 0;text-align:center">Не знаешь точно? Ставь дату с запасом,<br>перенести срок можно в один тап.</p>'
+          : '<button class="btn soft block" style="margin-top:12px" data-none>Без срока</button>'}`;
       box.querySelectorAll('[data-m]').forEach((b) => b.addEventListener('click', () => ((view = new Date(view.getFullYear(), view.getMonth() + +b.dataset.m, 1)), draw())));
       const done = (dt) => (haptic('light'), closeSheet(), onDone(dt));
       box.querySelectorAll('[data-day]').forEach((b) => b.addEventListener('click', () => done(new Date(view.getFullYear(), view.getMonth(), +b.dataset.day))));
       box.querySelectorAll('[data-q]').forEach((b) => b.addEventListener('click', () => done(quick[b.dataset.q][1])));
-      box.querySelector('[data-none]').addEventListener('click', () => done(null));
+      box.querySelector('[data-none]')?.addEventListener('click', () => done(null));
     };
     draw();
   });
@@ -1035,11 +1045,30 @@ const fmtDeadline = (s) => String(s || '').replace(/^(сегодня|завтр�
 // Вид помощи: тип работы, а если его не выбрали, то раздел («Помощь с экзаменами»)
 const reqKind = (r) => r.work_type || catTitle(r.category);
 // Факты под заголовком: вуз, срок, вид помощи. У каждого своя иконка, на новую строку факт уходит целиком
-const reqFacts = (r) =>
-  [[ICON.uni, r.university || 'Любой вуз'], [ICON.calendar, fmtDeadline(r.deadline)], [ICON.tag, r.subject ? reqKind(r) : '']]
+// Срок в карточке: «до 23 декабря», а последние два дня выделены: «сегодня последний день», «до завтра».
+// hot: срочно (выделяем цветом). Старые запросы без даты показывают срок словами, как его записали
+const daysLeft = (r) => (r.deadline_date ? Math.round((fromIso(r.deadline_date) - dayStart(new Date())) / 864e5) : null);
+const dayMonth = (dt) => dt.toLocaleDateString('ru-RU', { day: 'numeric', month: 'long', ...(dt.getFullYear() !== new Date().getFullYear() ? { year: 'numeric' } : {}) });
+const deadlineInfo = (r) => {
+  const n = daysLeft(r);
+  if (r.status === 'expired') return { text: 'срок вышел' };
+  if (n === null) return { text: fmtDeadline(r.deadline) };
+  if (r.status === 'open' && n <= 0) return { text: 'сегодня последний день', hot: true };
+  if (r.status === 'open' && n === 1) return { text: 'до завтра', hot: true };
+  return { text: 'до ' + dayMonth(fromIso(r.deadline_date)) };
+};
+// Сколько прошло после срока: «вышел вчера», «вышел 3 дня назад»
+const lateText = (r) => {
+  const n = -daysLeft(r);
+  return n <= 1 ? 'вышел вчера' : `вышел ${n} ${plural(n, 'день', 'дня', 'дней')} назад`;
+};
+const reqFacts = (r) => {
+  const dl = deadlineInfo(r);
+  return [[ICON.uni, r.university || 'Любой вуз'], [ICON.calendar, dl.text, dl.hot], [ICON.tag, r.subject ? reqKind(r) : '']]
     .filter(([, v]) => v)
-    .map(([ic, v]) => `<span>${ic}<span>${esc(v)}</span></span>`)
+    .map(([ic, v, hot]) => `<span>${ic}<span${hot ? ' class="hot"' : ''}>${esc(v)}</span></span>`)
     .join('');
+};
 const responsesWord = (n) => `${n} ${plural(n, 'отклик', 'отклика', 'откликов')}`;
 // Отклики в нижней строке карточки: число жирным, а пока их нет, спокойная подпись
 // fresh: сколько из них автор ещё не видел, оранжевой меткой рядом
@@ -1063,7 +1092,7 @@ const requestCard = (r, { showCustomer = true, when = 0 } = {}) => {
   return `
   <div class="card tap req-card${!showCustomer && r.responses_new ? ' is-new' : ''}" data-href="request/${r.id}">
     ${c ? `<div class="req-cust">${avatar(c, 'sm')}<span class="nm ellipsis">${esc(c.name)}</span>${r.is_mine ? '<span class="badge mine">Твой запрос</span>' : clTag(c.level)}</div>` : ''}
-    <div class="row between req-top"><span class="ellipsis">${esc(r.subject || reqKind(r))}</span><span class="row" style="gap:6px;flex:none">${when ? `<span class="nowrap">${ago(when)}</span>` : ''}${r.is_bumped && r.status === 'open' ? `<span class="badge top">${ICON.flame}Топ</span>` : ''}${r.status === 'closed' && showCustomer ? '<span class="badge grey">Закрыт</span>' : ''}</span></div>
+    <div class="row between req-top"><span class="ellipsis">${esc(r.subject || reqKind(r))}</span><span class="row" style="gap:6px;flex:none">${when ? `<span class="nowrap">${ago(when)}</span>` : ''}${r.is_bumped && r.status === 'open' ? `<span class="badge top">${ICON.flame}Топ</span>` : ''}${r.status === 'closed' && showCustomer ? '<span class="badge grey">Закрыт</span>' : ''}${r.status === 'expired' ? '<span class="badge late">Срок вышел</span>' : ''}</span></div>
     <div class="title">${esc(r.title)}</div>
     <div class="req-facts">${reqFacts(r)}</div>
     <div class="row between req-bottom">${price}${action}</div>
@@ -1364,7 +1393,7 @@ async function renderRequests(_, alive) {
 // Над откликом в «Откликах»: к какому запросу он пришёл. Цитата, как ответ на сообщение в Telegram: предмет
 // или вид помощи и название запроса. Нажатие открывает запрос
 const replyQuote = (rq) =>
-  `<div class="rq-quote" data-href="request/${rq.id}"><div class="grow"><div class="rq-k">${esc(rq.subject || reqKind(rq))}</div><div class="rq-t">${esc(rq.title)}</div></div>${rq.status !== 'open' ? '<span class="badge grey">Закрыт</span>' : ''}<i class="chev-r"></i></div>`;
+  `<div class="rq-quote" data-href="request/${rq.id}"><div class="grow"><div class="rq-k">${esc(rq.subject || reqKind(rq))}</div><div class="rq-t">${esc(rq.title)}</div></div>${rq.status === 'expired' ? '<span class="badge late">Срок вышел</span>' : rq.status !== 'open' ? '<span class="badge grey">Закрыт</span>' : ''}<i class="chev-r"></i></div>`;
 
 // Свой отклик в «Моих откликах»: к какому запросу, своё сообщение справа, как исходящее в Telegram, с ценой и
 // галочками (✓ отправлен, ✓✓ заказчик видел), внизу кому (заказчик открывается в своей роли) и что с откликом
@@ -1372,6 +1401,7 @@ const myResponseCard = (x) => {
   const c = x.customer;
   const ticks = `<span class="rc-ticks${x.is_seen ? ' seen' : ''}" role="img" aria-label="${x.is_seen ? 'заказчик видел' : 'отправлен'}">${TICKS[x.is_seen ? 'seen' : 'sent']}</span>`;
   const status = x.is_chosen ? '<span class="badge ok">Тебя выбрали</span>'
+    : x.request.status === 'expired' ? '<span class="sub nowrap">срок вышел</span>'
     : x.request.status !== 'open' ? '<span class="sub nowrap">запрос закрыт</span>'
     : `<span class="sub nowrap">${x.is_seen ? 'заказчик видел' : 'отправлен'}</span>`;
   return `<div class="card rc rc-mine">
@@ -1439,8 +1469,8 @@ async function renderMyRequests(_, alive) {
   const list = $app.querySelector('[data-list]');
   // Здесь просто запросы с числом откликов: новые отклики отмечены только в «Откликах», без точек и обводки
   const card = (r) => requestCard({ ...r, responses_new: 0 }, { showCustomer: false, when: r.last_response_at || r.created_at });
-  // Только открытые: закрытые с выбранным исполнителем лежат в профиле, в архиве «N запросов закрыто»
-  const open = items.filter((r) => r.status === 'open');
+  // Открытые и со сроком вышедшим (их надо продлить или закрыть): закрытые с выбранным исполнителем лежат в профиле, в архиве «N запросов закрыто»
+  const open = items.filter((r) => r.status !== 'closed');
   list.innerHTML = open.length
     ? `<div class="list-gap">${open.map(card).join('')}</div>`
     : emptyState({ icon: 'pencil', color: 'var(--c-lime)', center: true, title: items.length ? 'Открытых запросов нет' : 'Запросов пока нет', text: 'Опиши задачу, и студенты, которые разбираются в предмете, откликнутся. Это бесплатно.', actions: ['<button class="btn small" data-href="request/new">Создать запрос</button>'] });
@@ -1512,7 +1542,10 @@ async function renderRequestForm([, editId] = [], alive = () => true) {
     if (!data.is_owner) return go('request/' + editId);
     const r = data.request;
     Object.assign(d, { category: r.category, title: r.title, description: r.description, subject: r.subject, work_type: r.work_type, university: r.university, deadline: r.deadline, budget: r.budget ?? '' });
+    d.deadlineDate = fromIso(r.deadline_date);
+    d.expired = r.status === 'expired';
   }
+  let needDate = false; // нажали «Опубликовать» без срока: поле подсвечено
   const draw = () => {
     $app.innerHTML = `<h1>${editId ? 'Редактировать запрос' : 'Новый запрос'}</h1>
       <label class="field"><span>Что нужно</span></label>
@@ -1523,15 +1556,18 @@ async function renderRequestForm([, editId] = [], alive = () => true) {
       <label class="field"><span>Вуз (необязательно)</span><button class="picker" data-pick="university"><span class="val ${d.university ? '' : 'ph'}">${esc(d.university || 'Любой вуз')}</span>${CHEV}</button>
         <div class="field-hint" style="margin:7px 4px 0">${d.university ? 'Бот сразу напишет исполнителям из этого вуза, а в ленте запрос увидят все.' : 'Без вуза бот напишет всем исполнителям по этому предмету.'}</div></label>
       <label class="field"><span>Подробности</span><textarea data-k="description" maxlength="3000" placeholder="Тема, преподаватель, требования, что уже есть">${esc(d.description)}</textarea></label>
-      <div class="row"><label class="field grow"><span>Срок</span><button class="picker" data-date><span class="val ${d.deadline ? '' : 'ph'}">${esc(d.deadlineDate ? fmtDay(d.deadlineDate) : fmtDeadline(d.deadline) || 'Без срока')}</span><svg class="cal-ic" viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="15" rx="4"/><path d="M3.5 10h17M8 3v4M16 3v4"/></svg></button></label>
+      <div class="row"><label class="field grow${needDate ? ' need' : ''}"><span>Срок <span class="req-star">*</span></span><button class="picker" data-date><span class="val ${d.deadlineDate ? '' : 'ph'}">${esc(d.deadlineDate ? fmtDay(d.deadlineDate) : 'Выбери дату')}</span><svg class="cal-ic" viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="15" rx="4"/><path d="M3.5 10h17M8 3v4M16 3v4"/></svg></button></label>
       <label class="field grow"><span>Бюджет, ₽</span><input type="number" inputmode="numeric" data-k="budget" min="0" placeholder="договорная" value="${esc(d.budget)}" /></label></div>
+      <p class="sub">${editId && d.expired
+        ? 'Срок вышел, и запрос скрыт из ленты. Выбери новую дату, и он вернётся в ленту.'
+        : 'До этой даты запрос будет в ленте. Потом он уйдёт из ленты сам, а бот один раз спросит, нужен ли он ещё.'}</p>
       ${editId ? '<p class="sub">Исполнители, которые уже откликнулись, увидят обновлённый запрос.</p>' : '<p class="sub">Запрос увидят исполнители, они откликнутся, а ты выберешь, кому написать. Платформа не берёт комиссию.</p>'}
       <button class="btn block" data-save>${editId ? 'Сохранить' : 'Опубликовать'}</button>`;
     $app.querySelectorAll('[data-k]').forEach((i) => i.addEventListener('input', () => (d[i.dataset.k] = i.value)));
     $app.querySelectorAll('[data-cat]').forEach((b) => b.addEventListener('click', () => ((d.category = b.dataset.cat), draw())));
     $app.querySelector('[data-date]').addEventListener('click', (e) => {
       e.preventDefault();
-      pickDate({ selected: d.deadlineDate, onDone: (dt) => ((d.deadlineDate = dt), (d.deadline = dt ? fmtDeadline(fmtDay(dt)) : ''), draw()) });
+      pickDate({ selected: d.deadlineDate, required: true, onDone: (dt) => ((d.deadlineDate = dt), (needDate = false), draw()) });
     });
     $app.querySelectorAll('[data-pick]').forEach((b) =>
       b.addEventListener('click', (e) => {
@@ -1547,9 +1583,17 @@ async function renderRequestForm([, editId] = [], alive = () => true) {
   const save = async (btn) => {
     if (!d.title.trim()) return toast('Опиши задачу коротко');
     if (!d.subject) return toast('Выбери предмет');
+    // Срок обязателен. У старого запроса с прошедшим сроком дату можно не трогать: сервер оставит прежнюю
+    if (!d.deadlineDate) {
+      needDate = true;
+      draw();
+      $app.querySelector('.field.need')?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+      return toast('Выбери срок: до какого числа нужна помощь');
+    }
     btn.disabled = true;
     try {
-      const { deadlineDate, ...body } = d;
+      const { deadlineDate, expired, deadline, ...body } = d;
+      body.deadline_date = isoDay(deadlineDate);
       if (editId) {
         await api('/api/requests/' + editId, { method: 'PUT', body });
         tg?.HapticFeedback?.notificationOccurred?.('success');
@@ -1618,16 +1662,26 @@ async function renderRequest([, id, writeTo, respond], alive) {
   if (!alive()) return;
   const r = data.request;
   const fact = (k, v) => `<div class="fact"><span>${k}</span><b>${v}</b></div>`;
-  const info = `<div class="card req-info">
-      <div class="row between"><span class="badge">${esc(catTitle(r.category))}</span><span class="${r.status === 'open' ? 'badge ok' : 'badge grey'}">${r.status === 'open' ? 'Открыт' : 'Закрыт'}</span></div>
+  const expired = r.status === 'expired';
+  const statusBadge = r.status === 'open' ? '<span class="badge ok">Открыт</span>' : expired ? '<span class="badge late">Срок вышел</span>' : '<span class="badge grey">Закрыт</span>';
+  const deadlineFact = r.deadline_date
+    ? `${esc(dayMonth(fromIso(r.deadline_date)))}${expired ? `<span class="late-note">${lateText(r)}</span>` : ''}`
+    : r.deadline ? esc(fmtDeadline(r.deadline)) : 'без срока';
+  // Свой запрос со вышедшим сроком: плашка с тремя ответами, как в сообщении бота
+  const latePlate = data.is_owner && expired ? `<div class="card late-plate">
+      <div class="head"><span class="ic">${ICON.calendar}</span><div><b>Запрос скрыт из ленты</b><div class="sub">Срок вышел, новые исполнители его не видят. Как всё сложилось?</div></div></div>
+      <div class="acts"><button class="btn" data-close-req>🤝 Договорились</button><button class="btn soft" data-extend>Перенести срок</button><button class="btn outline" data-not-needed>Не нужен</button></div>
+    </div>` : '';
+  const info = `${latePlate}<div class="card req-info">
+      <div class="row between"><span class="badge">${esc(catTitle(r.category))}</span>${statusBadge}</div>
       <div class="title">${esc(r.title)}</div>
       <div class="chips">${[r.subject, r.work_type].filter(Boolean).map((x) => `<span class="chip accent">${esc(x)}</span>`).join('')}</div>
       ${r.description ? `<div class="req-desc">${esc(r.description)}</div>` : ''}
-      <div class="facts">${fact('Бюджет', r.budget ? `до&nbsp;${fmtNum(r.budget)}&nbsp;₽` : 'договорной')}${fact('Срок', r.deadline ? esc(fmtDeadline(r.deadline)) : 'без срока')}</div>
+      <div class="facts">${fact('Бюджет', r.budget ? `до&nbsp;${fmtNum(r.budget)}&nbsp;₽` : 'договорной')}${fact('Срок', deadlineFact)}</div>
       <div class="foot">${[r.university || 'Любой вуз', 'опубликован ' + ago(r.created_at), r.updated_at ? 'изменён ' + ago(r.updated_at) : ''].filter(Boolean).map(esc).join(' · ')}</div>
       ${data.is_owner ? `<div class="req-actions">
         <button class="btn small soft" data-href="request/${r.id}/edit">${ICON.pencil}Редактировать</button>
-        ${r.status === 'open' ? '<button class="btn small outline" data-close-req>Закрыть запрос</button>' : '<button class="btn small soft" data-reopen>Открыть снова</button>'}
+        ${r.status === 'open' ? '<button class="btn small outline" data-close-req>Закрыть запрос</button>' : expired ? '' : '<button class="btn small soft" data-reopen>Открыть снова</button>'}
       </div>` : ''}
     </div>`;
 
@@ -1659,14 +1713,35 @@ async function renderRequest([, id, writeTo, respond], alive) {
       if (r.status === 'open' && !r.is_bumped) publishedSheet(r);
       else toast('Запрос опубликован');
     }
-    // Открыть снова значит опубликовать: с закрытой личкой сначала инструкция, потом открываем сами
-    $app.querySelector('[data-reopen]')?.addEventListener('click', async function reopen() {
+    // Открыть снова значит опубликовать: с закрытой личкой сначала инструкция, потом открываем сами.
+    // Если срок уже прошёл, сначала календарь: без нового срока запрос не открыть
+    const reopenWith = async (date) => {
       try {
-        await api(`/api/requests/${r.id}/reopen`, { method: 'POST' });
+        await api(`/api/requests/${r.id}/reopen`, { method: 'POST', body: date ? { deadline_date: isoDay(date) } : {} });
         router();
       } catch (err) {
-        if (!chatGate(err, 'Запрос', reopen)) toast(err.message);
+        if (err.code === 'deadline_required') pickDate({ required: true, onDone: (dt) => dt && reopenWith(dt) });
+        else if (!chatGate(err, 'Запрос', () => reopenWith(date))) toast(err.message);
       }
+    };
+    $app.querySelector('[data-reopen]')?.addEventListener('click', () => reopenWith(null));
+    // Плашка «Срок вышел»: перенести срок (запрос вернётся в ленту) или закрыть без выбора
+    const extendTo = async (dt) => {
+      try {
+        await api(`/api/requests/${r.id}/extend`, { method: 'POST', body: { deadline_date: isoDay(dt) } });
+        tg?.HapticFeedback?.notificationOccurred?.('success');
+        toast(`Новый срок: ${dayMonth(dt)}. Запрос снова в ленте`);
+        router();
+      } catch (err) {
+        if (!chatGate(err, 'Запрос', () => extendTo(dt))) toast(err.message);
+      }
+    };
+    $app.querySelector('[data-extend]')?.addEventListener('click', () => pickDate({ required: true, onDone: (dt) => dt && extendTo(dt) }));
+    $app.querySelector('[data-not-needed]')?.addEventListener('click', async (e) => {
+      e.currentTarget.disabled = true;
+      await api(`/api/requests/${r.id}/close`, { method: 'POST', body: { executor_id: null } });
+      toast('Запрос закрыт');
+      router();
     });
     $app.querySelector('[data-close-req]')?.addEventListener('click', () => {
       const opts = resp.map((x) => x.executor);
@@ -1721,6 +1796,8 @@ async function renderRequest([, id, writeTo, respond], alive) {
     action = `<h2>Твой отклик</h2>${responseCard(mr, { mine: true, chosen, open: r.status === 'open' })}
       <p class="sub rc-hint">${chosen ? 'Заказчик выбрал тебя исполнителем. Договоритесь о деталях в личке.' : `${mr.is_seen ? 'Заказчик видел отклик.' : 'Заказчик получил уведомление.'} Если он напишет, ответь ему в личке, или напиши первым.`}</p>
       <button class="btn block soft" data-contact>${ICON.send}Написать заказчику</button>`;
+  } else if (r.status === 'expired') {
+    action = emptyState({ icon: 'hourglass', color: 'var(--c-yellow)', title: 'Срок вышел', text: 'Запрос убран из ленты. Если заказчик перенесёт срок, он появится снова.', actions: ['<button class="btn small soft" data-href="requests">К ленте запросов</button>'] });
   } else if (r.status !== 'open') {
     action = emptyState({ icon: 'lock', color: 'var(--c-sky)', title: 'Запрос закрыт', text: 'Заказчик уже нашёл помощь или снял запрос.', actions: ['<button class="btn small soft" data-href="requests">К ленте запросов</button>'] });
   } else if (!data.has_executor_profile) {
