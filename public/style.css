@@ -300,13 +300,10 @@ html.dark .warn { background: rgba(255, 154, 26, .1); border-color: rgba(255, 15
 
 /* карточка запроса */
 .req-card { padding: 14px 16px; }
-/* кто выложил запрос: маленькая спокойная строка над запросом, чтобы не спорила с ним. Аватар и имя,
-   справа в углу статус («Надёжный», «Проверенный») так же, как лига у исполнителя: значок в кружке и название */
-.req-cust { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; }
-.req-cust .nm { flex: 1; min-width: 0; font-size: 13.5px; color: var(--hint); }
-.req-cust > .badge, .req-cust > .lg-tag { flex: none; }
 .req-top { font-size: 12.5px; color: var(--hint); gap: 10px; }
 .req-top .badge { padding: 4px 7px; font-size: 11px; }
+/* статус заказчика в углу («Надёжный», «Проверенный»), как лига у исполнителя: значок в кружке и название */
+.req-top .lg-tag { font-size: 12.5px; }
 .req-card .title { margin: 6px 0 4px; }
 /* факты запроса: вуз, срок, вид помощи. Иконка и подпись не разрываются, на новую строку уходят вместе */
 .req-facts { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 13.5px; color: var(--text-2); }
@@ -483,13 +480,20 @@ html.dark .lc-bar { background: rgba(255, 255, 255, .1); }
 .ex-card { padding: 14px 16px 14px; }
 .ex-head { display: flex; align-items: flex-start; gap: 12px; }
 .ex-head > .avatar, .ex-head > .league-ava { margin-top: 1px; }
-.ex-name { font-weight: 600; font-size: 16.5px; line-height: 1.25; letter-spacing: -.01em; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
-.ex-name .me { display: inline-block; vertical-align: 2px; margin-left: 6px; font-size: 11px; font-weight: 600; color: var(--hint); background: var(--surface-2); border-radius: 6px; padding: 2px 6px; letter-spacing: 0; }
+/* имя всегда одной строкой: длинное обрезается многоточием, пометки рядом («это ты», «новый») не обрезаются */
+.ex-name { display: flex; align-items: center; gap: 6px; min-width: 0; font-weight: 600; font-size: 16.5px; line-height: 1.25; letter-spacing: -.01em; }
+.ex-nm { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ex-name > .me, .ex-name > .badge { flex: none; }
+.ex-name .me { font-size: 11px; font-weight: 600; color: var(--hint); background: var(--surface-2); border-radius: 6px; padding: 2px 6px; letter-spacing: 0; }
 /* строка имени, справа в углу «Топ». Метка стоит только в этой строке: лига и рейтинг под ней идут во всю ширину */
-.ex-title { display: flex; align-items: flex-start; gap: 8px; }
-.ex-title .ex-name { flex: 1; min-width: 0; }
-.ex-title > .badge { flex: none; margin-top: -1px; }
-.ex-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; margin-top: 4px; }
+.ex-title { display: flex; align-items: center; gap: 8px; }
+.ex-title .ex-name { flex: 1; }
+.ex-title > .badge { flex: none; }
+/* лига и рейтинг тоже всегда одной строкой: не влезли, и рейтинг обрезается многоточием */
+.ex-meta { display: flex; align-items: center; gap: 12px; margin-top: 4px; min-width: 0; overflow: hidden; }
+.ex-meta > * { flex: none; }
+.ex-meta > .rating { flex: 0 1 auto; display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.ex-meta > .rating .st { margin-right: 4px; }
 .ex-meta .badge { padding: 3px 7px; }
 .ex-uni { display: flex; align-items: center; gap: 6px; margin: 12px 0 8px; font-size: 13.5px; color: var(--text-2); }
 .ex-uni svg, .uni-line svg { width: 16px; height: 16px; fill: none; stroke: var(--hint); stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
@@ -631,7 +635,6 @@ html.typing .tabbar, html.typing .fabs { display: none; }
 /* отклики на своём запросе: число и метка новых */
 .resp-mark { display: inline-flex; align-items: center; gap: 6px; flex: none; }
 .card.is-new { box-shadow: var(--shadow-card), inset 0 0 0 1.5px var(--accent); }
-.ex-name .badge { vertical-align: 2px; margin-left: 4px; }
 .new-count { color: var(--accent-text); }
 .contact-item.is-new { box-shadow: var(--shadow-card), inset 0 0 0 1.5px var(--accent); }
 /* Где нажали «Написать»: до двух строк, чтобы было видно название запроса */

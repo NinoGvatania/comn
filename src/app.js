@@ -896,7 +896,7 @@ export function createApp({ db, bot, config, log = console }) {
     responses_count: r.responses_count ?? undefined,
     customer: r.c_id ? { ...publicUser({ id: r.c_id, first_name: r.c_first, last_name: r.c_last, username: r.c_username, photo_url: r.c_photo }), rating: ratingOf(r.c_id, 'customer'), level: levelBadge(r.c_id) } : undefined,
   });
-  // Статус заказчика для карточки в ленте: пометка «Надёжный» или «Проверенный» в правом углу строки заказчика.
+  // Статус заказчика для карточки в ленте: «Надёжный» или «Проверенный» в правом верхнем углу карточки.
   // Только ключ, название и ступень, без счётчиков до следующего статуса
   const levelBadge = (userId) => {
     const l = customerLevelOf(userId);
