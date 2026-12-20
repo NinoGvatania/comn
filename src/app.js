@@ -287,6 +287,9 @@ export function createApp({ db, bot, config, log = console }) {
       inbox: contactsCount(u.id),
       inbox_new: contactsCount(u.id, { since: seen }),
       requests_new: responsesNew(u.id),
+      // Свои запросы, сколько всего: с первым запросом кнопка «Новый запрос» становится «Мои запросы» с плюсиком,
+      // и в профиле открывается вкладка «Заказчик»
+      requests: q('SELECT COUNT(*) AS c FROM requests WHERE customer_id = ?').get(u.id).c,
     };
   };
   // Статус заказчика (см. leagues.js): сделки, то есть свои запросы, закрытые с выбранным исполнителем,
@@ -838,8 +841,14 @@ export function createApp({ db, bot, config, log = console }) {
     bump_stars: r.bumped_until > now() ? r.bump_stars : 0,
     is_bumped: r.bumped_until > now(),
     responses_count: r.responses_count ?? undefined,
-    customer: r.c_id ? { ...publicUser({ id: r.c_id, first_name: r.c_first, last_name: r.c_last, username: r.c_username, photo_url: r.c_photo }), rating: ratingOf(r.c_id, 'customer') } : undefined,
+    customer: r.c_id ? { ...publicUser({ id: r.c_id, first_name: r.c_first, last_name: r.c_last, username: r.c_username, photo_url: r.c_photo }), rating: ratingOf(r.c_id, 'customer'), level: levelBadge(r.c_id) } : undefined,
   });
+  // Статус заказчика для шапки карточки в ленте: значок «Надёжный» или «Проверенный» стоит рядом с именем.
+  // Только ключ, название и ступень, без счётчиков до следующего статуса
+  const levelBadge = (userId) => {
+    const l = customerLevelOf(userId);
+    return { key: l.key, title: l.title, rank: l.rank };
+  };
 
   // Сдвиг запроса в ленте (секунды) по отзывам о заказчике.
   // Средняя с поправкой на малое число отзывов: (сумма + 4·2) / (n + 2), то есть без отзывов = 4.
@@ -919,20 +928,45 @@ export function createApp({ db, bot, config, log = console }) {
     return { items: rows.map((r) => ({ ...withFav(r), i_responded: mineResp.has(r.id) })) };
   });
 
-  // «Отклики» → отклики на мои запросы: свежие сверху. Новый, пока автор не открыл запрос; от заблокированных не показываем
-  route('GET', '/api/responses/incoming', ({ user }) => ({
-    items: q(`SELECT r.id, r.message, r.price, r.created_at, r.updated_at, r.executor_id,
-          rq.id AS rid, rq.title, rq.subject, rq.status, rq.responses_seen_id, rq.chosen_executor_id,
-          u.first_name, u.last_name, u.username, u.photo_url
+  // «Отклики» → «Мне откликнулись»: сами отклики на мои запросы, кто и к какому запросу, свежие сверху.
+  // Отклики на закрытые запросы внизу. Новый, пока автор его не видел; от заблокированных не показываем.
+  // Список показывает отклики целиком, поэтому, открыв его, автор их увидел: метки «новый» и точка на вкладке гаснут,
+  // а у исполнителя на отклике две галочки. По запросам те же отклики собраны в «Моих запросах»
+  route('GET', '/api/responses/incoming', ({ user }) => {
+    const items = q(`SELECT r.id, r.message, r.price, r.created_at, r.updated_at, r.executor_id,
+          rq.id AS rid, rq.title, rq.subject, rq.category, rq.work_type, rq.university, rq.status, rq.responses_seen_id, rq.chosen_executor_id,
+          u.first_name, u.last_name, u.username, u.photo_url, u.private_forwards
         FROM responses r JOIN requests rq ON rq.id = r.request_id JOIN users u ON u.id = r.executor_id
-        WHERE rq.customer_id = ? AND u.is_banned = 0 ORDER BY r.created_at DESC, r.id DESC LIMIT 100`)
+        WHERE rq.customer_id = ? AND u.is_banned = 0 ORDER BY rq.status = 'open' DESC, r.created_at DESC, r.id DESC LIMIT 100`)
+      .all(user.id)
+      .map((x) => ({
+        ...responseView(x, { ...x, id: x.executor_id }),
+        is_new: x.id > x.responses_seen_id,
+        is_chosen: x.chosen_executor_id === x.executor_id,
+        request: { id: x.rid, title: x.title, subject: x.subject, category: x.category, work_type: x.work_type, university: x.university, status: x.status },
+      }));
+    if (items.some((x) => x.is_new)) {
+      q(`UPDATE requests SET responses_seen_id = (SELECT COALESCE(MAX(id), 0) FROM responses WHERE request_id = requests.id)
+         WHERE customer_id = ?`).run(user.id);
+    }
+    return { items };
+  });
+
+  // «Отклики» → «Мои отклики»: мои отклики на чужие запросы, к какому запросу и кому, свежие сверху, закрытые внизу.
+  // is_seen: заказчик уже видел отклик (две галочки), is_chosen: заказчик выбрал меня, закрывая запрос
+  route('GET', '/api/responses/mine', ({ user }) => ({
+    items: q(`SELECT r.id, r.message, r.price, r.created_at, r.updated_at,
+          rq.id AS rid, rq.title, rq.subject, rq.category, rq.work_type, rq.university, rq.status, rq.responses_seen_id, rq.chosen_executor_id,
+          u.id AS cid, u.first_name, u.last_name, u.username, u.photo_url, u.private_forwards
+        FROM responses r JOIN requests rq ON rq.id = r.request_id JOIN users u ON u.id = rq.customer_id
+        WHERE r.executor_id = ? ORDER BY rq.status = 'open' DESC, r.created_at DESC, r.id DESC LIMIT 100`)
       .all(user.id)
       .map((x) => ({
         id: x.id, message: x.message, price: x.price, created_at: x.created_at, updated_at: x.updated_at || null,
-        is_new: x.id > x.responses_seen_id,
-        is_chosen: x.chosen_executor_id === x.executor_id,
-        request: { id: x.rid, title: x.title, subject: x.subject, status: x.status },
-        executor: { ...publicUser({ ...x, id: x.executor_id }), rating: ratingOf(x.executor_id, 'executor'), league: leagueOf(x.executor_id) },
+        is_seen: x.id <= x.responses_seen_id,
+        is_chosen: x.chosen_executor_id === user.id,
+        request: { id: x.rid, title: x.title, subject: x.subject, category: x.category, work_type: x.work_type, university: x.university, status: x.status },
+        customer: { ...publicUser({ ...x, id: x.cid }), rating: ratingOf(x.cid, 'customer'), level: customerLevelOf(x.cid) },
       })),
   }));
 
