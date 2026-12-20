@@ -86,6 +86,7 @@ const ICON = {
   book: '<svg viewBox="0 0 24 24"><path d="M4 5.5c3-1 5.5-.6 8 1.2 2.5-1.8 5-2.2 8-1.2V19c-3-1-5.5-.6-8 1.2-2.5-1.8-5-2.2-8-1.2z"/><path d="M12 6.7v13.5"/></svg>',
   // лист запроса, как на вкладке «Запросы», и карточка-анкета
   doc: '<svg viewBox="0 0 24 24"><path d="M5 4h14a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1Zm3 5h8M8 12h8M8 15h5"/></svg>',
+  wallet: '<svg viewBox="0 0 24 24"><path d="M5.5 7.5 15 4.3a1.5 1.5 0 0 1 2 1.4v1.8"/><rect x="3.5" y="7.5" width="17" height="12" rx="2.5"/><path d="M15.5 13.5h1.5"/></svg>',
   card: '<svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="3"/><circle cx="9" cy="11" r="2.3"/><path d="M5.7 16.2c.7-1.5 1.9-2.3 3.3-2.3s2.6.8 3.3 2.3M14.5 10h4M14.5 13.5h3"/></svg>',
 };
 
@@ -396,7 +397,7 @@ const routes = [
   [/^my-requests$/, renderMyRequests],
   [/^request\/new$/, renderRequestForm],
   // …/write/<id>: «Написать» из сообщения бота о новом отклике, сразу открывает чат с исполнителем
-  [/^request\/(\d+)(?:\/write\/(\d+))?$/, renderRequest],
+  [/^request\/(\d+)(?:\/write\/(\d+)|\/(respond))?$/, renderRequest],
   [/^request\/(\d+)\/edit$/, renderRequestForm],
   [/^favorites$/, renderFavorites],
   [/^user\/(\d+)(?:\/(review|executor|customer))?(?:\/(executor|customer|reviews))?$/, renderUser],
@@ -1002,7 +1003,7 @@ const fmtDeadline = (s) => String(s || '').replace(/^(сегодня|завтр�
 const reqKind = (r) => r.work_type || catTitle(r.category);
 // Факты под заголовком: вуз, срок, вид помощи. У каждого своя иконка, на новую строку факт уходит целиком
 const reqFacts = (r) =>
-  [[ICON.uni, r.university || 'Любой вуз'], [ICON.calendar, fmtDeadline(r.deadline)], [ICON.tag, r.subject ? reqKind(r) : '']]
+  [[ICON.uni, r.university || 'Любой вуз'], [ICON.calendar, fmtDeadline(r.deadline)], [ICON.tag, r.subject ? reqKind(r) : ''], [ICON.wallet, r.budget ? `до ${fmtNum(r.budget)} ₽` : '']]
     .filter(([, v]) => v)
     .map(([ic, v]) => `<span>${ic}<span>${esc(v)}</span></span>`)
     .join('');
@@ -1023,7 +1024,7 @@ const requestCard = (r, { showCustomer = true, when = 0 } = {}) => `
     <div class="req-facts">${reqFacts(r)}</div>
     <div class="row between req-bottom">
       ${showCustomer && r.customer ? `<div class="row grow" style="gap:8px">${avatar(r.customer, 'sm')}${r.is_mine ? '<span class="badge mine">Твой запрос</span>' : `<span class="ellipsis sub">${esc(r.customer.name)}</span>`}</div>` : `<span class="${r.status === 'open' ? 'badge ok' : 'badge grey'}">${r.status === 'open' ? 'Открыт' : 'Закрыт'}</span>`}
-      ${!showCustomer || r.is_mine ? responsesMark(r.responses_count, r.responses_new) : r.i_responded ? '<span class="badge ok">Отклик отправлен</span>' : r.budget ? `<b class="price">до ${fmtNum(r.budget)} ₽</b>` : '<span class="sub">цена договорная</span>'}
+      ${!showCustomer || r.is_mine ? responsesMark(r.responses_count, r.responses_new) : r.i_responded ? '<span class="badge ok">Отклик отправлен</span>' : r.status === 'open' ? `<button class="btn small" data-href="request/${r.id}/respond">${ICON.send}Откликнуться</button>` : ''}
     </div>
   </div>`;
 
@@ -1545,7 +1546,7 @@ const responseCard = (x, { mine = false, chosen = false, open = true, quote = ''
   </div>`;
 };
 
-async function renderRequest([, id, writeTo], alive) {
+async function renderRequest([, id, writeTo, respond], alive) {
   const data = await api('/api/requests/' + id);
   if (!alive()) return;
   const r = data.request;
@@ -1685,6 +1686,18 @@ async function renderRequest([, id, writeTo], alive) {
     ),
   );
   $app.querySelector('[data-cancel-edit]')?.addEventListener('click', () => ((state.editResponse = null), router()));
+  // Пришли по кнопке «Откликнуться» с карточки в ленте: сразу к форме отклика (или к подсказке про анкету).
+  // Адрес без /respond, чтобы при возврате страница открылась как обычно. Роутер после отрисовки
+  // прокручивает наверх, поэтому ждём следующий кадр
+  if (respond) {
+    history.replaceState(null, '', '#request/' + r.id);
+    setTimeout(() => {
+      if (!alive()) return;
+      const msg = $app.querySelector('[data-msg]');
+      (msg?.closest('.field') || $app.lastElementChild)?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+      msg?.focus({ preventScroll: true });
+    }, 60);
+  }
   $app.querySelector('[data-respond]')?.addEventListener('click', async (e) => {
     const message = $app.querySelector('[data-msg]').value.trim();
     if (!message) return toast('Напиши пару слов заказчику');
