@@ -1646,8 +1646,7 @@ const responseCard = (x, { mine = false, chosen = false, open = true, quote = ''
     <div class="ex-head rc-head" data-href="user/${e.id}/executor">${listAvatar(e, e.league)}
       <div class="grow">
         <div class="ex-name"><span class="ex-nm">${esc(e.name)}</span>${mine ? '<span class="me">это ты</span>' : ''}${x.is_new ? '<span class="badge new">новый</span>' : ''}${chosen ? '<span class="badge ok">выбран</span>' : ''}</div>
-        <div class="ex-meta">${p.is_bumped ? `<span class="badge top">${ICON.flame}Топ</span>` : ''}${leagueTag(e.league)}${ratingLine(e.rating)}</div>
-        ${unisOf(p).length ? `<div class="sub uni-line rc-uni">${unisShort(p)}</div>` : ''}
+        <div class="ex-meta">${p.is_bumped ? `<span class="badge top">${ICON.flame}Топ</span>` : ''}${leagueTag(e.league)}${ratingLine(e.rating)}${unisOf(p).length ? `<span class="sub uni-line rc-uni">${unisShort(p)}</span>` : ''}</div>
       </div><i class="chev-r"></i>
     </div>
     <div class="rc-bubble"><div class="rc-text">${esc(x.message)}</div>
