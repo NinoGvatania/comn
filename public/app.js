@@ -679,6 +679,8 @@ function privacySheet({ gate = '', before = false, onOpen = null, onDismiss = nu
 // what: 'Анкету' или 'Запрос', title: заголовок страницы под шторкой
 const leavePage = () => (history.length > 1 ? history.back() : go('executors'));
 async function openChatFirst(what, title, alive) {
+  // С юзернеймом чат открывается при любой приватности: форма сразу, без проверки
+  if (state.me?.user?.has_username) return true;
   let u = null;
   try {
     u = (await api('/api/me/chat', { fresh: true })).user;

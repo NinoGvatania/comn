@@ -2286,6 +2286,82 @@ test('закрытая личка: анкету и запрос не опубл�
   }
 });
 
+test('закрытая личка: шторка и запрет только без юзернейма и с закрытой ссылкой на аккаунт, остальных не держим', async () => {
+  const chats = {
+    70: { id: 70, first_name: 'Юля', username: 'yulia', has_private_forwards: true }, // юзернейм есть, ссылка закрыта
+    71: { id: 71, first_name: 'Зоя' }, // юзернейма нет, ссылка открыта: has_private_forwards не приходит
+    72: { id: 72, first_name: 'Ира', has_private_forwards: false }, // юзернейма нет, ссылка открыта явно
+    // 73: Telegram его не отдаёт (бота не запускал): так и не сверили
+    74: { id: 74, first_name: 'Кира', has_private_forwards: true }, // нет юзернейма и ссылка закрыта: держим только его
+    75: { id: 75, first_name: 'Лена', has_private_forwards: true }, // только что задала юзернейм, а getChat ещё отдаёт прежнее
+  };
+  // 76: Telegram отвечает дольше 2,5 секунды: ждать его не заставляем, решаем по базе
+  Object.defineProperty(chats, 76, { enumerable: true, get: () => new Promise((ok) => setTimeout(() => ok({ id: 76, first_name: 'Маша', has_private_forwards: true }), 2800)) });
+  const { db, sent, app, server, port } = await setup({ chats });
+  const warnsTo = (id) => sent.filter((m) => m.method === 'sendMessage' && m.body.chat_id === id && /Тебе не смогут написать/.test(m.body.text)).length;
+  const stale = (id, ago = 3600) => db.prepare('UPDATE users SET privacy_checked_at = ? WHERE id = ?').run(Math.floor(Date.now() / 1000) - ago, id);
+  const form = { universities: ['МГУ'], subjects: ['Физика'] };
+  const req = { category: 'work', title: 'Разобрать билеты', subject: 'Физика' };
+  const who = {
+    70: client(port, { id: 70, first_name: 'Юля', username: 'yulia' }),
+    71: client(port, { id: 71, first_name: 'Зоя' }),
+    72: client(port, { id: 72, first_name: 'Ира' }),
+    73: client(port, { id: 73, first_name: 'Оля' }),
+    74: client(port, { id: 74, first_name: 'Кира' }),
+    75: client(port, { id: 75, first_name: 'Лена', username: 'lena_new' }),
+  };
+  try {
+    // Все открыли приложение, сверка с Telegram прошла
+    for (const c of Object.values(who)) await c('GET', '/api/me');
+    await app.profilesIdle();
+    const open = async (id) => (await who[id]('GET', '/api/me/chat')).data.user.can_open_chat;
+    assert.deepEqual([70, 71, 72, 73, 75].map((id) => db.prepare('SELECT private_forwards AS p FROM users WHERE id = ?').get(id).p), [1, 0, 0, null, 1]);
+
+    // Перед формой: чат открывается у всех, кроме Киры
+    for (const id of [70, 71, 72, 73, 74, 75]) stale(id);
+    assert.deepEqual(await Promise.all([70, 71, 72, 73, 74, 75].map(open)), [true, true, true, true, false, true]);
+    // С юзернеймом Telegram перед формой не ждём, даже если он медлит и отдаёт прежние данные без юзернейма
+    Object.defineProperty(chats, 70, { enumerable: true, configurable: true, get: () => new Promise((ok) => setTimeout(() => ok({ id: 70, first_name: 'Юля', has_private_forwards: true }), 1500)) });
+    stale(70);
+    const t1 = Date.now();
+    assert.equal(await open(70), true);
+    assert.ok(Date.now() - t1 < 1000, 'с юзернеймом Telegram не ждём');
+    // Фоновая сверка стёрла юзернейм в базе, но приложение открыто с ним: по-прежнему пускаем
+    await app.profilesIdle();
+    assert.equal(db.prepare('SELECT username FROM users WHERE id = 70').get().username, null);
+    assert.equal(await open(70), true);
+
+    // Публикация: анкета и запрос проходят у всех, кроме Киры
+    for (const id of [70, 71, 72, 73, 75]) {
+      assert.equal((await who[id]('PUT', '/api/executor', form)).status, 200, `анкета ${id}`);
+      assert.equal((await who[id]('POST', '/api/requests', req)).status, 200, `запрос ${id}`);
+    }
+    assert.equal((await who[74]('PUT', '/api/executor', form)).status, 409);
+    assert.equal((await who[74]('POST', '/api/requests', req)).status, 409);
+
+    // Лена: getChat пока не видит её юзернейм, но приложение открыто уже с ним. Её не держат, «Проверить» и профиль
+    // показывают, что чат открывается, и бот не пишет ей «Тебе не смогут написать»
+    let r = (await who[75]('GET', '/api/me')).data.user;
+    assert.deepEqual([r.can_open_chat, r.has_username, r.username], [true, true, 'lena_new']);
+    assert.equal((await who[75]('POST', '/api/me/recheck')).data.user.can_open_chat, true);
+
+    // Бот предупредил только Киру
+    await app.profilesIdle();
+    assert.deepEqual([70, 71, 72, 73, 74, 75].map(warnsTo), [0, 0, 0, 0, 1, 0]);
+
+    // Маша: Telegram медлит. Первую публикацию не держим, а когда он ответил, что личка закрыта, бот предупреждает
+    const masha = client(port, { id: 76, first_name: 'Маша' });
+    const t0 = Date.now();
+    assert.equal((await masha('POST', '/api/requests', req)).status, 200);
+    assert.ok(Date.now() - t0 < 2800, 'не ждём Telegram дольше 2,5 секунды');
+    await app.profilesIdle();
+    assert.equal(db.prepare('SELECT private_forwards AS p FROM users WHERE id = 76').get().p, 1);
+    assert.equal(warnsTo(76), 1);
+  } finally {
+    server.close();
+  }
+});
+
 test('закрытая личка: тех, кто был таким ещё до правила, бот предупреждает сам и один раз', async () => {
   const chats = {
     60: { id: 60, first_name: 'Гоша', has_private_forwards: true }, // так и не открыл

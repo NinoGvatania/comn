@@ -171,6 +171,7 @@ export function createApp({ db, bot, config, log = console }) {
   }
 
   async function syncProfile(id) {
+    const prev = getUser(id);
     const chat = await bot.safe('getChat', { chat_id: id });
     if (!chat || typeof chat !== 'object') {
       // Бот человека не видит (не запускал бота или заблокировал его): попробуем позже, а пока остаётся что есть
@@ -180,7 +181,9 @@ export function createApp({ db, bot, config, log = console }) {
     q('UPDATE users SET private_forwards = ?, privacy_checked_at = ?, profile_synced_at = ?, username = ? WHERE id = ?').run(chat.has_private_forwards ? 1 : 0, now(), now(), chat.username || null, id);
     if (typeof chat.first_name === 'string' && chat.first_name) q('UPDATE users SET first_name = ?, last_name = ? WHERE id = ?').run(chat.first_name, chat.last_name || '', id);
     const u = getUser(id);
-    if (chatClosed(u)) warnChatClosed(u); // один раз на человека
+    // Предупреждаем один раз на человека и только если юзернейма не было и до сверки: сразу после того, как человек
+    // задал юзернейм, getChat до минуты может отдавать прежние данные, и бот зря написал бы «Тебе не смогут написать»
+    if (chatClosed(u) && !prev?.username) warnChatClosed(u);
     await syncPhoto(u, chat.photo || null);
     return u;
   }
@@ -487,13 +490,21 @@ export function createApp({ db, bot, config, log = console }) {
     return notify(u.id, `🔒 <b>Тебе не смогут написать</b>\n\n${why}\n\n${CHAT_FIX}`, [fixButton('Проверить', true)]);
   };
 
-  // Откроется ли чат с человеком, по свежим данным Telegram: открытого сверяем, если не сверяли дольше PROFILE_TTL,
-  // закрытого, если дольше 3 секунд (вдруг только что поменял настройки), и всегда, если не сверяли ни разу.
-  // Так новый юзернейм или открытая ссылка на аккаунт подтягиваются сами: ни перезаходить, ни писать боту не нужно
+  // Юзернейм из данных запуска (initData): их подписал Telegram, когда человек открыл приложение, и юзернейм там
+  // всегда нынешний. getChat сразу после смены юзернейма может до минуты отдавать прежние данные и стереть его в базе.
+  // Юзернейм есть хоть по одному из двух: чат с человеком открывается, предупреждать и не пускать не за что
+  const withLaunch = (u, user) => (u && !u.username && user?.launch_username ? { ...u, username: user.launch_username } : u);
+
+  // Откроется ли чат с человеком, по свежим данным Telegram. Не пускаем только того, у кого нет юзернейма И закрыта
+  // ссылка на аккаунт. С юзернеймом чат открывается при любой приватности: Telegram не спрашиваем вовсе. Без юзернейма
+  // сверяем открытого, если не сверяли дольше PROFILE_TTL, закрытого, если дольше 3 секунд (вдруг только что поменял
+  // настройки), и всегда, если не сверяли ни разу. Так новый юзернейм или открытая ссылка на аккаунт подтягиваются сами:
+  // ни перезаходить, ни писать боту не нужно. Telegram не ответил за 2,5 секунды или ответил ошибкой: решаем по базе,
+  // а кого ни разу не удалось сверить, не держим (private_forwards пуст, чат считается открытым)
   const freshChat = async (user) => {
-    let me = getUser(user.id);
-    if (config.botToken && isStale(me, chatClosed(me) ? 3 : PROFILE_TTL)) me = (await Promise.race([refreshProfile(user.id), sleep(2500)])) || getUser(user.id);
-    return me;
+    let me = withLaunch(getUser(user.id), user);
+    if (me.username || !config.botToken || !isStale(me, chatClosed(me) ? 3 : PROFILE_TTL)) return me;
+    return withLaunch((await Promise.race([refreshProfile(user.id), sleep(2500)])) || getUser(user.id), user);
   };
   // Опубликовать анкету или запрос можно, только если чат с человеком открывается: иначе «Написать» у других
   // ничего не откроет. Приложение не пускает в форму заранее (GET /api/me/chat), а это последняя проверка
@@ -520,6 +531,8 @@ export function createApp({ db, bot, config, log = console }) {
     const before = getUser(tgUser.id);
     const user = upsertUser(tgUser, { fromInitData: !!valid, authDate: valid?.authDate });
     if (user.is_banned) throw new HttpError(403, 'Аккаунт заблокирован');
+    // Юзернейм из подписанных данных запуска: проверке лички (withLaunch) он нужен, даже если getChat его ещё не видит
+    user.launch_username = (valid && tgUser.username) || null;
     // Имя и юзернейм только что пришли из Telegram. Другая ссылка на фото значит, что фото сменили: сверяемся сразу
     touchProfile(user, !!before && (before.photo_url || null) !== (user.photo_url || null));
     if (!before && valid?.startParam) trackStart(user.id, valid.startParam);
@@ -673,7 +686,7 @@ export function createApp({ db, bot, config, log = console }) {
     const ex = getExecutor(user.id);
     return {
       // Своего вуза у пользователя нет: новичок видит всех без фильтров, вузы есть только у запросов и в анкете исполнителя
-      user: publicUser(user),
+      user: publicUser(withLaunch(user, user)),
       executor: ex && { ...executorRow(ex), ...(ex.bumped_until > now() ? { bump_rank: bumpPlace('executor_profiles', 'user_id', user.id, ex.bump_stars) } : {}) },
       ratings: { executor: ratingOf(user.id, 'executor'), customer: ratingOf(user.id, 'customer') },
       stats: statsOf(user, true),
@@ -738,8 +751,8 @@ export function createApp({ db, bot, config, log = console }) {
   // Telegram не спрашиваем. Telegram может ещё минуту отдавать прежние настройки: тогда приложение просит подождать
   route('POST', '/api/me/recheck', async ({ user }) => {
     // Свежая строка, а не та, что прочитали при входе: вход сам запускает сверку, и пока читали запрос, она могла пройти
-    let me = getUser(user.id);
-    if (config.botToken && !(me.privacy_checked_at > now() - 3)) me = (await Promise.race([refreshProfile(user.id), sleep(4000)])) || getUser(user.id);
+    let me = withLaunch(getUser(user.id), user);
+    if (config.botToken && !me.username && !(me.privacy_checked_at > now() - 3)) me = withLaunch((await Promise.race([refreshProfile(user.id), sleep(4000)])) || getUser(user.id), user);
     return { user: publicUser(me) };
   });
 
