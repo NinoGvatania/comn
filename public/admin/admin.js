@@ -19,7 +19,7 @@ const ago = (ts) => {
 };
 const starsLine = (n) => '★'.repeat(n) + '☆'.repeat(5 - n);
 const COLORS = ['#ffd84d', '#a9cde4', '#f7b9b2', '#d4f05a', '#ff9a1a', '#c9c8ff'];
-const CATEGORY = { work: 'Заказать работу', exam: 'Подготовка к экзамену', study: 'Учёба и репетиторство' };
+const CATEGORY = { work: 'Заказать работу', exam: 'Помощь с экзаменами', study: 'Учёба и репетиторство' };
 
 const person = (p, { big = false, link = true } = {}) => {
   if (!p) return '—';
