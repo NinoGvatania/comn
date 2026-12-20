@@ -854,9 +854,8 @@ test('новые отклики: видны автору запроса до п�
     const feedItem = async (who) => (await who('GET', '/api/requests')).data.items.find((x) => x.id === reqId);
     assert.equal((await feedItem(cust)), undefined, 'своего запроса в ленте нет, новые видны в «Моих запросах»');
     assert.equal((await feedItem(ex1)).responses_new, undefined);
-    // «Мои» → отклики на мои запросы: свежие сверху, новые помечены, чужим не видны
+    // «Отклики» → «Мне откликнулись»: каждый отклик отдельно и к какому запросу, свежие сверху, чужим не видны
     const incoming = async () => (await cust('GET', '/api/responses/incoming')).data.items.map((x) => [x.executor.id, x.is_new, x.request.id]);
-    assert.deepEqual(await incoming(), [[52, true, reqId], [51, true, reqId]]);
     assert.equal((await ex1('GET', '/api/responses/incoming')).data.items.length, 0);
 
     // Автор открыл запрос: оба отклика помечены новыми, дальше уже нет
@@ -874,6 +873,50 @@ test('новые отклики: видны автору запроса до п�
     db.prepare('UPDATE users SET is_banned = 1 WHERE id = 53').run();
     assert.deepEqual(await fresh(), [0, 0]);
     assert.deepEqual((await incoming()).map(([id]) => id), [52, 51], 'и во входящих его нет');
+    // Открыл «Мне откликнулись»: новый помечен один раз, дальше просмотрен и там, и в запросе, счётчики обнулились
+    db.prepare('UPDATE users SET is_banned = 0 WHERE id = 53').run();
+    assert.deepEqual(await fresh(), [1, 1]);
+    assert.deepEqual(await incoming(), [[53, true, reqId], [52, false, reqId], [51, false, reqId]]);
+    assert.deepEqual(await fresh(), [0, 0], 'открыл входящие: новых больше нет');
+    assert.deepEqual(await incoming(), [[53, false, reqId], [52, false, reqId], [51, false, reqId]]);
+    r = await cust('GET', `/api/requests/${reqId}`);
+    assert.deepEqual(r.data.responses.map((x) => x.is_new), [false, false, false], 'и в запросе уже не новые');
+  } finally {
+    server.close();
+  }
+});
+
+test('мои отклики: к какому запросу и кому, видел ли заказчик, выбрал ли меня; профиль заказчика открывает первый запрос', async () => {
+  const { server, port } = await setup();
+  try {
+    const cust = client(port, { id: 70, first_name: 'Ольга', last_name: 'Петрова' });
+    const ex = client(port, { id: 71, first_name: 'Исполнитель' });
+    await ex('PUT', '/api/executor', { university: 'МГУ', subjects: ['Физика'] });
+    assert.equal((await cust('GET', '/api/me')).data.stats.requests, 0, 'до первого запроса вкладка заказчика закрыта');
+    const a = (await cust('POST', '/api/requests', { category: 'work', title: 'Задачи по физике', subject: 'Физика' })).data.id;
+    const b = (await cust('POST', '/api/requests', { category: 'work', title: 'Лабораторная по физике', subject: 'Физика' })).data.id;
+    assert.equal((await cust('GET', '/api/me')).data.stats.requests, 2);
+
+    await ex('POST', `/api/requests/${a}/responses`, { message: 'Решу', price: 1500 });
+    await ex('POST', `/api/requests/${b}/responses`, { message: 'Сделаю' });
+    const mine = async () => (await ex('GET', '/api/responses/mine')).data.items;
+    let items = await mine();
+    assert.deepEqual(items.map((x) => [x.request.id, x.is_seen, x.is_chosen]), [[b, false, false], [a, false, false]], 'свежие сверху, заказчик ещё не видел');
+    assert.equal(items[1].request.title, 'Задачи по физике');
+    assert.equal(items[1].price, 1500);
+    assert.equal(items[0].customer.name, 'Ольга Петрова');
+    assert.equal((await cust('GET', '/api/responses/mine')).data.items.length, 0, 'у заказчика своих откликов нет');
+
+    // Заказчик открыл «Мне откликнулись»: у исполнителя две галочки
+    await cust('GET', '/api/responses/incoming');
+    assert.deepEqual((await mine()).map((x) => x.is_seen), [true, true]);
+
+    // Заказчик закрыл первый запрос и выбрал исполнителя: «Тебя выбрали», закрытый уходит вниз
+    assert.equal((await cust('POST', `/api/requests/${a}/close`, { executor_id: 71 })).status, 200);
+    items = await mine();
+    assert.deepEqual(items.map((x) => [x.request.id, x.request.status, x.is_chosen]), [[b, 'open', false], [a, 'closed', true]]);
+    // Закрытый запрос тоже считается: профиль заказчика не закрывается обратно
+    assert.equal((await cust('GET', '/api/me')).data.stats.requests, 2);
   } finally {
     server.close();
   }
