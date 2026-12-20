@@ -61,6 +61,8 @@ const stars = (n) => `<span class="stars">${'★'.repeat(Math.round(n))}${'☆'.
 // Рейтинг всегда с одним знаком: 5,0 и 4,9 читаются как оценка и стоят ровно в списке
 const fmtRating = (v) => Number(v).toFixed(1).replace('.', ',');
 // Линейные иконки интерфейса (сетка 24×24, обводка)
+// Самолётик (ICON.send) только на кнопках, которые открывают чат в Telegram: «Написать», «Написать заказчику».
+// На остальных кнопках, в том числе «Откликнуться» и «Попросить написать мне», его нет, чтобы не обманывать
 const ICON = {
   flame: '<svg viewBox="0 0 24 24"><path d="M12.5 2.5c.4 3.4 5.5 5.6 5.5 11a6 6 0 0 1-12 0c0-2.6 1.2-4.4 2.6-5.6.1 1.8.9 3 2 3.6-.2-3.7.4-6.4 1.9-9Z"/></svg>',
   send: '<svg viewBox="0 0 24 24"><path d="M21 3 3.5 10.2l6.8 2.9L13.2 20 21 3Z"/><path d="m10.3 13.1 4.2-4.2"/></svg>',
@@ -396,7 +398,7 @@ const routes = [
   [/^my-requests$/, renderMyRequests],
   [/^request\/new$/, renderRequestForm],
   // …/write/<id>: «Написать» из сообщения бота о новом отклике, сразу открывает чат с исполнителем
-  [/^request\/(\d+)(?:\/write\/(\d+))?$/, renderRequest],
+  [/^request\/(\d+)(?:\/write\/(\d+)|\/(respond))?$/, renderRequest],
   [/^request\/(\d+)\/edit$/, renderRequestForm],
   [/^favorites$/, renderFavorites],
   [/^user\/(\d+)(?:\/(review|executor|customer))?(?:\/(executor|customer|reviews))?$/, renderUser],
@@ -1011,21 +1013,31 @@ const responsesWord = (n) => `${n} ${plural(n, 'отклик', 'отклика',
 // fresh: сколько из них автор ещё не видел, оранжевой меткой рядом
 const responsesMark = (n, fresh = 0) =>
   n ? `<span class="resp-mark"><b class="price">${responsesWord(n)}</b>${fresh ? `<span class="badge new">+${fmtCount(fresh)}</span>` : ''}</span>` : '<span class="sub nowrap">нет откликов</span>';
-// Карточка запроса без нагромождения. Вверху предмет, справа только метка «Топ» или «Закрыт» и избранное:
-// время публикации есть на экране запроса, а лента и так идёт от свежих к старым (выше только «Топ»).
-// В нижней строке всегда два элемента: кто слева и одно значение справа.
-// У своего запроса имя не нужно, на его месте стоит метка «Твой запрос».
-// when: время справа вверху (во «Мне откликнулись» это время последнего отклика)
-const requestCard = (r, { showCustomer = true, when = 0 } = {}) => `
+// Карточка запроса. В ленте как пост: сверху заказчик (кто выложил) со значком статуса, если он Надёжный
+// или Проверенный, и избранное. Ниже предмет с меткой «Топ» или «Закрыт», задача и факты, внизу цена крупно
+// и «Откликнуться»: кнопка открывает запрос сразу на форме отклика.
+// В «Моих запросах» (showCustomer: false) заказчика нет, это ты сам: внизу цена и число откликов.
+// when: время справа от предмета (в «Моих запросах» это время последнего отклика)
+const requestCard = (r, { showCustomer = true, when = 0 } = {}) => {
+  const c = showCustomer ? r.customer : null;
+  const fav = r.is_favorite !== undefined && showCustomer && !r.is_mine ? favBtn('request', r.id, r.is_favorite) : '';
+  const price = r.budget ? `<b class="price">до ${fmtNum(r.budget)} ₽</b>` : '<span class="sub">цена договорная</span>';
+  const action = !showCustomer || r.is_mine
+    ? responsesMark(r.responses_count, r.responses_new)
+    : r.i_responded
+      ? '<span class="badge ok">Отклик отправлен</span>'
+      : r.status === 'open' ? `<button class="btn small" data-href="request/${r.id}/respond">Откликнуться</button>` : '';
+  return `
   <div class="card tap req-card${!showCustomer && r.responses_new ? ' is-new' : ''}" data-href="request/${r.id}">
-    <div class="row between req-top"><span class="ellipsis">${esc(r.subject || reqKind(r))}</span><span class="row" style="gap:6px;flex:none">${when ? `<span class="nowrap">${ago(when)}</span>` : ''}${r.is_bumped && r.status === 'open' ? `<span class="badge top">${ICON.flame}Топ</span>` : ''}${r.status === 'closed' && showCustomer ? '<span class="badge grey">Закрыт</span>' : ''}${r.is_favorite !== undefined && showCustomer && !r.is_mine ? favBtn('request', r.id, r.is_favorite) : ''}</span></div>
+    ${c ? `<div class="req-cust">${avatar(c, 'xs')}
+      <div class="grow"><div class="nm"><span class="ellipsis">${esc(c.name)}</span>${r.is_mine ? '<span class="badge mine">Твой запрос</span>' : clBadge(c.level)}</div>${ratingLine(c.rating, 'отзывов пока нет')}</div>
+      ${fav}</div>` : ''}
+    <div class="row between req-top"><span class="ellipsis">${esc(r.subject || reqKind(r))}</span><span class="row" style="gap:6px;flex:none">${when ? `<span class="nowrap">${ago(when)}</span>` : ''}${r.is_bumped && r.status === 'open' ? `<span class="badge top">${ICON.flame}Топ</span>` : ''}${r.status === 'closed' && showCustomer ? '<span class="badge grey">Закрыт</span>' : ''}</span></div>
     <div class="title">${esc(r.title)}</div>
     <div class="req-facts">${reqFacts(r)}</div>
-    <div class="row between req-bottom">
-      ${showCustomer && r.customer ? `<div class="row grow" style="gap:8px">${avatar(r.customer, 'sm')}${r.is_mine ? '<span class="badge mine">Твой запрос</span>' : `<span class="ellipsis sub">${esc(r.customer.name)}</span>`}</div>` : `<span class="${r.status === 'open' ? 'badge ok' : 'badge grey'}">${r.status === 'open' ? 'Открыт' : 'Закрыт'}</span>`}
-      ${!showCustomer || r.is_mine ? responsesMark(r.responses_count, r.responses_new) : r.i_responded ? '<span class="badge ok">Отклик отправлен</span>' : r.budget ? `<b class="price">до ${fmtNum(r.budget)} ₽</b>` : '<span class="sub">цена договорная</span>'}
-    </div>
+    <div class="row between req-bottom">${price}${action}</div>
   </div>`;
+};
 
 function bindHrefs(root = $app) {
   root.querySelectorAll('[data-href]').forEach((el) =>
@@ -1363,8 +1375,8 @@ async function renderMy(_, alive) {
 }
 
 // «Мои запросы» с кнопки на вкладке «Запросы»: все свои запросы, и с откликами, и без. Здесь отклики собраны
-// по запросам: в карточке их число, сколько новых и когда пришёл последний. Наверху запрос, на который откликнулись
-// последним; закрытые отдельным списком внизу. Нажатие открывает запрос со всеми откликами, кнопка внизу создаёт новый
+// по запросам: в карточке цена и число откликов. Только открытые, наверху запрос, на который откликнулись
+// последним. Нажатие открывает запрос со всеми откликами, кнопка внизу создаёт новый
 async function renderMyRequests(_, alive) {
   $app.innerHTML = `<h1>Мои запросы</h1><div data-list>${skeleton()}</div>${fabs(fabCreate('Новый запрос', 'request/new'))}`;
   bindHrefs($app.querySelector('.fabs'));
@@ -1373,11 +1385,11 @@ async function renderMyRequests(_, alive) {
   const list = $app.querySelector('[data-list]');
   // Здесь просто запросы с числом откликов: новые отклики отмечены только в «Откликах», без точек и обводки
   const card = (r) => requestCard({ ...r, responses_new: 0 }, { showCustomer: false, when: r.last_response_at || r.created_at });
+  // Только открытые: закрытые с выбранным исполнителем лежат в профиле, в архиве «N запросов закрыто»
   const open = items.filter((r) => r.status === 'open');
-  const closed = items.filter((r) => r.status !== 'open');
-  list.innerHTML = items.length
-    ? `<div class="list-gap">${open.map(card).join('')}</div>${closed.length ? `<h2>Закрытые<span class="n">${closed.length}</span></h2><div class="list-gap">${closed.map(card).join('')}</div>` : ''}`
-    : emptyState({ icon: 'pencil', color: 'var(--c-lime)', center: true, title: 'Запросов пока нет', text: 'Опиши задачу, и студенты, которые разбираются в предмете, откликнутся. Это бесплатно.', actions: ['<button class="btn small" data-href="request/new">Создать запрос</button>'] });
+  list.innerHTML = open.length
+    ? `<div class="list-gap">${open.map(card).join('')}</div>`
+    : emptyState({ icon: 'pencil', color: 'var(--c-lime)', center: true, title: items.length ? 'Открытых запросов нет' : 'Запросов пока нет', text: 'Опиши задачу, и студенты, которые разбираются в предмете, откликнутся. Это бесплатно.', actions: ['<button class="btn small" data-href="request/new">Создать запрос</button>'] });
   bindHrefs(list);
 }
 
@@ -1545,7 +1557,7 @@ const responseCard = (x, { mine = false, chosen = false, open = true, quote = ''
   </div>`;
 };
 
-async function renderRequest([, id, writeTo], alive) {
+async function renderRequest([, id, writeTo, respond], alive) {
   const data = await api('/api/requests/' + id);
   if (!alive()) return;
   const r = data.request;
@@ -1685,6 +1697,18 @@ async function renderRequest([, id, writeTo], alive) {
     ),
   );
   $app.querySelector('[data-cancel-edit]')?.addEventListener('click', () => ((state.editResponse = null), router()));
+  // Пришли по кнопке «Откликнуться» с карточки в ленте: сразу к форме отклика (или к подсказке про анкету).
+  // Адрес без /respond, чтобы при возврате страница открылась как обычно. Роутер после отрисовки
+  // прокручивает наверх, поэтому ждём следующий кадр
+  if (respond) {
+    history.replaceState(null, '', '#request/' + r.id);
+    setTimeout(() => {
+      if (!alive()) return;
+      const msg = $app.querySelector('[data-msg]');
+      (msg?.closest('.field') || $app.lastElementChild)?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+      msg?.focus({ preventScroll: true });
+    }, 60);
+  }
   $app.querySelector('[data-respond]')?.addEventListener('click', async (e) => {
     const message = $app.querySelector('[data-msg]').value.trim();
     if (!message) return toast('Напиши пару слов заказчику');
@@ -1994,7 +2018,7 @@ async function renderUser([, id, tab, side], alive) {
         <div class="foot">В Comn Course с ${fmtDate(u.created_at)}</div>
       </div>` : ''}
     ${d.is_me ? `<p class="sub" style="text-align:center;margin-top:14px">${ex ? 'Так твою анкету видят заказчики' : 'Так тебя видят исполнители, когда открывают твой запрос'}. У них здесь кнопка «${u.can_open_chat ? 'Написать в Telegram' : 'Попросить написать мне'}»${u.can_open_chat ? '.' : ': чат с тобой по ней не откроется. <a data-privacy>Как исправить</a>'}</p>` : ''}
-    ${!d.is_me ? `<button class="btn block" style="margin-top:12px" data-contact>${ICON.send}${u.can_open_chat ? 'Написать в Telegram' : 'Попросить написать мне'}</button>
+    ${!d.is_me ? `<button class="btn block" style="margin-top:12px" data-contact>${u.can_open_chat ? `${ICON.send}Написать в Telegram` : 'Попросить написать мне'}</button>
       ${u.can_open_chat ? '' : '<p class="sub" style="text-align:center;margin-top:8px">У этого человека скрыт профиль в Telegram, поэтому чат отсюда не открыть. Мы сообщим ему, и он напишет тебе первым.</p>'}` : ex ? '<button class="btn block soft" style="margin-top:10px" data-href="executor/edit">Редактировать анкету</button>' : ''}
     <section class="rv" data-reviews>${reviewsHtml()}</section>
     ${!d.is_me ? '<button class="btn danger block" style="margin-top:18px" data-complain>Пожаловаться</button>' : ''}`;
