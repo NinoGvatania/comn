@@ -394,7 +394,8 @@ const routes = [
   [/^executor$/, renderMyExecutor],
   [/^my-requests$/, renderMyRequests],
   [/^request\/new$/, renderRequestForm],
-  // …/write/<id>: «Написать» из сообщения бота о новом отклике, сразу открывает чат с исполнителем
+  // …/write/<id>: «Написать» из сообщения бота о новом отклике, сразу открывает чат с исполнителем.
+  // …/respond: страница запроса и поверх шторка отклика
   [/^request\/(\d+)(?:\/write\/(\d+)|\/(respond))?$/, renderRequest],
   [/^request\/(\d+)\/edit$/, renderRequestForm],
   [/^user\/(\d+)(?:\/(review|executor|customer))?(?:\/(executor|customer|reviews))?$/, renderUser],
@@ -418,7 +419,6 @@ async function router() {
   closeSheet();
   const hash = location.hash.replace(/^#\/?/, '');
   const seq = ++renderSeq;
-  if (!hash.startsWith('request/')) state.editResponse = null;
   const tab = TABS[hash];
   $tabbar.hidden = hash === 'welcome';
   document.documentElement.dataset.screen = tab || hash.split('/')[0] || 'executors';
@@ -1078,7 +1078,7 @@ const responsesMark = (n, fresh = 0) =>
 // в карточке сам запрос), справа в углу его статус, если он Надёжный или Проверенный: запрос от проверенного
 // заказчика, значок в кружке, как лига у исполнителя. Строку заказчика отделяет линия, как цену внизу.
 // Ниже предмет с меткой «Топ» или «Закрыт», задача и факты, внизу цена крупно
-// и «Откликнуться»: кнопка открывает запрос сразу на форме отклика.
+// и «Откликнуться»: кнопка открывает шторку с формой отклика прямо поверх ленты (responseSheet).
 // В «Моих запросах» (showCustomer: false) заказчика нет, это ты сам: внизу цена и число откликов.
 // when: время справа от предмета (в «Моих запросах» это время последнего отклика)
 const requestCard = (r, { showCustomer = true, when = 0 } = {}) => {
@@ -1088,7 +1088,7 @@ const requestCard = (r, { showCustomer = true, when = 0 } = {}) => {
     ? responsesMark(r.responses_count, r.responses_new)
     : r.i_responded
       ? '<span class="badge ok">Отклик отправлен</span>'
-      : r.status === 'open' ? `<button class="btn small" data-href="request/${r.id}/respond">Откликнуться</button>` : '';
+      : r.status === 'open' ? `<button class="btn small" data-respond-to="${r.id}">Откликнуться</button>` : '';
   return `
   <div class="card tap req-card${!showCustomer && r.responses_new ? ' is-new' : ''}" data-href="request/${r.id}">
     ${c ? `<div class="req-cust">${avatar(c, 'sm')}<span class="nm ellipsis">${esc(c.name)}</span>${r.is_mine ? '<span class="badge mine">Твой запрос</span>' : clTag(c.level)}</div>` : ''}
@@ -1386,6 +1386,16 @@ async function renderRequests(_, alive) {
     }
     bindLaunch(list);
     bindHrefs(list);
+    // «Откликнуться» в карточке: шторка с формой прямо в ленте. Отправил: вместо кнопки «Отклик отправлен»,
+    // а лента остаётся на том же месте
+    list.querySelectorAll('[data-respond-to]').forEach((b) =>
+      b.addEventListener('click', () => {
+        const r = items.find((x) => x.id === Number(b.dataset.respondTo));
+        if (!r) return;
+        haptic('soft');
+        responseSheet(r, { onDone: () => b.isConnected && (b.outerHTML = '<span class="badge ok">Отклик отправлен</span>') });
+      }),
+    );
   }
   await load();
 }
@@ -1657,7 +1667,54 @@ const responseCard = (x, { mine = false, chosen = false, open = true, quote = ''
   </div>`;
 };
 
-async function renderRequest([, id, writeTo, respond], alive) {
+// Без анкеты исполнителя откликнуться нельзя: вместо формы подсказка. На странице запроса и в шторке отклика
+const NEED_PROFILE = '<div class="card"><b>Чтобы откликнуться, заполни анкету исполнителя</b><p class="sub">Вуз, предметы и пару слов о себе. Это минута.</p><button class="btn block" data-href="executor/edit">Заполнить анкету</button></div>';
+
+// Отклик в отдельной шторке: её открывает «Откликнуться» в ленте и на странице запроса, а «Редактировать» у своего
+// отклика открывает её же с его текстом и ценой (mine). Сверху цитатой запрос, на который отвечаешь, как над откликом
+// в «Откликах», ниже только сообщение заказчику, цена и кнопка: искать форму глазами на странице больше не нужно.
+// Написанное, но не отправленное лежит в черновике: закрыл шторку нечаянно, открыл снова, и текст на месте.
+// onDone: отклик отправлен или сохранён
+const respDrafts = new Map();
+function responseSheet(r, { mine = null, onDone } = {}) {
+  const quote = `<div class="rq-quote static"><div class="grow"><div class="rq-k">${esc(r.subject || reqKind(r))}</div><div class="rq-t">${esc(r.title)}</div></div></div>`;
+  if (!mine && !state.me.executor) return openSheet('Отклик на запрос', quote + NEED_PROFILE, (s) => bindHrefs(s));
+  const draft = respDrafts.get(r.id) || { message: mine?.message || '', price: mine?.price ?? '' };
+  openSheet(
+    mine ? 'Изменить отклик' : 'Отклик на запрос',
+    `${quote}
+     <label class="field"><span>Сообщение заказчику</span><textarea data-msg maxlength="1000" placeholder="Как поможешь, когда сможешь, был ли у тебя этот преподаватель">${esc(draft.message)}</textarea></label>
+     <label class="field"><span>Твоя цена, ₽ (необязательно)</span><input type="number" inputmode="numeric" data-price min="0" value="${esc(draft.price)}" placeholder="${r.budget ? 'бюджет до ' + fmtNum(r.budget) : 'по договорённости'}" /></label>
+     <button class="btn block" data-send>${mine ? 'Сохранить' : 'Отправить отклик'}</button>`,
+    (s) => {
+      const msg = s.querySelector('[data-msg]');
+      const price = s.querySelector('[data-price]');
+      const send = s.querySelector('[data-send]');
+      s.addEventListener('input', () => respDrafts.set(r.id, { message: msg.value, price: price.value }));
+      // На компьютере курсор сразу в поле. На телефоне клавиатура закрыла бы полшторки, а поле и так на виду
+      if (matchMedia('(pointer: fine)').matches) msg.focus();
+      send.addEventListener('click', async () => {
+        const message = msg.value.trim();
+        if (!message) return (toast('Напиши пару слов заказчику'), msg.focus());
+        send.disabled = true;
+        try {
+          await api(`/api/requests/${r.id}/responses`, { method: mine ? 'PUT' : 'POST', body: { message, price: price.value } });
+        } catch (err) {
+          send.disabled = false;
+          return toast(err.message);
+        }
+        respDrafts.delete(r.id);
+        // Пока отклик уходил, шторку могли закрыть и открыть другую: её не трогаем
+        if (s.isConnected) closeSheet();
+        tg?.HapticFeedback?.notificationOccurred?.('success');
+        toast(mine ? 'Отклик изменён' : 'Отклик отправлен');
+        onDone?.();
+      });
+    },
+  );
+}
+
+async function renderRequest([, id, writeTo, respondNow], alive) {
   const data = await api('/api/requests/' + id);
   if (!alive()) return;
   const r = data.request;
@@ -1782,14 +1839,7 @@ async function renderRequest([, id, writeTo, respond], alive) {
   // Смотрит исполнитель
   const c = r.customer;
   let action;
-  const editing = data.my_response && state.editResponse === r.id && r.status === 'open';
-  const responseForm = (mr) => `<h2>${mr ? 'Изменить отклик' : 'Твой отклик'}</h2>
-      <label class="field"><span>Сообщение заказчику</span><textarea data-msg maxlength="1000" placeholder="Как поможешь, когда сможешь, был ли у тебя этот преподаватель">${esc(mr?.message || '')}</textarea></label>
-      <label class="field"><span>Твоя цена, ₽ (необязательно)</span><input type="number" inputmode="numeric" data-price min="0" value="${esc(mr?.price ?? '')}" placeholder="${r.budget ? 'бюджет до ' + fmtNum(r.budget) : 'по договорённости'}" /></label>
-      ${mr ? '<div class="row"><button class="btn soft grow" data-cancel-edit>Отмена</button><button class="btn grow" data-respond>Сохранить</button></div>' : '<button class="btn block" data-respond>Откликнуться</button>'}`;
-  if (editing) {
-    action = responseForm(data.my_response);
-  } else if (data.my_response) {
+  if (data.my_response) {
     // Свой отклик той же карточкой, какой его видит заказчик, только вместо «Написать» правка и отзыв
     const mr = data.my_response;
     const chosen = data.chosen_executor_id === state.me.user.id;
@@ -1801,16 +1851,20 @@ async function renderRequest([, id, writeTo, respond], alive) {
   } else if (r.status !== 'open') {
     action = emptyState({ icon: 'lock', color: 'var(--c-sky)', title: 'Запрос закрыт', text: 'Заказчик уже нашёл помощь или снял запрос.', actions: ['<button class="btn small soft" data-href="requests">К ленте запросов</button>'] });
   } else if (!data.has_executor_profile) {
-    action = `<div class="card"><b>Чтобы откликнуться, заполни анкету исполнителя</b><p class="sub">Вуз, предметы и пару слов о себе. Это минута.</p><button class="btn block" data-href="executor/edit">Заполнить анкету</button></div>`;
+    action = NEED_PROFILE;
   } else {
-    action = responseForm(null);
+    // Форма отклика в шторке, как из ленты: на странице одна кнопка
+    action = '<button class="btn block" data-respond>Откликнуться</button>';
   }
   // Кто выложил запрос: имя, под ним одной строкой статус со значком и рейтинг, как лига и рейтинг в карточке исполнителя
   $app.innerHTML = `${info}
     <div class="card tap" data-href="user/${c.id}/customer" style="margin-top:10px"><div class="row">${avatar(c)}<div class="grow"><div class="title ellipsis">${esc(c.name)}</div><div class="ex-meta">${clTag(c.level)}${ratingLine(c.rating, 'отзывов пока нет')}</div></div><span class="chev-r"></span></div></div>
     <div style="margin-top:12px">${action}</div>`;
   $app.querySelector('[data-contact]')?.addEventListener('click', () => contact(c.id, r.id));
-  $app.querySelector('[data-edit-resp]')?.addEventListener('click', () => ((state.editResponse = r.id), router()));
+  // «Откликнуться» и «Редактировать» открывают одну и ту же шторку. Отправил или сохранил: страница рисуется
+  // заново, и на ней уже карточка твоего отклика
+  $app.querySelector('[data-respond]')?.addEventListener('click', () => (haptic('soft'), responseSheet(r, { onDone: router })));
+  $app.querySelector('[data-edit-resp]')?.addEventListener('click', () => (haptic('soft'), responseSheet(r, { mine: data.my_response, onDone: router })));
   // Отозвать отклик: сначала шторка с подтверждением, чтобы не удалить случайно
   $app.querySelector('[data-del-resp]')?.addEventListener('click', () =>
     openSheet(
@@ -1835,34 +1889,12 @@ async function renderRequest([, id, writeTo, respond], alive) {
       },
     ),
   );
-  $app.querySelector('[data-cancel-edit]')?.addEventListener('click', () => ((state.editResponse = null), router()));
-  // Пришли по кнопке «Откликнуться» с карточки в ленте: сразу к форме отклика (или к подсказке про анкету).
-  // Адрес без /respond, чтобы при возврате страница открылась как обычно. Роутер после отрисовки
-  // прокручивает наверх, поэтому ждём следующий кадр
-  if (respond) {
+  // Старая ссылка …/respond: страница запроса и сразу поверх шторка отклика, если откликнуться можно.
+  // Адрес без /respond, чтобы при возврате страница открылась как обычно
+  if (respondNow) {
     history.replaceState(null, '', '#request/' + r.id);
-    setTimeout(() => {
-      if (!alive()) return;
-      const msg = $app.querySelector('[data-msg]');
-      (msg?.closest('.field') || $app.lastElementChild)?.scrollIntoView({ block: 'center', behavior: 'smooth' });
-      msg?.focus({ preventScroll: true });
-    }, 60);
+    if ($app.querySelector('[data-respond]')) responseSheet(r, { onDone: router });
   }
-  $app.querySelector('[data-respond]')?.addEventListener('click', async (e) => {
-    const message = $app.querySelector('[data-msg]').value.trim();
-    if (!message) return toast('Напиши пару слов заказчику');
-    e.target.disabled = true;
-    try {
-      await api(`/api/requests/${r.id}/responses`, { method: editing ? 'PUT' : 'POST', body: { message, price: $app.querySelector('[data-price]').value } });
-      tg?.HapticFeedback?.notificationOccurred?.('success');
-      toast(editing ? 'Отклик изменён' : 'Отклик отправлен');
-      state.editResponse = null;
-      router();
-    } catch (err) {
-      e.target.disabled = false;
-      toast(err.message);
-    }
-  });
   bindHrefs();
 }
 
