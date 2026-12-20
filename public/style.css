@@ -278,6 +278,10 @@ html.dark .warn { background: rgba(255, 154, 26, .1); border-color: rgba(255, 15
 .fab .ic { background: color-mix(in srgb, var(--btn-text) 17%, transparent); }
 .fab .ic svg { width: 16px; height: 16px; stroke-width: 1.9; }
 .fab.round { padding: 12px; }
+/* Экран с плавающей кнопкой докручивается дальше: последняя карточка встаёт над кнопкой, и та не закрывает
+   «Написать» или «Откликнуться». Кнопка стоит в 96px от низа, сама высотой 50px, и над ней 18px воздуха,
+   как между ней и таббаром */
+#app:has(> .fabs) { padding-bottom: calc(164px + var(--safe-bottom)); }
 
 /* таббар: плавающая капсула, сплошная */
 .tabbar { position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(12px + var(--safe-bottom)); width: min(calc(100% - 32px), 420px); display: flex; gap: 4px; padding: 5px; border-radius: 24px; z-index: 10; background: color-mix(in srgb, var(--surface) 94%, transparent); border: 1px solid var(--line); box-shadow: var(--shadow-float); -webkit-backdrop-filter: blur(16px); backdrop-filter: blur(16px); }
@@ -310,12 +314,12 @@ html.dark .warn { background: rgba(255, 154, 26, .1); border-color: rgba(255, 15
 
 /* карточка запроса */
 .req-card { padding: 14px 16px; }
-/* шапка карточки в ленте: кто выложил запрос, его статус и рейтинг, справа избранное */
-.req-cust { display: flex; align-items: center; gap: 10px; padding-bottom: 12px; margin-bottom: 12px; border-bottom: 1px solid var(--line); }
-.req-cust .grow { min-width: 0; }
-.req-cust .nm { display: flex; align-items: center; gap: 6px; min-width: 0; font-weight: 600; font-size: 14.5px; line-height: 1.3; }
-.req-cust .nm .badge { flex: none; padding: 3px 7px 3px 5px; font-size: 11.5px; }
-.req-cust .rating { margin-top: 1px; font-size: 12.5px; }
+/* кто выложил запрос: маленькая спокойная строка над запросом, чтобы не спорила с ним. Аватар и имя, справа в углу
+   статус («Надёжный», «Проверенный») так же, как лига у исполнителя: значок в кружке и название.
+   От запроса строку отделяет линия с теми же отступами, что у строки с ценой внизу */
+.req-cust { display: flex; align-items: center; gap: 8px; padding-bottom: 11px; margin-bottom: 12px; border-bottom: 1px solid var(--line); }
+.req-cust .nm { flex: 1; min-width: 0; font-size: 13.5px; color: var(--hint); }
+.req-cust > .badge, .req-cust > .lg-tag { flex: none; }
 .req-top { font-size: 12.5px; color: var(--hint); gap: 10px; }
 .req-top .badge { padding: 4px 7px; font-size: 11px; }
 .req-card .title { margin: 6px 0 4px; }
@@ -387,15 +391,6 @@ html.dark .warn { background: rgba(255, 154, 26, .1); border-color: rgba(255, 15
 @keyframes fade { from { opacity: 0; } }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
 [hidden] { display: none !important; }
-
-/* избранное */
-.fav-btn { flex: none; width: 36px; height: 36px; margin: -7px -8px -7px 0; display: grid; place-items: center; border: 0; border-radius: 999px; background: transparent; color: var(--hint); cursor: pointer; transition: transform .2s cubic-bezier(.3, .7, .4, 1.6), color .2s; }
-.fav-btn svg { width: 21px; height: 21px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linejoin: round; }
-.fav-btn:active { transform: scale(.85); }
-.fav-btn.on { color: var(--c-red); }
-.fav-btn.on svg { fill: currentColor; }
-.fav-corner { position: absolute; top: 4px; right: 0; }
-.fav-corner .fav-btn { width: 44px; height: 44px; margin: 0; background: var(--surface); border: 1px solid var(--line); }
 
 /* ---------- лиги ---------- */
 /* цвет лиги: заливка наклейки, мягкий фон и цвет текста */
@@ -504,9 +499,20 @@ html.dark .lc-bar { background: rgba(255, 255, 255, .1); }
 .ex-card { padding: 14px 16px 14px; }
 .ex-head { display: flex; align-items: flex-start; gap: 12px; }
 .ex-head > .avatar, .ex-head > .league-ava { margin-top: 1px; }
-.ex-name { font-weight: 600; font-size: 16.5px; line-height: 1.25; letter-spacing: -.01em; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
-.ex-name .me { display: inline-block; vertical-align: 2px; margin-left: 6px; font-size: 11px; font-weight: 600; color: var(--hint); background: var(--surface-2); border-radius: 6px; padding: 2px 6px; letter-spacing: 0; }
-.ex-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; margin-top: 4px; }
+/* имя всегда одной строкой: длинное обрезается многоточием, пометки рядом («это ты», «новый») не обрезаются */
+.ex-name { display: flex; align-items: center; gap: 6px; min-width: 0; font-weight: 600; font-size: 16.5px; line-height: 1.25; letter-spacing: -.01em; }
+.ex-nm { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ex-name > .me, .ex-name > .badge { flex: none; }
+.ex-name .me { font-size: 11px; font-weight: 600; color: var(--hint); background: var(--surface-2); border-radius: 6px; padding: 2px 6px; letter-spacing: 0; }
+/* строка имени, справа в углу «Топ». Метка стоит только в этой строке: лига и рейтинг под ней идут во всю ширину */
+.ex-title { display: flex; align-items: center; gap: 8px; }
+.ex-title .ex-name { flex: 1; }
+.ex-title > .badge { flex: none; }
+/* лига и рейтинг тоже всегда одной строкой: не влезли, и рейтинг обрезается многоточием */
+.ex-meta { display: flex; align-items: center; gap: 12px; margin-top: 4px; min-width: 0; overflow: hidden; }
+.ex-meta > * { flex: none; }
+.ex-meta > .rating { flex: 0 1 auto; display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.ex-meta > .rating .st { margin-right: 4px; }
 .ex-meta .badge { padding: 3px 7px; }
 .ex-uni { display: flex; align-items: center; gap: 6px; margin: 12px 0 8px; font-size: 13.5px; color: var(--text-2); }
 .ex-uni svg, .uni-line svg { width: 16px; height: 16px; fill: none; stroke: var(--hint); stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
@@ -648,7 +654,6 @@ html.typing .tabbar, html.typing .fabs { display: none; }
 /* отклики на своём запросе: число и метка новых */
 .resp-mark { display: inline-flex; align-items: center; gap: 6px; flex: none; }
 .card.is-new { box-shadow: var(--shadow-card), inset 0 0 0 1.5px var(--accent); }
-.ex-name .badge { vertical-align: 2px; margin-left: 4px; }
 .new-count { color: var(--accent-text); }
 .contact-item.is-new { box-shadow: var(--shadow-card), inset 0 0 0 1.5px var(--accent); }
 /* Где нажали «Написать»: до двух строк, чтобы было видно название запроса */
@@ -845,8 +850,6 @@ html.dark .cl-verified { --lg-tint: #2f3a12; --lg-ink: #d8f27a; }
 /* Путь из трёх ступеней: подписи словами, крайние прижаты к краям карточки */
 .cl-path .labels span:first-child { justify-content: flex-start; }
 .cl-path .labels span:last-child { justify-content: flex-end; }
-/* Значок статуса рядом с именем заказчика */
-.cust-line { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
 .badge.cl-badge { background: var(--lg-tint); color: var(--lg-ink); padding: 4px 8px 4px 6px; }
 
 /* «Показать все отзывы»: строка внизу блока отзывов ведёт на отдельную страницу, поэтому стрелка вправо */

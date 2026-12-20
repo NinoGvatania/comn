@@ -106,7 +106,9 @@ export function openDb(file) {
       created_at INTEGER NOT NULL
     );
 
-    -- Избранное: kind = executor (target_id = users.id) | request (target_id = requests.id)
+    -- Избранное: kind = executor (target_id = users.id) | request (target_id = requests.id).
+    -- Из приложения убрано 20 декабря 2026 (сердечки занимали место на карточках). Таблицу с тем, что люди
+    -- успели добавить, оставили на случай, если избранное вернётся; новых записей нет
     CREATE TABLE IF NOT EXISTS favorites (
       user_id INTEGER NOT NULL REFERENCES users(id),
       kind TEXT NOT NULL,

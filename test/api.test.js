@@ -478,7 +478,7 @@ test('статика отдаётся, выход за пределы public з�
   }
 });
 
-test('редактирование запроса и отклика, избранное', async () => {
+test('редактирование запроса и отклика; избранного больше нет', async () => {
   const { sent, server, port } = await setup();
   try {
     const customer = client(port, { id: 10, first_name: 'Маша', username: 'masha' });
@@ -513,39 +513,23 @@ test('редактирование запроса и отклика, избра�
     assert.ok(r.data.responses[0].updated_at);
     assert.equal((await exec('PUT', `/api/requests/${id}/responses`, { message: '' })).status, 400);
 
-    // Избранное
-    assert.equal((await customer('POST', '/api/favorites/executor/20')).status, 200);
-    assert.equal((await customer('POST', '/api/favorites/executor/20')).status, 200, 'повтор не ломает');
-    assert.equal((await customer('POST', '/api/favorites/executor/10')).status, 404, 'у заказчика нет анкеты');
-    assert.equal((await customer('POST', '/api/favorites/executor/999')).status, 404);
-    assert.equal((await exec('POST', `/api/favorites/request/${id}`)).status, 200);
-    assert.equal((await customer('POST', `/api/favorites/request/${id}`)).status, 200, 'свой запрос тоже можно');
-    assert.equal((await exec('POST', '/api/favorites/executor/20')).status, 200, 'себя тоже можно');
-    assert.equal((await customer('GET', `/api/requests/${id}`)).data.is_favorite, true, 'владелец видит сердечко');
-    assert.equal((await customer('GET', '/api/requests?scope=mine')).data.items[0].is_favorite, true);
-    assert.equal((await exec('GET', '/api/users/20')).data.is_favorite, true);
-    assert.equal((await exec('DELETE', '/api/favorites/executor/20')).status, 200);
-
+    // Избранное убрали из приложения: ручек больше нет, и в ответах нет признака «в избранном»
+    assert.equal((await customer('GET', '/api/favorites')).status, 404);
+    assert.equal((await customer('POST', '/api/favorites/executor/20')).status, 404);
+    assert.equal((await exec('DELETE', `/api/favorites/request/${id}`)).status, 404);
     r = await customer('GET', '/api/executors');
-    assert.deepEqual(r.data.items.map((x) => [x.user.id, x.is_favorite]).sort(), [[20, true], [30, false]]);
-    assert.equal((await customer('GET', '/api/users/20')).data.is_favorite, true);
+    assert.deepEqual(r.data.items.map((x) => x.user.id).sort(), [20, 30]);
+    assert.ok(r.data.items.every((x) => !('is_favorite' in x)));
     r = await exec('GET', '/api/requests?scope=feed');
-    assert.equal(r.data.items[0].is_favorite, true);
-    assert.equal((await exec('GET', `/api/requests/${id}`)).data.is_favorite, true);
+    assert.deepEqual(r.data.items.map((x) => x.id), [id]);
+    assert.ok(!('is_favorite' in r.data.items[0]));
+    assert.ok(!('is_favorite' in (await customer('GET', '/api/requests?scope=mine')).data.items[0]));
+    assert.ok(!('is_favorite' in (await exec('GET', `/api/requests/${id}`)).data));
+    assert.ok(!('is_favorite' in (await customer('GET', '/api/users/20')).data));
 
-    r = await customer('GET', '/api/favorites');
-    assert.deepEqual(r.data.executors.map((x) => x.user.id), [20]);
-    assert.deepEqual(r.data.requests.map((x) => x.id), [id], 'свой запрос в избранном');
-    r = await exec('GET', '/api/favorites');
-    assert.deepEqual(r.data.requests.map((x) => x.id), [id]);
-
-    // Закрытый запрос остаётся в избранном, отклик по нему уже не изменить
+    // Закрытый запрос: отклик по нему уже не изменить
     await customer('POST', `/api/requests/${id}/close`, {});
-    assert.equal((await exec('GET', '/api/favorites')).data.requests[0].status, 'closed');
     assert.equal((await exec('PUT', `/api/requests/${id}/responses`, { message: 'ещё' })).status, 400);
-
-    assert.equal((await customer('DELETE', '/api/favorites/executor/20')).status, 200);
-    assert.equal((await customer('GET', '/api/favorites')).data.executors.length, 0);
   } finally {
     server.close();
   }
@@ -1457,7 +1441,6 @@ test('исполнитель может скрыть анкету из ката�
     const exec = client(port, { id: 20, first_name: 'Петя' });
     assert.equal((await exec('PUT', '/api/executor/visibility', { hidden: true })).status, 404, 'анкеты нет');
     await exec('PUT', '/api/executor', { university: 'НИУ ВШЭ', subjects: ['Физика'] });
-    await customer('POST', '/api/favorites/executor/20');
 
     let r = await exec('PUT', '/api/executor/visibility', { hidden: true });
     assert.equal(r.status, 200);
@@ -1465,7 +1448,6 @@ test('исполнитель может скрыть анкету из ката�
     assert.equal((await exec('GET', '/api/me')).data.executor.is_hidden, true);
     assert.equal((await customer('GET', '/api/executors')).data.items.length, 0, 'нет в каталоге');
     assert.equal((await exec('GET', '/api/executors')).data.items.length, 0, 'и себе в каталоге не видна, как и всем');
-    assert.equal((await customer('GET', '/api/favorites')).data.executors.length, 0, 'нет в чужом избранном');
     assert.equal((await exec('POST', '/api/invoice', { product: 'bump', stars: 50 })).status, 400, 'скрытую не поднять');
 
     sent.length = 0;
@@ -1479,7 +1461,6 @@ test('исполнитель может скрыть анкету из ката�
 
     await exec('PUT', '/api/executor/visibility', { hidden: false });
     assert.deepEqual((await customer('GET', '/api/executors')).data.items.map((x) => x.user.id), [20]);
-    assert.equal((await customer('GET', '/api/favorites')).data.executors.length, 1);
   } finally {
     server.close();
   }
