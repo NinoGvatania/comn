@@ -32,10 +32,12 @@ const ratingText = (r) => (r?.count ? `★ ${r.avg.toFixed(1).replace('.', ',')}
 // Срок раньше сохранялся со словом «сегодня» или «завтра»: назавтра оно уже неверно
 const cleanDeadline = (d) => String(d || '').replace(/^(сегодня|завтра),\s*/i, '');
 
+// extra: поля к ответу рядом с error, например code, по которому приложение понимает, что показать
 class HttpError extends Error {
-  constructor(status, message) {
+  constructor(status, message, extra = null) {
     super(message);
     this.status = status;
+    this.extra = extra;
   }
 }
 const bad = (msg) => new HttpError(400, msg);
@@ -169,6 +171,7 @@ export function createApp({ db, bot, config, log = console }) {
   }
 
   async function syncProfile(id) {
+    const prev = getUser(id);
     const chat = await bot.safe('getChat', { chat_id: id });
     if (!chat || typeof chat !== 'object') {
       // Бот человека не видит (не запускал бота или заблокировал его): попробуем позже, а пока остаётся что есть
@@ -178,6 +181,9 @@ export function createApp({ db, bot, config, log = console }) {
     q('UPDATE users SET private_forwards = ?, privacy_checked_at = ?, profile_synced_at = ?, username = ? WHERE id = ?').run(chat.has_private_forwards ? 1 : 0, now(), now(), chat.username || null, id);
     if (typeof chat.first_name === 'string' && chat.first_name) q('UPDATE users SET first_name = ?, last_name = ? WHERE id = ?').run(chat.first_name, chat.last_name || '', id);
     const u = getUser(id);
+    // Предупреждаем один раз на человека и только если юзернейма не было и до сверки: сразу после того, как человек
+    // задал юзернейм, getChat до минуты может отдавать прежние данные, и бот зря написал бы «Тебе не смогут написать»
+    if (chatClosed(u) && !prev?.username) warnChatClosed(u);
     await syncPhoto(u, chat.photo || null);
     return u;
   }
@@ -211,6 +217,19 @@ export function createApp({ db, bot, config, log = console }) {
     } finally {
       sweeping = false;
     }
+  }
+  // Тех, с кем чат не открыть ещё с тех пор, как правила не было, бот обходит сам (server.js, перед фоновой сверкой),
+  // по limit человек за проход. Сверенных меньше часа назад предупреждаем сразу, остальных сначала сверяем:
+  // вдруг уже поменяли настройки. Кого Telegram не отдал, предупреждаем по прежним данным: повторов не будет
+  async function warnClosedChats(limit = 50) {
+    if (!config.botToken) return 0;
+    const rows = q(`SELECT * FROM users WHERE is_banned = 0 AND chat_warned_at IS NULL AND private_forwards = 1
+        AND COALESCE(username, '') = '' ORDER BY id LIMIT ?`).all(limit);
+    for (const row of rows) {
+      const u = isStale(row, 3600) ? await refreshProfile(row.id) : row;
+      if (u && chatClosed(u)) await warnChatClosed(u);
+    }
+    return rows.length;
   }
   // Для тестов: дождаться сверок, запущенных в фоне
   const profilesIdle = () => Promise.all([...profileSyncs.values()]);
@@ -459,9 +478,44 @@ export function createApp({ db, bot, config, log = console }) {
     + '• задай юзернейм: <b>Настройки → Имя пользователя</b> (на iPhone сначала «Изм.»);\n'
     + '• или открой ссылку на аккаунт: <b>Настройки → Конфиденциальность → Пересылка сообщений → «Все»</b>.';
   const fixButton = (text = 'Как открыть личку', main = false) => appButton(text, 'privacy', main);
-  // Только что опубликовал анкету, а написать ему нельзя: заказчики нажмут «Написать», и чат не откроется
-  const warnChatClosed = (u) =>
-    notify(u.id, `🔒 <b>Тебе не смогут написать</b>\n\nАнкета уже в каталоге, но кнопка «Написать» у заказчиков не откроет чат с тобой: в Telegram у тебя нет юзернейма и закрыта ссылка на аккаунт.\n\n${CHAT_FIX}`, [fixButton('Проверить', true)]);
+  // Чат с человеком не открыть: бот один раз (chat_warned_at) объясняет, в чём дело и как исправить. Пишем всем таким:
+  // кого сверили при открытии приложения или в фоне (syncProfile), кто пробует опубликовать анкету или запрос
+  // (requireOpenChat) и тем, кто был таким ещё до этого правила (warnClosedChats). Опубликованные анкеты не прячем
+  const warnChatClosed = (u) => {
+    if (u.is_banned || !q('UPDATE users SET chat_warned_at = ? WHERE id = ? AND chat_warned_at IS NULL').run(now(), u.id).changes) return null;
+    const ex = getExecutor(u.id);
+    const why = ex && !ex.is_hidden
+      ? 'Твоя анкета в каталоге, но заказчики не смогут тебе написать: кнопка «Написать» не откроет чат с тобой. В Telegram у тебя нет юзернейма и закрыта ссылка на аккаунт.'
+      : 'Кнопка «Написать» у других не откроет чат с тобой: в Telegram у тебя нет юзернейма и закрыта ссылка на аккаунт. Пока это так, анкету и запрос не опубликовать.';
+    return notify(u.id, `🔒 <b>Тебе не смогут написать</b>\n\n${why}\n\n${CHAT_FIX}`, [fixButton('Проверить', true)]);
+  };
+
+  // Юзернейм из данных запуска (initData): их подписал Telegram, когда человек открыл приложение, и юзернейм там
+  // всегда нынешний. getChat сразу после смены юзернейма может до минуты отдавать прежние данные и стереть его в базе.
+  // Юзернейм есть хоть по одному из двух: чат с человеком открывается, предупреждать и не пускать не за что
+  const withLaunch = (u, user) => (u && !u.username && user?.launch_username ? { ...u, username: user.launch_username } : u);
+
+  // Откроется ли чат с человеком, по свежим данным Telegram. Не пускаем только того, у кого нет юзернейма И закрыта
+  // ссылка на аккаунт. С юзернеймом чат открывается при любой приватности: Telegram не спрашиваем вовсе. Без юзернейма
+  // сверяем открытого, если не сверяли дольше PROFILE_TTL, закрытого, если дольше 3 секунд (вдруг только что поменял
+  // настройки), и всегда, если не сверяли ни разу. Так новый юзернейм или открытая ссылка на аккаунт подтягиваются сами:
+  // ни перезаходить, ни писать боту не нужно. Telegram не ответил за 2,5 секунды или ответил ошибкой: решаем по базе,
+  // а кого ни разу не удалось сверить, не держим (private_forwards пуст, чат считается открытым)
+  const freshChat = async (user) => {
+    let me = withLaunch(getUser(user.id), user);
+    if (me.username || !config.botToken || !isStale(me, chatClosed(me) ? 3 : PROFILE_TTL)) return me;
+    return withLaunch((await Promise.race([refreshProfile(user.id), sleep(2500)])) || getUser(user.id), user);
+  };
+  // Опубликовать анкету или запрос можно, только если чат с человеком открывается: иначе «Написать» у других
+  // ничего не откроет. Приложение не пускает в форму заранее (GET /api/me/chat), а это последняя проверка
+  // при публикации. Нельзя: 409 с code 'chat_closed', и приложение показывает инструкцию
+  const requireOpenChat = async (user, what) => {
+    if (!config.botToken) return user;
+    const me = await freshChat(user);
+    if (!chatClosed(me)) return me;
+    warnChatClosed(me);
+    throw new HttpError(409, `${what} не опубликовать, пока тебе не смогут написать: в Telegram у тебя нет юзернейма и закрыта ссылка на аккаунт. Как исправить, смотри в профиле.`, { code: 'chat_closed', user: publicUser(me) });
+  };
 
   // ---------- аутентификация ----------
   const auth = (req) => {
@@ -477,6 +531,8 @@ export function createApp({ db, bot, config, log = console }) {
     const before = getUser(tgUser.id);
     const user = upsertUser(tgUser, { fromInitData: !!valid, authDate: valid?.authDate });
     if (user.is_banned) throw new HttpError(403, 'Аккаунт заблокирован');
+    // Юзернейм из подписанных данных запуска: проверке лички (withLaunch) он нужен, даже если getChat его ещё не видит
+    user.launch_username = (valid && tgUser.username) || null;
     // Имя и юзернейм только что пришли из Telegram. Другая ссылка на фото значит, что фото сменили: сверяемся сразу
     touchProfile(user, !!before && (before.photo_url || null) !== (user.photo_url || null));
     if (!before && valid?.startParam) trackStart(user.id, valid.startParam);
@@ -630,7 +686,7 @@ export function createApp({ db, bot, config, log = console }) {
     const ex = getExecutor(user.id);
     return {
       // Своего вуза у пользователя нет: новичок видит всех без фильтров, вузы есть только у запросов и в анкете исполнителя
-      user: publicUser(user),
+      user: publicUser(withLaunch(user, user)),
       executor: ex && { ...executorRow(ex), ...(ex.bumped_until > now() ? { bump_rank: bumpPlace('executor_profiles', 'user_id', user.id, ex.bump_stars) } : {}) },
       ratings: { executor: ratingOf(user.id, 'executor'), customer: ratingOf(user.id, 'customer') },
       stats: statsOf(user, true),
@@ -667,8 +723,14 @@ export function createApp({ db, bot, config, log = console }) {
     const about = str(body.about, 1500, 'О себе');
     const priceFrom = optInt(body.price_from, 'Цена от');
     const notifyNew = body.notify_new === false ? 0 : 1;
+    // Новую анкету публикуем, только если чат с человеком открывается. Правку опубликованной не проверяем
+    let ex = getExecutor(user.id);
+    let me = user;
+    if (!ex) {
+      me = await requireOpenChat(user, 'Анкету');
+      ex = getExecutor(user.id); // пока сверялись с Telegram, анкету могло создать второе нажатие
+    }
     const t = now();
-    const ex = getExecutor(user.id);
     if (!ex) {
       q(`INSERT INTO executor_profiles (user_id, university, universities, subjects, work_types, about, price_from, notify_new, created_at, updated_at)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
@@ -679,23 +741,18 @@ export function createApp({ db, bot, config, log = console }) {
         university, JSON.stringify(universities), JSON.stringify(subjects), JSON.stringify(workTypes), about, priceFrom, notifyNew, t, user.id,
       );
     }
-    // Только что стал исполнителем: сразу сверяем настройки Telegram. Если чат с ним не открыть, бот присылает
-    // предупреждение с инструкцией, а приложение по user.can_open_chat показывает то же поверх профиля.
-    // Ждём сверку не дольше 2,5 секунды: сообщение бота уйдёт и позже
-    let me = user;
-    if (!ex && config.botToken) {
-      const check = refreshProfile(user.id).then((u) => (u && chatClosed(u) && warnChatClosed(u), u));
-      me = (await Promise.race([check, sleep(2500)])) || getUser(user.id);
-    }
     return { executor: executorRow(getExecutor(user.id)), user: publicUser(me) };
   });
+
+  // Перед формой анкеты или запроса: откроется ли чат со мной. Закрыт: приложение вместо формы показывает инструкцию
+  route('GET', '/api/me/chat', async ({ user }) => ({ user: publicUser(await freshChat(user)) }));
 
   // «Проверить» в инструкции «Как открыть личку»: сверяем настройки Telegram сейчас же. Чаще раза в 3 секунды
   // Telegram не спрашиваем. Telegram может ещё минуту отдавать прежние настройки: тогда приложение просит подождать
   route('POST', '/api/me/recheck', async ({ user }) => {
     // Свежая строка, а не та, что прочитали при входе: вход сам запускает сверку, и пока читали запрос, она могла пройти
-    let me = getUser(user.id);
-    if (config.botToken && !(me.privacy_checked_at > now() - 3)) me = (await Promise.race([refreshProfile(user.id), sleep(4000)])) || getUser(user.id);
+    let me = withLaunch(getUser(user.id), user);
+    if (config.botToken && !me.username && !(me.privacy_checked_at > now() - 3)) me = withLaunch((await Promise.race([refreshProfile(user.id), sleep(4000)])) || getUser(user.id), user);
     return { user: publicUser(me) };
   });
 
@@ -707,8 +764,11 @@ export function createApp({ db, bot, config, log = console }) {
   });
 
   // Скрыть анкету из каталога или вернуть. Скрытая не видна в каталоге и избранном, пуши о новых запросах не приходят
-  route('PUT', '/api/executor/visibility', ({ user, body }) => {
-    if (!getExecutor(user.id)) throw new HttpError(404, 'Анкеты пока нет');
+  route('PUT', '/api/executor/visibility', async ({ user, body }) => {
+    const ex = getExecutor(user.id);
+    if (!ex) throw new HttpError(404, 'Анкеты пока нет');
+    // Вернуть скрытую анкету в каталог значит опубликовать её снова: та же проверка, что при публикации
+    if (!body.hidden && ex.is_hidden) await requireOpenChat(user, 'Анкету');
     q('UPDATE executor_profiles SET is_hidden = ? WHERE user_id = ?').run(body.hidden ? 1 : 0, user.id);
     return { executor: executorRow(getExecutor(user.id)) };
   });
@@ -985,10 +1045,12 @@ export function createApp({ db, bot, config, log = console }) {
     };
   };
 
-  route('POST', '/api/requests', ({ user, body }) => {
+  route('POST', '/api/requests', async ({ user, body }) => {
     const { category, title, description, subject, workType, university, deadline, budget } = requestFields(body);
     const recent = q('SELECT COUNT(*) AS c FROM requests WHERE customer_id = ? AND created_at > ?').get(user.id, now() - DAY).c;
     if (recent >= 10) throw new HttpError(429, 'Не больше 10 запросов в сутки');
+    // Запрос публикуем, только если исполнители смогут написать заказчику
+    await requireOpenChat(user, 'Запрос');
     const t = now();
     const { lastInsertRowid: id } = q(`INSERT INTO requests (customer_id, category, title, description, subject, work_type, university, deadline, budget, created_at)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(user.id, category, title, description, subject, workType, university, deadline, budget, t);
@@ -1086,10 +1148,12 @@ export function createApp({ db, bot, config, log = console }) {
     return { ok: true };
   });
 
-  route('POST', '/api/requests/:id/reopen', ({ user, params }) => {
+  route('POST', '/api/requests/:id/reopen', async ({ user, params }) => {
     const r = q('SELECT * FROM requests WHERE id = ?').get(params.id);
     if (!r || r.customer_id !== user.id) throw new HttpError(404, 'Запрос не найден');
     if (r.moderated) throw new HttpError(403, 'Запрос снят модератором. Если это ошибка, напиши команде');
+    // Открыть запрос снова значит опубликовать его: та же проверка, что при публикации
+    await requireOpenChat(user, 'Запрос');
     // после следующего закрытия «Как всё прошло?» придёт снова тем, кто ещё не оценил (могут выбрать другого исполнителя)
     q("UPDATE requests SET status = 'open', closed_at = NULL, review_asked = 0 WHERE id = ?").run(r.id);
     return { ok: true };
@@ -1660,7 +1724,7 @@ export function createApp({ db, bot, config, log = console }) {
       send(res, 200, result);
     } catch (e) {
       if (!(e instanceof HttpError)) log.error?.(e);
-      send(res, e.status || 500, { error: e instanceof HttpError ? e.message : 'Ошибка сервера' });
+      send(res, e.status || 500, e instanceof HttpError ? { ...e.extra, error: e.message } : { error: 'Ошибка сервера' });
     }
   }
 
@@ -1716,5 +1780,5 @@ export function createApp({ db, bot, config, log = console }) {
     return asked;
   }
 
-  return { handleHttp, applyPayment, checkPromotion, tick, refreshProfiles, profilesIdle, webhookSecret, upsertUser, getUser, notify, appButton, webAppButton, trackStart, syncStarTransactions, saveAffiliateLink, affiliateLinkOf, toSupport, supportAllowed, supportHead, supportFoot, metaGet, metaSet, admin };
+  return { handleHttp, applyPayment, checkPromotion, tick, refreshProfiles, warnClosedChats, profilesIdle, webhookSecret, upsertUser, getUser, notify, appButton, webAppButton, trackStart, syncStarTransactions, saveAffiliateLink, affiliateLinkOf, toSupport, supportAllowed, supportHead, supportFoot, metaGet, metaSet, admin };
 }

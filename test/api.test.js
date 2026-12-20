@@ -2164,7 +2164,7 @@ test('все отзывы: в профиле последние, на отдел
   }
 });
 
-test('закрытая личка: исполнителя предупреждаем при публикации анкеты, «Проверить» видит новые настройки', async () => {
+test('закрытая личка: анкету и запрос не опубликовать, пока чат не открыть; бот предупреждает один раз', async () => {
   const chats = {
     50: { id: 50, first_name: 'Аня', has_private_forwards: true }, // нет юзернейма, ссылка на аккаунт закрыта
     51: { id: 51, first_name: 'Боря', username: 'borya', has_private_forwards: true }, // юзернейм есть: чат открывается
@@ -2172,38 +2172,55 @@ test('закрытая личка: исполнителя предупрежда
   };
   const { db, sent, app, server, port } = await setup({ chats });
   const msgsTo = (id) => sent.filter((m) => m.method === 'sendMessage' && m.body.chat_id === id);
+  const warnsTo = (id) => msgsTo(id).filter((m) => /Тебе не смогут написать/.test(m.body.text));
   const asks = (id) => sent.filter((m) => m.method === 'getChat' && m.body.chat_id === id).length;
   const stale = (id, ago = 3600) => db.prepare('UPDATE users SET privacy_checked_at = ? WHERE id = ?').run(Math.floor(Date.now() / 1000) - ago, id);
+  const count = (sql) => db.prepare(sql).get().c;
   // Аня открыла приложение минуту назад: данные запуска с тех пор не меняются
   const launched = String(Math.floor(Date.now() / 1000) - 60);
   const form = { universities: ['МГУ'], subjects: ['Физика'] };
+  const req = { category: 'work', title: 'Разобрать билеты', subject: 'Физика' };
   try {
     const anya = client(port, { id: 50, first_name: 'Аня' }, { auth_date: launched });
     const borya = client(port, { id: 51, first_name: 'Боря', username: 'borya' });
     const vera = client(port, { id: 52, first_name: 'Вера' });
 
-    // Анкета опубликована: сервер тут же сверился с Telegram, приложение покажет предупреждение, бот пришлёт инструкцию
-    let r = await anya('PUT', '/api/executor', form);
-    assert.equal(r.data.executor.subjects[0], 'Физика');
-    assert.equal(r.data.user.can_open_chat, false);
+    // Аня открыла приложение: сверка с Telegram нашла закрытую личку, бот прислал инструкцию
+    await anya('GET', '/api/me');
     await app.profilesIdle();
-    const warn = msgsTo(50);
-    assert.equal(warn.length, 1);
-    assert.match(warn[0].body.text, /Тебе не смогут написать/);
-    assert.match(warn[0].body.text, /Настройки → Имя пользователя/);
-    assert.match(warn[0].body.text, /Настройки → Конфиденциальность → Пересылка сообщений → «Все»/);
-    assert.equal(appUrl(warn[0].body), 'https://app.example/#privacy');
-    // Правка анкеты предупреждение не повторяет
-    await anya('PUT', '/api/executor', { ...form, about: 'Физика 1 курса' });
-    await app.profilesIdle();
-    assert.equal(msgsTo(50).length, 1);
-    assert.equal((await anya('GET', '/api/me')).data.user.can_open_chat, false);
+    assert.equal(warnsTo(50).length, 1);
+    const warn = warnsTo(50)[0].body;
+    assert.match(warn.text, /Пока это так, анкету и запрос не опубликовать/);
+    assert.match(warn.text, /Настройки → Имя пользователя/);
+    assert.match(warn.text, /Настройки → Конфиденциальность → Пересылка сообщений → «Все»/);
+    assert.equal(appUrl(warn), 'https://app.example/#privacy');
 
-    // С юзернеймом или открытой ссылкой на аккаунт чат открывается: молчим
-    assert.equal((await borya('PUT', '/api/executor', form)).data.user.can_open_chat, true);
-    assert.equal((await vera('PUT', '/api/executor', form)).data.user.can_open_chat, true);
+    // Перед формой анкеты или запроса приложение спрашивает, откроется ли чат: закрытую личку сверяем с Telegram заново
+    stale(50, 10);
+    const c0 = asks(50);
+    assert.equal((await anya('GET', '/api/me/chat')).data.user.can_open_chat, false);
+    assert.equal(asks(50), c0 + 1);
+
+    // Анкету не опубликовать и в обход формы: 409 с code chat_closed, анкеты нет. Запрос тоже. Второй раз бот не пишет
+    let r = await anya('PUT', '/api/executor', form);
+    assert.deepEqual([r.status, r.data.code, r.data.user.can_open_chat], [409, 'chat_closed', false]);
+    assert.match(r.data.error, /^Анкету не опубликовать, пока тебе не смогут написать/);
+    r = await anya('POST', '/api/requests', req);
+    assert.deepEqual([r.status, r.data.code], [409, 'chat_closed']);
+    assert.match(r.data.error, /^Запрос не опубликовать/);
+    assert.equal(count('SELECT COUNT(*) AS c FROM executor_profiles WHERE user_id = 50'), 0);
+    assert.equal(count('SELECT COUNT(*) AS c FROM requests WHERE customer_id = 50'), 0);
+    assert.equal(warnsTo(50).length, 1);
+
+    // С юзернеймом или открытой ссылкой на аккаунт публикуется как раньше, и бот молчит
+    assert.equal((await borya('PUT', '/api/executor', form)).status, 200);
+    assert.equal((await vera('POST', '/api/requests', req)).status, 200);
     await app.profilesIdle();
-    assert.equal(msgsTo(51).length + msgsTo(52).length, 0);
+    assert.equal(warnsTo(51).length + warnsTo(52).length, 0);
+    // Открытую личку, сверенную недавно, перед формой Telegram не спрашиваем
+    const vAsks = asks(52);
+    assert.equal((await vera('GET', '/api/me/chat')).data.user.can_open_chat, true);
+    assert.equal(asks(52), vAsks);
 
     // Вера нажала «Написать» Ане: Ане «начни разговор» и под ним «Как открыть личку»
     await vera('POST', '/api/contact', { user_id: 50 });
@@ -2229,19 +2246,151 @@ test('закрытая личка: исполнителя предупрежда
     await app.profilesIdle();
     assert.deepEqual([asks(50) - a0, asks(52) - v0], [1, 0]);
 
-    // Аня свернула приложение, задала юзернейм и вернулась: «Проверить» видит его сразу
+    // Аня задала юзернейм: ни перезаходить, ни писать боту не нужно, следующая же проверка его видит
     chats[50] = { ...chats[50], username: 'anya_k' };
-    stale(50);
-    r = (await anya('POST', '/api/me/recheck')).data.user;
+    stale(50, 10);
+    r = (await anya('GET', '/api/me/chat')).data.user;
     assert.deepEqual([r.can_open_chat, r.username], [true, 'anya_k']);
+    // и анкета с запросом публикуются
+    r = await anya('PUT', '/api/executor', form);
+    assert.deepEqual([r.status, r.data.executor.subjects[0], r.data.user.can_open_chat], [200, 'Физика', true]);
+    r = await anya('POST', '/api/requests', req);
+    assert.equal(r.status, 200);
+    const reqId = r.data.id;
     // Приложение всё присылает данные запуска без юзернейма, но они старше сверки и его не стирают
     r = (await anya('GET', '/api/me')).data.user;
     assert.deepEqual([r.can_open_chat, r.username], [true, 'anya_k']);
     assert.equal((await vera('GET', '/api/users/50')).data.user.can_open_chat, true);
+
+    // Юзернейм убрала снова: правку анкеты и скрытие пускаем, а вернуть анкету в каталог и открыть запрос снова нельзя
+    chats[50] = { id: 50, first_name: 'Аня', has_private_forwards: true };
+    stale(50);
+    assert.equal((await anya('PUT', '/api/executor', { ...form, about: 'Физика 1 курса' })).status, 200);
+    assert.equal((await anya('PUT', '/api/executor/visibility', { hidden: true })).status, 200);
+    r = await anya('PUT', '/api/executor/visibility', { hidden: false });
+    assert.deepEqual([r.status, r.data.code], [409, 'chat_closed']);
+    assert.equal(count('SELECT is_hidden AS c FROM executor_profiles WHERE user_id = 50'), 1);
+    assert.equal((await anya('POST', `/api/requests/${reqId}/close`, {})).status, 200);
+    r = await anya('POST', `/api/requests/${reqId}/reopen`);
+    assert.deepEqual([r.status, r.data.code], [409, 'chat_closed']);
+    assert.equal(db.prepare('SELECT status FROM requests WHERE id = ?').get(reqId).status, 'closed');
+    // Предупреждение бот уже присылал: не повторяет
+    assert.equal(warnsTo(50).length, 1);
+
     // Перезапуск приложения со свежими данными берёт их
     const relaunched = client(port, { id: 50, first_name: 'Анна', username: 'anna_k' }, { auth_date: String(Math.floor(Date.now() / 1000) + 5) });
     r = (await relaunched('GET', '/api/me')).data.user;
     assert.deepEqual([r.name, r.username], ['Анна', 'anna_k']);
+  } finally {
+    server.close();
+  }
+});
+
+test('закрытая личка: шторка и запрет только без юзернейма и с закрытой ссылкой на аккаунт, остальных не держим', async () => {
+  const chats = {
+    70: { id: 70, first_name: 'Юля', username: 'yulia', has_private_forwards: true }, // юзернейм есть, ссылка закрыта
+    71: { id: 71, first_name: 'Зоя' }, // юзернейма нет, ссылка открыта: has_private_forwards не приходит
+    72: { id: 72, first_name: 'Ира', has_private_forwards: false }, // юзернейма нет, ссылка открыта явно
+    // 73: Telegram его не отдаёт (бота не запускал): так и не сверили
+    74: { id: 74, first_name: 'Кира', has_private_forwards: true }, // нет юзернейма и ссылка закрыта: держим только его
+    75: { id: 75, first_name: 'Лена', has_private_forwards: true }, // только что задала юзернейм, а getChat ещё отдаёт прежнее
+  };
+  // 76: Telegram отвечает дольше 2,5 секунды: ждать его не заставляем, решаем по базе
+  Object.defineProperty(chats, 76, { enumerable: true, get: () => new Promise((ok) => setTimeout(() => ok({ id: 76, first_name: 'Маша', has_private_forwards: true }), 2800)) });
+  const { db, sent, app, server, port } = await setup({ chats });
+  const warnsTo = (id) => sent.filter((m) => m.method === 'sendMessage' && m.body.chat_id === id && /Тебе не смогут написать/.test(m.body.text)).length;
+  const stale = (id, ago = 3600) => db.prepare('UPDATE users SET privacy_checked_at = ? WHERE id = ?').run(Math.floor(Date.now() / 1000) - ago, id);
+  const form = { universities: ['МГУ'], subjects: ['Физика'] };
+  const req = { category: 'work', title: 'Разобрать билеты', subject: 'Физика' };
+  const who = {
+    70: client(port, { id: 70, first_name: 'Юля', username: 'yulia' }),
+    71: client(port, { id: 71, first_name: 'Зоя' }),
+    72: client(port, { id: 72, first_name: 'Ира' }),
+    73: client(port, { id: 73, first_name: 'Оля' }),
+    74: client(port, { id: 74, first_name: 'Кира' }),
+    75: client(port, { id: 75, first_name: 'Лена', username: 'lena_new' }),
+  };
+  try {
+    // Все открыли приложение, сверка с Telegram прошла
+    for (const c of Object.values(who)) await c('GET', '/api/me');
+    await app.profilesIdle();
+    const open = async (id) => (await who[id]('GET', '/api/me/chat')).data.user.can_open_chat;
+    assert.deepEqual([70, 71, 72, 73, 75].map((id) => db.prepare('SELECT private_forwards AS p FROM users WHERE id = ?').get(id).p), [1, 0, 0, null, 1]);
+
+    // Перед формой: чат открывается у всех, кроме Киры
+    for (const id of [70, 71, 72, 73, 74, 75]) stale(id);
+    assert.deepEqual(await Promise.all([70, 71, 72, 73, 74, 75].map(open)), [true, true, true, true, false, true]);
+    // С юзернеймом Telegram перед формой не ждём, даже если он медлит и отдаёт прежние данные без юзернейма
+    Object.defineProperty(chats, 70, { enumerable: true, configurable: true, get: () => new Promise((ok) => setTimeout(() => ok({ id: 70, first_name: 'Юля', has_private_forwards: true }), 1500)) });
+    stale(70);
+    const t1 = Date.now();
+    assert.equal(await open(70), true);
+    assert.ok(Date.now() - t1 < 1000, 'с юзернеймом Telegram не ждём');
+    // Фоновая сверка стёрла юзернейм в базе, но приложение открыто с ним: по-прежнему пускаем
+    await app.profilesIdle();
+    assert.equal(db.prepare('SELECT username FROM users WHERE id = 70').get().username, null);
+    assert.equal(await open(70), true);
+
+    // Публикация: анкета и запрос проходят у всех, кроме Киры
+    for (const id of [70, 71, 72, 73, 75]) {
+      assert.equal((await who[id]('PUT', '/api/executor', form)).status, 200, `анкета ${id}`);
+      assert.equal((await who[id]('POST', '/api/requests', req)).status, 200, `запрос ${id}`);
+    }
+    assert.equal((await who[74]('PUT', '/api/executor', form)).status, 409);
+    assert.equal((await who[74]('POST', '/api/requests', req)).status, 409);
+
+    // Лена: getChat пока не видит её юзернейм, но приложение открыто уже с ним. Её не держат, «Проверить» и профиль
+    // показывают, что чат открывается, и бот не пишет ей «Тебе не смогут написать»
+    let r = (await who[75]('GET', '/api/me')).data.user;
+    assert.deepEqual([r.can_open_chat, r.has_username, r.username], [true, true, 'lena_new']);
+    assert.equal((await who[75]('POST', '/api/me/recheck')).data.user.can_open_chat, true);
+
+    // Бот предупредил только Киру
+    await app.profilesIdle();
+    assert.deepEqual([70, 71, 72, 73, 74, 75].map(warnsTo), [0, 0, 0, 0, 1, 0]);
+
+    // Маша: Telegram медлит. Первую публикацию не держим, а когда он ответил, что личка закрыта, бот предупреждает
+    const masha = client(port, { id: 76, first_name: 'Маша' });
+    const t0 = Date.now();
+    assert.equal((await masha('POST', '/api/requests', req)).status, 200);
+    assert.ok(Date.now() - t0 < 2800, 'не ждём Telegram дольше 2,5 секунды');
+    await app.profilesIdle();
+    assert.equal(db.prepare('SELECT private_forwards AS p FROM users WHERE id = 76').get().p, 1);
+    assert.equal(warnsTo(76), 1);
+  } finally {
+    server.close();
+  }
+});
+
+test('закрытая личка: тех, кто был таким ещё до правила, бот предупреждает сам и один раз', async () => {
+  const chats = {
+    60: { id: 60, first_name: 'Гоша', has_private_forwards: true }, // так и не открыл
+    61: { id: 61, first_name: 'Дина', username: 'dina', has_private_forwards: true }, // по базе закрыта, а юзернейм уже задала
+  };
+  const { db, sent, app, server } = await setup({ chats });
+  const t = Math.floor(Date.now() / 1000);
+  const add = (id, checkedAgo, { username = null, banned = 0 } = {}) =>
+    db.prepare(`INSERT INTO users (id, first_name, username, private_forwards, privacy_checked_at, is_banned, created_at, last_seen_at)
+      VALUES (?, 'X', ?, 1, ?, ?, ?, ?)`).run(id, username, t - checkedAgo, banned, t - 86400, t - 86400);
+  add(60, 7200);
+  add(61, 7200);
+  add(62, 600); // сверяли 10 минут назад: предупреждаем без новой сверки
+  add(63, 7200, { username: 'zhenya' }); // юзернейм есть, чат открывается
+  add(64, 7200, { banned: 1 }); // заблокирован
+  db.prepare(`INSERT INTO executor_profiles (user_id, university, universities, subjects, created_at, updated_at)
+    VALUES (60, 'МГУ', '["МГУ"]', '["Физика"]', ?, ?)`).run(t, t);
+  const warnsTo = (id) => sent.filter((m) => m.method === 'sendMessage' && m.body.chat_id === id && /Тебе не смогут написать/.test(m.body.text)).length;
+  const asks = (id) => sent.filter((m) => m.method === 'getChat' && m.body.chat_id === id).length;
+  try {
+    assert.equal(await app.warnClosedChats(), 3);
+    assert.deepEqual([60, 61, 62, 63, 64].map(warnsTo), [1, 0, 1, 0, 0]);
+    assert.deepEqual([60, 61, 62].map(asks), [1, 1, 0]);
+    const text = (id) => sent.find((m) => m.method === 'sendMessage' && m.body.chat_id === id).body.text;
+    assert.match(text(60), /Твоя анкета в каталоге, но заказчики не смогут тебе написать/);
+    assert.match(text(62), /Пока это так, анкету и запрос не опубликовать/);
+    // Второй проход никого не трогает: предупреждённым не повторяем, а у Дины теперь юзернейм
+    assert.equal(await app.warnClosedChats(), 0);
+    assert.deepEqual([60, 61, 62].map(warnsTo), [1, 0, 1]);
   } finally {
     server.close();
   }

@@ -342,7 +342,8 @@ async function apiFetch(path, method, body) {
     throw new Error('Нет связи с сервером. Проверь интернет и попробуй ещё раз.');
   }
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw Object.assign(new Error(data.error || 'Что-то пошло не так'), { status: res.status });
+  // code: что именно не так, если сервер сказал (например, 'chat_closed'); data: весь ответ
+  if (!res.ok) throw Object.assign(new Error(data.error || 'Что-то пошло не так'), { status: res.status, code: data.code, data });
   return data;
 }
 
@@ -628,24 +629,24 @@ async function contact(userId, requestId, as) {
 // ---------- закрытая личка ----------
 // Чат с человеком открывается по юзернейму или по ссылке на аккаунт (tg://user?id). Если юзернейма нет, а в приватности
 // Telegram закрыта ссылка на аккаунт (пункт «Пересылка сообщений»), «Написать» у других чат с ним не откроет:
-// сервер отдаёт user.can_open_chat = false. Говорим об этом сразу после публикации анкеты и карточкой в профиле,
-// а инструкция показывает, что поменять. Мини-макеты экранов Telegram нарисованы вёрсткой, как в «Как получить ссылку»
+// сервер отдаёт user.can_open_chat = false. Анкету и запрос тогда не создать: перед формой приложение сверяется
+// с Telegram (openChatFirst) и вместо формы показывает шторку с инструкцией. Поменял настройки и вернулся: проверка
+// проходит сама, и открывается форма. Сервер вдобавок не пускает публикацию (409, code 'chat_closed', chatGate).
+// Мини-макеты экранов Telegram нарисованы вёрсткой, как в «Как получить ссылку»
 const CLOSED_WHY = 'Кнопка «Написать» у других не откроет чат с тобой: в Telegram у тебя нет юзернейма и закрыта ссылка на аккаунт.';
-const closedCard = () => `<div class="closed-card">
-    <div class="closed-ic">${ICON.lock}</div>
-    <div class="grow">
-      <div class="closed-title">Тебе не смогут написать</div>
-      <div class="closed-text">${CLOSED_WHY}</div>
-      <button class="btn small" data-privacy>Как исправить${ICON.arrow}</button>
-    </div>
-  </div>`;
 
-// published: открыта сразу после публикации анкеты
-function privacySheet({ published = false } = {}) {
+// gate: 'Анкету' или 'Запрос', когда это шторка перед формой (before) или при публикации. onOpen: что сделать, когда
+// личка открылась (открыть форму, опубликовать). onDismiss: шторку закрыли, не исправив. Без gate это просто
+// инструкция: из «Кто нажал «Написать»», «Как меня видят другие» или сообщения бота
+let chatOpenHook = null;
+function privacySheet({ gate = '', before = false, onOpen = null, onDismiss = null } = {}) {
   const mock = (body) => `<div class="tg-mock">${body}</div>`;
+  const check = !gate ? 'Проверить' : before ? 'Проверить и продолжить' : 'Проверить и опубликовать';
+  const head = !gate ? 'Сейчас тебе не смогут написать' : `${gate} пока не ${before ? 'создать' : 'опубликовать'}`;
+  chatOpenHook = onOpen;
   openSheet(
-    published ? 'Анкета опубликована' : 'Как открыть личку',
-    `<div class="closed-note"><b>${published ? 'Но тебе не смогут написать' : 'Сейчас тебе не смогут написать'}</b>${CLOSED_WHY} Исправь одно из двух, это минута.</div>
+    gate ? 'Сначала открой личку' : 'Как открыть личку',
+    `<div class="closed-note"><b>${head}</b>${CLOSED_WHY} Исправь одно из двух, это минута.</div>
      <div class="fix-way">
        <div class="fix-head"><span class="step-n">1</span><b>Задай юзернейм</b><span class="badge ok">чат откроется сразу</span></div>
        <p class="sub">Открой <b>Настройки → Имя пользователя</b> (на iPhone сначала нажми «Изм.»), придумай имя латиницей и нажми «Готово».</p>
@@ -656,24 +657,75 @@ function privacySheet({ published = false } = {}) {
        <p class="sub">Открой <b>Настройки → Конфиденциальность → Пересылка сообщений</b> и выбери «Все».</p>
        ${mock(`<div class="tg-title">Пересылка сообщений</div><div class="tg-row hot">Все${ICON.check}</div><div class="tg-row">Мои контакты</div><div class="tg-row">Никто</div>`)}
      </div>
-     <p class="sub fix-foot" data-note>Поменял? Вернись сюда и нажми «Проверить».</p>
-     <button class="btn block" data-check>Проверить</button>`,
-    (s) => s.querySelector('[data-check]').addEventListener('click', () => (haptic('soft'), recheckChat())),
+     <p class="sub fix-foot" data-note>Как поменяешь, возвращайся сюда: приложение проверит само. Ничего перезапускать не нужно.</p>
+     <button class="btn block" data-check data-label="${check}" data-again="${gate ? check : 'Проверить ещё раз'}">${check}</button>`,
+    (s) => {
+      s.querySelector('[data-check]').addEventListener('click', () => (haptic('soft'), recheckChat()));
+      const bg = s.parentElement;
+      if (onDismiss) bg.addEventListener('click', (e) => (e.target === bg || e.target.closest('[data-close]')) && onDismiss());
+      // Пока шторка открыта и приложение на экране, сверяемся сами раз в 10 секунд, до 3 минут: Telegram может
+      // отдать новые настройки не сразу, и снова нажимать «Проверить» не нужно
+      const started = Date.now();
+      const poll = setInterval(() => {
+        if (!s.isConnected || Date.now() - started > 180_000) return clearInterval(poll);
+        if (!document.hidden) recheckChat({ silent: true });
+      }, 10_000);
+    },
   );
 }
 
-// Сверить настройки Telegram сейчас же: «Проверить» в инструкции, возврат в приложение, открытие профиля.
-// Личка открылась: убираем предупреждения. Нет: тихие проверки молчат, а «Проверить» просит подождать,
+// Перед формой анкеты или запроса: откроется ли чат со мной, по свежим данным Telegram. Закрыт: вместо формы шторка
+// с инструкцией, а когда личка откроется, форма откроется сама. Закрыл шторку: возвращаемся, откуда пришли.
+// what: 'Анкету' или 'Запрос', title: заголовок страницы под шторкой
+const leavePage = () => (history.length > 1 ? history.back() : go('executors'));
+async function openChatFirst(what, title, alive) {
+  // С юзернеймом чат открывается при любой приватности: форма сразу, без проверки
+  if (state.me?.user?.has_username) return true;
+  let u = null;
+  try {
+    u = (await api('/api/me/chat', { fresh: true })).user;
+  } catch {}
+  if (!alive()) return false;
+  if (u && state.me) state.me.user = { ...state.me.user, ...u };
+  if (!u || u.can_open_chat) return true; // сервер не ответил: пускаем, публикацию он всё равно проверит
+  recheckedAt = Date.now(); // сервер только что сверился с Telegram
+  $app.innerHTML = `<h1>${title}</h1>`;
+  privacySheet({ gate: what, before: true, onOpen: () => router(), onDismiss: leavePage });
+  return false;
+}
+
+// Публикация упёрлась в закрытую личку (сервер ответил code 'chat_closed'): вместо тоста инструкция, а когда личка
+// откроется, retry публикует снова. false: ошибка другая, пусть её покажет вызывающий
+function chatGate(err, what, retry) {
+  if (err?.code !== 'chat_closed') return false;
+  if (err.data?.user && state.me) state.me.user = { ...state.me.user, ...err.data.user };
+  recheckedAt = Date.now(); // сервер только что сверился с Telegram
+  tg?.HapticFeedback?.notificationOccurred?.('warning');
+  privacySheet({ gate: what, onOpen: retry });
+  return true;
+}
+
+// Личка открылась: предупреждения больше не нужны. «Как меня видят другие» перерисовываем,
+// а на остальных экранах только убираем плашки (data-closed-ui): там бывают формы, и введённое не должно пропасть
+function onChatOpened() {
+  const route = location.hash.replace(/^#/, '');
+  if (new RegExp(`^user/${state.me?.user?.id}(/|$)`).test(route)) router();
+  else document.querySelectorAll('[data-closed-ui]').forEach((el) => el.remove());
+}
+
+// Сверить настройки Telegram сейчас же: «Проверить» в инструкции, возврат в приложение, раз в 10 секунд, пока открыта
+// инструкция. Личка открылась: если шторка открыта перед формой или из публикации, идём дальше сами (форма,
+// публикация), иначе «Готово» и предупреждения пропадают. Нет: тихие проверки молчат, а «Проверить» просит подождать,
 // потому что Telegram может ещё минуту отдавать прежние настройки. Одновременно идёт только одна проверка
 let rechecking = null;
 let recheckedAt = 0;
 function recheckChat({ silent = false } = {}) {
   if (rechecking) return rechecking;
-  if (silent && Date.now() - recheckedAt < 10_000) return Promise.resolve(false);
+  if (silent && Date.now() - recheckedAt < 9_000) return Promise.resolve(false);
   recheckedAt = Date.now();
-  const btn = $sheetRoot.querySelector('[data-check]');
-  const note = $sheetRoot.querySelector('[data-note]');
-  if (btn) (btn.disabled = true), (btn.textContent = 'Проверяем…');
+  // Тихие проверки кнопку не трогают: иначе она мигала бы «Проверяем…» каждые 10 секунд
+  const busy = silent ? null : $sheetRoot.querySelector('[data-check]');
+  if (busy) (busy.disabled = true), (busy.textContent = 'Проверяем…');
   rechecking = (async () => {
     let u;
     try {
@@ -682,18 +734,23 @@ function recheckChat({ silent = false } = {}) {
       if (!silent) toast(e.message);
     }
     if (u && state.me) state.me.user = { ...state.me.user, ...u };
+    // Инструкцию могли открыть или закрыть, пока шла проверка: смотрим, что на экране сейчас
+    const btn = $sheetRoot.querySelector('[data-check]');
+    const note = $sheetRoot.querySelector('[data-note]');
     if (u?.can_open_chat) {
       tg?.HapticFeedback?.notificationOccurred?.('success');
-      toast('Готово: теперь тебе смогут написать');
-      closeSheet();
-      router();
+      const hook = btn ? chatOpenHook : null;
+      chatOpenHook = null;
+      if (btn) closeSheet();
+      if (hook) (toast('Готово: теперь тебе смогут написать'), hook());
+      else (toast('Готово: теперь тебе смогут написать'), onChatOpened());
       return true;
     }
-    if (btn?.isConnected) (btn.disabled = false), (btn.textContent = u && !silent ? 'Проверить ещё раз' : 'Проверить');
-    if (u && !silent && note?.isConnected) {
+    if (busy?.isConnected) (busy.disabled = false), (busy.textContent = u ? busy.dataset.again : busy.dataset.label);
+    if (u && !silent && note) {
       tg?.HapticFeedback?.notificationOccurred?.('warning');
       note.classList.add('warn');
-      note.textContent = 'Пока Telegram показывает прежние настройки. Если уже поменял, подожди минуту и проверь ещё раз.';
+      note.textContent = 'Пока Telegram показывает прежние настройки. Если уже поменял, подожди минуту: мы проверим ещё раз сами.';
     }
     return false;
   })().finally(() => (rechecking = null));
@@ -1410,7 +1467,6 @@ async function renderMyExecutor(_, alive) {
        ${ex.is_bumped ? promoPlate(ex.bump_stars, ex.bumped_until, ex.bump_rank) : `<p class="sub" style="margin:6px 0 12px">Анкета видна заказчикам бесплатно. Подними её в топ, чтобы показываться выше. Это аукцион: чья ставка больше, тот и выше.</p>`}
        <button class="btn block ${ex.is_bumped ? 'soft' : ''}" data-buy="bump">${ICON.flame}${ex.is_bumped ? 'Поднять ставку' : 'Поднять в топ'}</button>`;
   $app.innerHTML = `<h1>Моя анкета</h1>
-    ${u.can_open_chat ? '' : `<div style="margin:-4px 0 14px">${closedCard()}</div>`}
     <div class="row between my-ex-label"><span class="sub">Так её видят заказчики</span>${ex.is_hidden ? '<span class="badge grey">Скрыта</span>' : '<span class="badge ok">В каталоге</span>'}</div>
     ${executorCard({ user: u, executor: ex, rating: me.ratings.executor, league: me.league }, { preview: true })}
     <div class="card" style="margin-top:12px">${promo}</div>
@@ -1442,15 +1498,16 @@ async function renderMyExecutor(_, alive) {
       router();
     } catch (err) {
       btn.disabled = false;
-      toast(err.message);
+      // Вернуть в каталог значит опубликовать: с закрытой личкой сначала инструкция, потом возвращаем сами
+      if (!chatGate(err, 'Анкету', () => $app.querySelector('[data-hide="0"]')?.click())) toast(err.message);
     }
   }));
-  // Личка закрыта: сверяемся с Telegram в фоне. Человек уже поменял настройки — карточка пропадёт сама
-  if (!u.can_open_chat) recheckChat({ silent: true });
 }
 
 async function renderRequestForm([, editId] = [], alive = () => true) {
   const me = state.me;
+  // Новый запрос с закрытой личкой не заполнить: сначала шторка с инструкцией, форма откроется после исправления
+  if (!editId && !(await openChatFirst('Запрос', 'Новый запрос', alive))) return;
   const d = { category: 'work', title: '', description: '', subject: '', work_type: '', university: '', deadline: '', budget: '' };
   if (editId) {
     const data = await api('/api/requests/' + editId);
@@ -1487,29 +1544,31 @@ async function renderRequestForm([, editId] = [], alive = () => true) {
         pickFrom({ title: { subject: 'Предмет', work_type: 'Тип работы', university: 'Вуз' }[k], options: opts, selected: d[k], allowNone: k !== 'subject', ...(k === 'university' ? { noneLabel: 'Любой вуз' } : {}), onDone: (v) => ((d[k] = v), draw()) });
       }),
     );
-    $app.querySelector('[data-save]').addEventListener('click', async (e) => {
-      if (!d.title.trim()) return toast('Опиши задачу коротко');
-      if (!d.subject) return toast('Выбери предмет');
-      e.target.disabled = true;
-      try {
-        const { deadlineDate, ...body } = d;
-        if (editId) {
-          await api('/api/requests/' + editId, { method: 'PUT', body });
-          tg?.HapticFeedback?.notificationOccurred?.('success');
-          toast('Запрос сохранён');
-          history.replaceState(null, '', '#request/' + editId);
-          return router();
-        }
-        const { id } = await api('/api/requests', { method: 'POST', body });
+    $app.querySelector('[data-save]').addEventListener('click', (e) => save(e.currentTarget));
+  };
+  // Закрытая личка: публикацию не пускает сервер, тогда инструкция, а как личка откроется, публикуем снова сами
+  const save = async (btn) => {
+    if (!d.title.trim()) return toast('Опиши задачу коротко');
+    if (!d.subject) return toast('Выбери предмет');
+    btn.disabled = true;
+    try {
+      const { deadlineDate, ...body } = d;
+      if (editId) {
+        await api('/api/requests/' + editId, { method: 'PUT', body });
         tg?.HapticFeedback?.notificationOccurred?.('success');
-        state.justPublished = id; // на странице запроса шторка «Запрос опубликован» сразу предложит поднять его в топ
-        history.replaceState(null, '', '#request/' + id);
-        router();
-      } catch (err) {
-        e.target.disabled = false;
-        toast(err.message);
+        toast('Запрос сохранён');
+        history.replaceState(null, '', '#request/' + editId);
+        return router();
       }
-    });
+      const { id } = await api('/api/requests', { method: 'POST', body });
+      tg?.HapticFeedback?.notificationOccurred?.('success');
+      state.justPublished = id; // на странице запроса шторка «Запрос опубликован» сразу предложит поднять его в топ
+      history.replaceState(null, '', '#request/' + id);
+      router();
+    } catch (err) {
+      btn.disabled = false;
+      if (!chatGate(err, 'Запрос', () => save($app.querySelector('[data-save]') || btn))) toast(err.message);
+    }
   };
   draw();
 }
@@ -1603,9 +1662,14 @@ async function renderRequest([, id, writeTo, respond], alive) {
       if (r.status === 'open' && !r.is_bumped) publishedSheet(r);
       else toast('Запрос опубликован');
     }
-    $app.querySelector('[data-reopen]')?.addEventListener('click', async () => {
-      await api(`/api/requests/${r.id}/reopen`, { method: 'POST' });
-      router();
+    // Открыть снова значит опубликовать: с закрытой личкой сначала инструкция, потом открываем сами
+    $app.querySelector('[data-reopen]')?.addEventListener('click', async function reopen() {
+      try {
+        await api(`/api/requests/${r.id}/reopen`, { method: 'POST' });
+        router();
+      } catch (err) {
+        if (!chatGate(err, 'Запрос', reopen)) toast(err.message);
+      }
     });
     $app.querySelector('[data-close-req]')?.addEventListener('click', () => {
       const opts = resp.map((x) => x.executor);
@@ -2331,7 +2395,6 @@ async function renderProfile(_, alive) {
     : '';
   $app.innerHTML = `
     <div class="profile-head">${leagueAvatar(u, me.league)}<div class="name" style="--w:${nameW(u.name)}">${esc(u.name)}</div><div class="sub meta">${[u.username ? '@' + esc(u.username) : '', uniHead(me.executor) ? esc(uniHead(me.executor)) : ''].filter(Boolean).join(' · ')}</div></div>
-    ${u.can_open_chat ? '' : closedCard()}
     ${affBlock ? `<div style="margin-top:14px">${affBlock}</div>` : ''}
     <div class="pf-anchor" data-pf-anchor></div>
     <div class="pf-switch" data-pf-switch><div class="seg">
@@ -2414,8 +2477,6 @@ async function renderProfile(_, alive) {
     }),
   );
   pfStuck();
-  // Личка закрыта: сверяемся с Telegram в фоне. Человек уже поменял настройки — карточка пропадёт сама
-  if (!u.can_open_chat) recheckChat({ silent: true });
 }
 // Закреплённый переключатель профиля: когда он доходит до верха, над ним появляется фон, как у шапки «Откликов»,
 // иначе под системной панелью Telegram просвечивала бы шапка профиля
@@ -2427,9 +2488,11 @@ function pfStuck() {
 }
 addEventListener('scroll', pfStuck, { passive: true });
 
-function renderExecutorForm() {
+async function renderExecutorForm(_, alive) {
   const me = state.me;
   const ex = me.executor;
+  // Новую анкету с закрытой личкой не заполнить: сначала шторка с инструкцией, форма откроется после исправления
+  if (!ex && !(await openChatFirst('Анкету', 'Стать исполнителем', alive))) return;
   const d = ex
     ? { universities: unisOf(ex), subjects: [...ex.subjects], work_types: [...ex.work_types], about: ex.about, price_from: ex.price_from ?? '', notify_new: ex.notify_new }
     : { universities: [], subjects: [], work_types: [], about: '', price_from: '', notify_new: true };
@@ -2453,27 +2516,24 @@ function renderExecutorForm() {
         pickFrom({ title: k === 'subjects' ? 'Предметы' : 'Типы работ', multi: true, options: k === 'subjects' ? me.catalog.subjects : me.catalog.work_types, selected: d[k], onDone: (v) => ((d[k] = v), draw()) });
       }),
     );
-    $app.querySelector('[data-save]').addEventListener('click', async (e) => {
-      if (!d.universities.length) return toast('Выбери хотя бы один вуз');
-      if (!d.subjects.length) return toast('Выбери хотя бы один предмет');
-      e.target.disabled = true;
-      try {
-        const r = await api('/api/executor', { method: 'PUT', body: d });
-        await loadMe();
-        tg?.HapticFeedback?.notificationOccurred?.('success');
-        // Опубликовал, а написать ему нельзя (нет юзернейма, закрыта ссылка на аккаунт): вместо тоста
-        // поверх «Моей анкеты» сразу «Анкета опубликована, но тебе не смогут написать» с инструкцией
-        const closed = !ex && r.user?.can_open_chat === false;
-        if (closed) recheckedAt = Date.now(); // сервер только что сверился с Telegram
-        else toast(ex ? 'Сохранено' : 'Анкета опубликована');
-        history.replaceState(null, '', '#executor');
-        await router();
-        if (closed && location.hash === '#executor') privacySheet({ published: true });
-      } catch (err) {
-        e.target.disabled = false;
-        toast(err.message);
-      }
-    });
+    $app.querySelector('[data-save]').addEventListener('click', (e) => save(e.currentTarget));
+  };
+  // Закрытая личка: публикацию не пускает сервер, тогда инструкция, а как личка откроется, публикуем снова сами
+  const save = async (btn) => {
+    if (!d.universities.length) return toast('Выбери хотя бы один вуз');
+    if (!d.subjects.length) return toast('Выбери хотя бы один предмет');
+    btn.disabled = true;
+    try {
+      await api('/api/executor', { method: 'PUT', body: d });
+      await loadMe();
+      tg?.HapticFeedback?.notificationOccurred?.('success');
+      toast(ex ? 'Сохранено' : 'Анкета опубликована');
+      history.replaceState(null, '', '#executor');
+      router();
+    } catch (err) {
+      btn.disabled = false;
+      if (!chatGate(err, 'Анкету', () => save($app.querySelector('[data-save]') || btn))) toast(err.message);
+    }
   };
   draw();
 }
@@ -2519,7 +2579,7 @@ const chatNote = (u) =>
     ? ''
     : (u.has_username ? 'Кнопка сразу открывает чат с тобой в Telegram. ' : 'Юзернейма у тебя нет, поэтому бот присылает человеку кнопку для чата с тобой. ') +
       'Написал ли человек, мы не видим: если молчит, напиши первым.';
-const CHAT_CLOSED = '<div class="warn" style="margin:0 0 10px">Чат с тобой по кнопке не открывается: в Telegram скрыт профиль и нет юзернейма. Мы передаём тебе, кто хочет связаться, а написать первым нужно тебе. Задай юзернейм в настройках Telegram, и чат будет открываться сразу.</div>';
+const CHAT_CLOSED = '<div class="warn" style="margin:0 0 10px" data-closed-ui>Чат с тобой по кнопке не открывается: в Telegram скрыт профиль и нет юзернейма. Мы передаём тебе, кто хочет связаться, а написать первым нужно тебе. Задай юзернейм в настройках Telegram, и чат будет открываться сразу. <a data-privacy>Как исправить</a></div>';
 async function renderContacts(_, alive) {
   const [{ items, people }, me] = await Promise.all([api('/api/contacts', { fresh: true }), state.me || loadMe()]);
   if (!alive()) return;
