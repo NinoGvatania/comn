@@ -1045,15 +1045,15 @@ const responsesWord = (n) => `${n} ${plural(n, 'отклик', 'отклика',
 // fresh: сколько из них автор ещё не видел, оранжевой меткой рядом
 const responsesMark = (n, fresh = 0) =>
   n ? `<span class="resp-mark"><b class="price">${responsesWord(n)}</b>${fresh ? `<span class="badge new">+${fmtCount(fresh)}</span>` : ''}</span>` : '<span class="sub nowrap">нет откликов</span>';
-// Карточка запроса. Сверху предмет, справа в углу статус заказчика, если он Надёжный или Проверенный (запрос от
-// проверенного заказчика, значок в кружке, как лига у исполнителя), и «Топ» или «Закрыт». Самого заказчика
-// в ленте нет: главное в карточке сам запрос, а кто его выложил, видно на экране запроса. Ниже задача
-// и факты, внизу цена крупно и «Откликнуться»: кнопка открывает запрос сразу на форме отклика.
+// Карточка запроса. В ленте сверху маленькой спокойной строкой заказчик (аватар и имя, без рейтинга: главное
+// в карточке сам запрос), справа в углу его статус, если он Надёжный или Проверенный: запрос от проверенного
+// заказчика, значок в кружке, как лига у исполнителя. Строку заказчика отделяет линия, как цену внизу.
+// Ниже предмет с меткой «Топ» или «Закрыт», задача и факты, внизу цена крупно
+// и «Откликнуться»: кнопка открывает запрос сразу на форме отклика.
 // В «Моих запросах» (showCustomer: false) заказчика нет, это ты сам: внизу цена и число откликов.
 // when: время справа от предмета (в «Моих запросах» это время последнего отклика)
 const requestCard = (r, { showCustomer = true, when = 0 } = {}) => {
-  // статус заказчика в углу: только в ленте, в «Моих запросах» заказчик ты сам
-  const cl = showCustomer && r.customer ? (r.is_mine ? '<span class="badge mine">Твой запрос</span>' : clTag(r.customer.level)) : '';
+  const c = showCustomer ? r.customer : null;
   const price = r.budget ? `<b class="price">до ${fmtNum(r.budget)} ₽</b>` : '<span class="sub">цена договорная</span>';
   const action = !showCustomer || r.is_mine
     ? responsesMark(r.responses_count, r.responses_new)
@@ -1062,7 +1062,8 @@ const requestCard = (r, { showCustomer = true, when = 0 } = {}) => {
       : r.status === 'open' ? `<button class="btn small" data-href="request/${r.id}/respond">Откликнуться</button>` : '';
   return `
   <div class="card tap req-card${!showCustomer && r.responses_new ? ' is-new' : ''}" data-href="request/${r.id}">
-    <div class="row between req-top"><span class="ellipsis">${esc(r.subject || reqKind(r))}</span><span class="row" style="gap:8px;flex:none">${cl}${when ? `<span class="nowrap">${ago(when)}</span>` : ''}${r.is_bumped && r.status === 'open' ? `<span class="badge top">${ICON.flame}Топ</span>` : ''}${r.status === 'closed' && showCustomer ? '<span class="badge grey">Закрыт</span>' : ''}</span></div>
+    ${c ? `<div class="req-cust">${avatar(c, 'sm')}<span class="nm ellipsis">${esc(c.name)}</span>${r.is_mine ? '<span class="badge mine">Твой запрос</span>' : clTag(c.level)}</div>` : ''}
+    <div class="row between req-top"><span class="ellipsis">${esc(r.subject || reqKind(r))}</span><span class="row" style="gap:6px;flex:none">${when ? `<span class="nowrap">${ago(when)}</span>` : ''}${r.is_bumped && r.status === 'open' ? `<span class="badge top">${ICON.flame}Топ</span>` : ''}${r.status === 'closed' && showCustomer ? '<span class="badge grey">Закрыт</span>' : ''}</span></div>
     <div class="title">${esc(r.title)}</div>
     <div class="req-facts">${reqFacts(r)}</div>
     <div class="row between req-bottom">${price}${action}</div>
