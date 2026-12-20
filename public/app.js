@@ -1728,8 +1728,9 @@ async function renderRequest([, id, writeTo, respond], alive) {
   } else {
     action = responseForm(null);
   }
+  // Кто выложил запрос: имя, под ним одной строкой статус со значком и рейтинг, как лига и рейтинг в карточке исполнителя
   $app.innerHTML = `${info}
-    <div class="card tap" data-href="user/${c.id}/customer" style="margin-top:10px"><div class="row">${avatar(c)}<div class="grow"><div class="title ellipsis">${esc(c.name)}</div><div class="sub cust-line">заказчик · ${ratingLine(c.rating, 'отзывов пока нет')}${clTag(c.level)}</div></div><span class="chev-r"></span></div></div>
+    <div class="card tap" data-href="user/${c.id}/customer" style="margin-top:10px"><div class="row">${avatar(c)}<div class="grow"><div class="title ellipsis">${esc(c.name)}</div><div class="ex-meta">${clTag(c.level)}${ratingLine(c.rating, 'отзывов пока нет')}</div></div><span class="chev-r"></span></div></div>
     <div style="margin-top:12px">${action}</div>`;
   $app.querySelector('[data-contact]')?.addEventListener('click', () => contact(c.id, r.id));
   $app.querySelector('[data-edit-resp]')?.addEventListener('click', () => ((state.editResponse = r.id), router()));

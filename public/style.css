@@ -835,8 +835,6 @@ html.dark .cl-verified { --lg-tint: #2f3a12; --lg-ink: #d8f27a; }
 /* Путь из трёх ступеней: подписи словами, крайние прижаты к краям карточки */
 .cl-path .labels span:first-child { justify-content: flex-start; }
 .cl-path .labels span:last-child { justify-content: flex-end; }
-/* Значок статуса рядом с именем заказчика */
-.cust-line { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
 .badge.cl-badge { background: var(--lg-tint); color: var(--lg-ink); padding: 4px 8px 4px 6px; }
 
 /* «Показать все отзывы»: строка внизу блока отзывов ведёт на отдельную страницу, поэтому стрелка вправо */
