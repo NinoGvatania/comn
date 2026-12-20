@@ -268,6 +268,10 @@ html.dark .warn { background: rgba(255, 154, 26, .1); border-color: rgba(255, 15
 .fab .ic { background: color-mix(in srgb, var(--btn-text) 17%, transparent); }
 .fab .ic svg { width: 16px; height: 16px; stroke-width: 1.9; }
 .fab.round { padding: 12px; }
+/* Экран с плавающей кнопкой докручивается дальше: последняя карточка встаёт над кнопкой, и та не закрывает
+   «Написать» или «Откликнуться». Кнопка стоит в 96px от низа, сама высотой 50px, и над ней 18px воздуха,
+   как между ней и таббаром */
+#app:has(> .fabs) { padding-bottom: calc(164px + var(--safe-bottom)); }
 
 /* таббар: плавающая капсула, сплошная */
 .tabbar { position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(12px + var(--safe-bottom)); width: min(calc(100% - 32px), 420px); display: flex; gap: 4px; padding: 5px; border-radius: 24px; z-index: 10; background: color-mix(in srgb, var(--surface) 94%, transparent); border: 1px solid var(--line); box-shadow: var(--shadow-float); -webkit-backdrop-filter: blur(16px); backdrop-filter: blur(16px); }
