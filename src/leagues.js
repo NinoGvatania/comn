@@ -15,7 +15,7 @@ export const LEAGUES = [
   { key: 'applicant', title: 'Студент', emoji: '✏️', points: 0 },
   { key: 'student', title: 'Бакалавр', emoji: '📚', points: 15 },
   { key: 'headman', title: 'Магистр', emoji: '🏅', points: 40 },
-  { key: 'postgrad', title: 'Аспирант', emoji: '⚛️', points: 80 },
+  { key: 'postgrad', title: 'Доктор', emoji: '⚛️', points: 80 },
   { key: 'professor', title: 'Профессор', emoji: '🎓', points: 150 },
   { key: 'rector', title: 'Ректор', emoji: '👑', points: 150 }, // + топ-10 вуза
 ];
