@@ -1096,6 +1096,29 @@ const requestCard = (r, { showCustomer = true, when = 0 } = {}) => {
   </div>`;
 };
 
+// Шапка ленты, каталога и «Откликов» (.list-head) прибита к экрану (position: fixed), чтобы на iOS резиновая
+// прокрутка тянула только контент. Как только экран нарисовал шапку, сразу за ней встаёт распорка той же высоты:
+// она держит место в потоке, и карточки начинаются под шапкой. Высоту распорки ведём за шапкой (появились чипы
+// фильтров, догрузился шрифт). Отступ под последним элементом шапки (поиск, чипы, переключатель) переезжает
+// в распорку: фон шапки кончается вместе с её содержимым, и мягкий переход под ней ложится на карточки, как раньше
+const pinned = { head: null, space: null, gap: 0 };
+const fitHead = () => pinned.head && (pinned.space.style.height = pinned.head.getBoundingClientRect().height + pinned.gap + 'px');
+const headObserver = new ResizeObserver(fitHead);
+new MutationObserver(() => {
+  const head = $app.querySelector(':scope > .list-head');
+  if (head === pinned.head) return;
+  if (pinned.head) headObserver.unobserve(pinned.head);
+  pinned.head = head;
+  if (!head) return;
+  const last = head.lastElementChild;
+  pinned.gap = last ? parseFloat(getComputedStyle(last).marginBottom) || 0 : 0;
+  if (last) last.style.marginBottom = '0';
+  head.insertAdjacentHTML('afterend', '<div class="list-head-space"></div>');
+  pinned.space = head.nextElementSibling;
+  fitHead();
+  headObserver.observe(head);
+}).observe($app, { childList: true });
+
 function bindHrefs(root = $app) {
   root.querySelectorAll('[data-href]').forEach((el) =>
     el.addEventListener('click', (e) => {
@@ -2400,7 +2423,7 @@ async function renderProfile(_, alive) {
     <div class="pf-switch" data-pf-switch><div class="seg">
       <button data-pf="executor">Исполнитель</button>
       <button data-pf="customer">Заказчик</button>
-    </div></div>
+    </div></div><div class="pf-space"></div>
     <div class="pf-body" data-pf-body></div>`;
   bindHrefs();
   const body = $app.querySelector('[data-pf-body]');
@@ -2480,11 +2503,14 @@ async function renderProfile(_, alive) {
 }
 // Закреплённый переключатель профиля: когда он доходит до верха, над ним появляется фон, как у шапки «Откликов»,
 // иначе под системной панелью Telegram просвечивала бы шапка профиля
+// Закреплённый он прибит к экрану (fixed, см. style.css), а распорка .pf-space за ним держит его место в потоке
 function pfStuck() {
   const anchor = $app.querySelector('[data-pf-anchor]');
   const sw = anchor?.nextElementSibling;
   if (!sw) return;
-  sw.classList.toggle('stuck', anchor.getBoundingClientRect().bottom <= parseFloat(getComputedStyle(sw).top) + 0.5);
+  const stuck = anchor.getBoundingClientRect().bottom <= parseFloat(getComputedStyle(sw).top) + 0.5;
+  if (stuck && !sw.classList.contains('stuck')) sw.nextElementSibling.style.height = sw.getBoundingClientRect().height + 'px';
+  sw.classList.toggle('stuck', stuck);
 }
 addEventListener('scroll', pfStuck, { passive: true });
 

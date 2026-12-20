@@ -173,9 +173,12 @@ html.dark .seg button.on { background: var(--surface-3); box-shadow: none; }
 .search { display: flex; gap: 8px; margin-bottom: 12px; }
 /* Чипы фильтров под поиском: те же 12px сверху и снизу, что между карточками (2px даёт padding ленты чипов) */
 .search + .chips.scroll { margin-top: -2px; margin-bottom: 10px; }
-/* Поиск и фильтры над лентой и каталогом, переключатель в «Откликах» остаются сверху при прокрутке. Шапка заходит
-   под системную панель Telegram (safe area), чтобы карточки не просвечивали над ней; снизу мягкий переход в фон */
-.list-head { position: sticky; top: 0; z-index: 6; margin: calc(-14px - var(--safe-top)) -16px 0; padding: calc(14px + var(--safe-top)) 16px 0; background: var(--bg); }
+/* Поиск и фильтры над лентой и каталогом, переключатель в «Откликах» стоят сверху экрана. Шапка заходит
+   под системную панель Telegram (safe area), чтобы карточки не просвечивали над ней; снизу мягкий переход в фон.
+   Не sticky, а fixed: на iOS резиновая прокрутка тянет sticky-шапку вместе с контентом, а fixed стоит на месте.
+   Место под шапкой в потоке держит распорка .list-head-space: её вставляет и подгоняет по высоте app.js */
+.list-head { position: fixed; top: 0; left: 0; right: 0; z-index: 6; max-width: 640px; margin: 0 auto; padding: calc(14px + var(--safe-top)) 16px 0; background: var(--bg); }
+.list-head-space { margin-top: calc(-14px - var(--safe-top)); }
 .list-head::after { content: ''; position: absolute; left: 0; right: 0; top: 100%; height: 10px; background: linear-gradient(var(--bg), transparent); pointer-events: none; }
 .search input { flex: 1; }
 .icon-btn { border-radius: var(--radius-sm); width: 48px; flex: none; display: grid; place-items: center; color: var(--text); position: relative; }
@@ -806,11 +809,19 @@ a[data-privacy] { cursor: pointer; font-weight: 600; }
    «Откликов»: над ним и под ним появляется фон (класс stuck ставит pfStuck в app.js). Отступ над ним задаёт якорь */
 .pf-anchor { height: 16px; }
 .pf-switch { position: sticky; top: calc(14px + var(--safe-top)); z-index: 6; margin: 0 -16px; padding: 0 16px; background: var(--bg); }
+/* Закреплённый переключатель прибит к экрану (fixed) на том же месте, где его держал sticky: на iOS резиновая
+   прокрутка внизу страницы тянет только контент. Его место в потоке держит распорка .pf-space */
+.pf-switch.stuck { position: fixed; left: 0; right: 0; max-width: 640px; margin: 0 auto; }
+.pf-space { display: none; }
+.pf-switch.stuck + .pf-space { display: block; }
+/* Отступ под переключателем не у него самого, а у вкладки: фон переключателя кончается вместе с ним,
+   и мягкий переход под ним ложится на контент */
+.pf-switch .seg { margin-bottom: 0; }
 .pf-switch::before { content: ''; position: absolute; left: 0; right: 0; bottom: 100%; height: calc(14px + var(--safe-top)); background: var(--bg); pointer-events: none; opacity: 0; }
 .pf-switch::after { content: ''; position: absolute; left: 0; right: 0; top: 100%; height: 10px; background: linear-gradient(var(--bg), transparent); pointer-events: none; opacity: 0; }
 .pf-switch.stuck::before, .pf-switch.stuck::after { opacity: 1; }
 /* Вкладка не короче экрана под переключателем: переключились внизу страницы, и переключатель остаётся наверху */
-.pf-body { min-height: calc(var(--tg-viewport-stable-height, 100vh) - var(--safe-top) - var(--safe-bottom) - 174px); }
+.pf-body { padding-top: 12px; min-height: calc(var(--tg-viewport-stable-height, 100vh) - var(--safe-top) - var(--safe-bottom) - 162px); }
 
 /* ---------- Статус заказчика ---------- */
 /* Цвета статусов в тех же переменных, что у лиг: путь, полоса и строки шторки берут стили карточки лиги */
