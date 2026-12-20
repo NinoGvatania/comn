@@ -18,8 +18,18 @@ comncourse.com {
 	handle /tg/* {
 		reverse_proxy comncourse-app:3000
 	}
-	# Журнал: статические страницы из landing/media (собираются media/build.mjs)
-	redir /media /media/
+	# Журнал и страницы вузов: статические страницы из landing/media и landing/vuz (их собирают media/build.mjs и vuz/build.mjs).
+	# Адрес без слэша на конце сразу постоянно ведём на адрес со слэшем: иначе nginx в контейнере лендинга
+	# отвечает редиректом на http://, и поисковик видит лишний переход
+	redir /media /media/ permanent
+	redir /vuz /vuz/ permanent
+	@noslash path_regexp ^/(media|vuz)/[a-z0-9-]+$
+	@noslashq {
+		path_regexp ^/(media|vuz)/[a-z0-9-]+$
+		expression {query} != ""
+	}
+	redir @noslashq {path}/?{query} permanent
+	redir @noslash {path}/ permanent
 	# Служебные файлы из папки лендинга наружу не отдаём
 	@private path /README.md /apps-script.gs /fonts/README.md
 	handle @private {

@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // Журнал Comn Course: собирает статьи из media/articles/*.md в статические страницы landing/media/
-// и обновляет landing/sitemap.xml. Без зависимостей, нужен только Node 18+.
+// и обновляет адреса журнала в landing/sitemap.xml (остальные адреса, например страницы вузов, не трогает).
+// Без зависимостей, нужен только Node 18+.
 //
 //   node media/build.mjs            собрать опубликованное (дата статьи не позже сегодняшней по Москве)
 //   node media/build.mjs --all      собрать всё, включая статьи с будущей датой (для превью, не коммитить)
@@ -8,6 +9,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { updateSitemap } from '../scripts/sitemap.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const SRC = path.join(ROOT, 'media', 'articles');
@@ -149,7 +151,7 @@ function foot() {
 <footer class="foot">
   <div class="wrap foot-row">
     <a class="logo" href="/"><img src="/logo.svg" alt="" width="28" height="28">Comn Course</a>
-    <nav><a href="/">О сервисе</a><a href="/media/">Журнал</a><a href="/media/rss.xml">RSS</a></nav>
+    <nav><a href="/">О сервисе</a><a href="/vuz/">Вузы</a><a href="/media/">Журнал</a><a href="/media/rss.xml">RSS</a></nav>
     <a class="bot" href="${BOT}?start=media" data-bot="" target="_blank" rel="noopener">@ComnCourseBot</a>
   </div>
   <p class="wrap copy">© ${today.slice(0, 4)}. Студенты помогают студентам.</p>
@@ -294,15 +296,8 @@ ${items}
 `;
 }
 
-function sitemap(list) {
-  const home = fs.readFileSync(path.join(ROOT, 'landing', 'sitemap.xml'), 'utf8').match(/<loc>https:\/\/comncourse\.com\/<\/loc>\s*<lastmod>([\d-]+)<\/lastmod>/);
-  const urls = [[`${SITE}/`, home ? home[1] : today], [`${SITE}/media/`, list[0]?.date || today], ...list.map((a) => [`${SITE}/media/${a.slug}/`, a.updated])];
-  return `<?xml version="1.0" encoding="UTF-8"?>
-<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
-${urls.map(([u, d]) => `  <url>\n    <loc>${u}</loc>\n    <lastmod>${d}</lastmod>\n  </url>`).join('\n')}
-</urlset>
-`;
-}
+// Адреса журнала в общем sitemap.xml: главная журнала и статьи
+const sitemapEntries = (list) => [{ loc: `${SITE}/media/`, lastmod: list[0]?.date || today }, ...list.map((a) => ({ loc: `${SITE}/media/${a.slug}/`, lastmod: a.updated }))];
 
 // ---------- сборка ----------
 const css = fs.readFileSync(path.join(ROOT, 'media', 'media.css'), 'utf8');
@@ -329,5 +324,5 @@ for (const a of list) {
   fs.mkdirSync(path.join(OUT, a.slug), { recursive: true });
   fs.writeFileSync(path.join(OUT, a.slug, 'index.html'), articlePage(a, list));
 }
-fs.writeFileSync(path.join(ROOT, 'landing', 'sitemap.xml'), sitemap(list));
+updateSitemap(`${SITE}/media/`, sitemapEntries(list), today);
 console.log(`Записано в landing/media/ и landing/sitemap.xml`);
