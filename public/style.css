@@ -678,9 +678,11 @@ html.typing .tabbar, html.typing .fabs { display: none; }
 .rc-head { cursor: pointer; transition: opacity .15s; }
 .rc-head:active { opacity: .6; }
 .rc-head > .chev-r { align-self: center; line-height: 0; }
-.ex-meta > .rc-uni { flex: 0 100 auto; min-width: 3.6em; gap: 4px; } /* в узкой строке первым сокращается вуз */
+.rc-head .ex-meta > .rating { flex: none; } /* рейтинг в отклике всегда целиком */
+.ex-meta > .rc-uni { flex: 0 1 auto; min-width: 0; gap: 4px; } /* в узкой строке первым сокращается вуз */
 .ex-meta > .rc-uni::before { content: "·"; color: var(--hint); }
-.rc-head .ex-meta { gap: 8px; }
+.rc-head .ex-meta { gap: 4px; }
+.rc-head .ex-name > .lg-tag { flex: none; margin-left: 2px; } /* лига рядом с именем: длинное имя сокращается, лига видна всегда */
 /* пузырь: хвостик слева сверху смотрит на аватарку, как у первого сообщения в чате */
 .rc-bubble { position: relative; margin: 12px 0 0 7px; padding: 9px 11px 9px 13px; border-radius: 0 18px 18px 18px; background: var(--surface-2); font-size: 15px; line-height: 1.4; overflow-wrap: anywhere; }
 .rc-bubble::before { content: ""; position: absolute; top: 0; left: -7px; width: 8px; height: 13px; background: inherit; clip-path: polygon(0 0, 100% 0, 100% 100%); clip-path: path("M8 0H1.7C.5 0-.2 1.4.6 2.3L8 13Z"); }
