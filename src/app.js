@@ -8,6 +8,7 @@ import { POINTS, LEGEND, DIAMOND, LEGEND_TOP, LEAGUES, seasonAt, prevSeason, ran
 import { AFF_PREFIX, isAffiliateParam, findAffiliateLinks, affiliateTerms, toNano, fromNano, fmtNum, plural, SHARE_TEXT } from './affiliate.js';
 import { rulesList } from './rules.js';
 import { createAdmin } from './admin.js';
+import { mskDate, mskHour, addDays, daysBetween, isIsoDate, fmtDate, parseDeadlineText, MAX_DEADLINE_DAYS } from './deadline.js';
 
 const PUBLIC_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../public');
 const MIME = { '.woff2': 'font/woff2', '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.ico': 'image/x-icon' };
@@ -29,8 +30,6 @@ const cut = (text, max) => {
 const quote = (text, max = 300) => (String(text ?? '').trim() ? `\n<blockquote>${escapeHtml(cut(text, max))}</blockquote>` : '');
 const starsLine = (n) => '★'.repeat(n) + '☆'.repeat(5 - n);
 const ratingText = (r) => (r?.count ? `★ ${r.avg.toFixed(1).replace('.', ',')} · ${r.count} ${plural(r.count, 'отзыв', 'отзыва', 'отзывов')}` : '');
-// Срок раньше сохранялся со словом «сегодня» или «завтра»: назавтра оно уже неверно
-const cleanDeadline = (d) => String(d || '').replace(/^(сегодня|завтра),\s*/i, '');
 
 // extra: поля к ответу рядом с error, например code, по которому приложение понимает, что показать
 class HttpError extends Error {
@@ -893,8 +892,10 @@ export function createApp({ db, bot, config, log = console }) {
     work_type: r.work_type,
     university: r.university,
     deadline: r.deadline,
+    deadline_date: r.deadline_date || null,
     budget: r.budget,
     status: r.status,
+    expired_at: r.expired_at || null,
     created_at: r.created_at,
     updated_at: r.updated_at || null,
     bumped_until: r.bumped_until,
@@ -930,7 +931,7 @@ export function createApp({ db, bot, config, log = console }) {
     const favs = favSet(user.id, 'request');
     const withFav = (r) => ({ ...requestRow(r), is_favorite: favs.has(r.id) });
     if (query.scope === 'mine') {
-      return { items: q(`${REQ_SELECT} WHERE rq.customer_id = ? ORDER BY rq.status = 'open' DESC, rq.created_at DESC LIMIT 100`).all(user.id).map((r) => withNew(r, withFav(r))) };
+      return { items: q(`${REQ_SELECT} WHERE rq.customer_id = ? ORDER BY rq.status = 'closed', rq.created_at DESC LIMIT 100`).all(user.id).map((r) => withNew(r, withFav(r))) };
     }
     // «Отклики» → «Мне откликнулись»: все мои запросы, и с откликами, и без. Открытые сверху, закрытые всегда под ними.
     // В каждой группе наверху тот, на который откликнулись последним; запрос без откликов стоит по времени публикации.
@@ -940,7 +941,7 @@ export function createApp({ db, bot, config, log = console }) {
         items: q(`SELECT * FROM (${REQ_SELECT.replace(' FROM requests rq', `,
             (SELECT MAX(r.created_at) FROM responses r JOIN users a ON a.id = r.executor_id
               WHERE r.request_id = rq.id AND a.is_banned = 0) AS last_response_at
-          FROM requests rq`)} WHERE rq.customer_id = ?) ORDER BY status = 'open' DESC, COALESCE(last_response_at, created_at) DESC, id DESC LIMIT 100`)
+          FROM requests rq`)} WHERE rq.customer_id = ?) ORDER BY status = 'closed', COALESCE(last_response_at, created_at) DESC, id DESC LIMIT 100`)
           .all(user.id)
           .map((r) => ({ ...withNew(r, withFav(r)), last_response_at: r.last_response_at || null })),
       };
@@ -1040,20 +1041,33 @@ export function createApp({ db, bot, config, log = console }) {
       subject: str(body.subject, 60, 'Предмет', { required: true }),
       workType: str(body.work_type, 60, 'Тип работы'),
       university: str(body.university, 120, 'Вуз'),
-      deadline: str(body.deadline, 40, 'Срок'),
       budget: optInt(body.budget, 'Бюджет'),
     };
   };
+  // Срок обязателен: дата YYYY-MM-DD от сегодня (по Москве) до трёх месяцев вперёд. Старое приложение может прислать
+  // только срок словами («20 декабря»): разбираем его. keep: дата, которую можно оставить как есть (при правке; её же берём, если дату не прислали)
+  const deadlineField = (body, keep = null) => {
+    let d = body.deadline_date ? String(body.deadline_date) : parseDeadlineText(body.deadline, now()) || keep;
+    if (!d) throw bad('Выбери срок: до какого числа нужна помощь');
+    if (!isIsoDate(d)) throw bad('Неверная дата срока');
+    if (d === keep) return d;
+    const today = mskDate();
+    if (d < today) throw bad('Срок уже прошёл, выбери дату позже');
+    if (daysBetween(today, d) > MAX_DEADLINE_DAYS) throw bad('Срок не дальше трёх месяцев. Если нужно позже, поставь дату с запасом и потом перенеси');
+    return d;
+  };
 
   route('POST', '/api/requests', async ({ user, body }) => {
-    const { category, title, description, subject, workType, university, deadline, budget } = requestFields(body);
+    const { category, title, description, subject, workType, university, budget } = requestFields(body);
+    const deadlineDate = deadlineField(body);
+    const deadline = fmtDate(deadlineDate);
     const recent = q('SELECT COUNT(*) AS c FROM requests WHERE customer_id = ? AND created_at > ?').get(user.id, now() - DAY).c;
     if (recent >= 10) throw new HttpError(429, 'Не больше 10 запросов в сутки');
     // Запрос публикуем, только если исполнители смогут написать заказчику
     await requireOpenChat(user, 'Запрос');
     const t = now();
-    const { lastInsertRowid: id } = q(`INSERT INTO requests (customer_id, category, title, description, subject, work_type, university, deadline, budget, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(user.id, category, title, description, subject, workType, university, deadline, budget, t);
+    const { lastInsertRowid: id } = q(`INSERT INTO requests (customer_id, category, title, description, subject, work_type, university, deadline, deadline_date, hint_asked, budget, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)`).run(user.id, category, title, description, subject, workType, university, deadline, deadlineDate, budget, t);
 
     // Пуш исполнителям того же вуза с этим предметом
     const targets = q(`SELECT p.user_id FROM executor_profiles p JOIN users u ON u.id = p.user_id
@@ -1061,7 +1075,7 @@ export function createApp({ db, bot, config, log = console }) {
          AND EXISTS (SELECT 1 FROM json_each(p.subjects) WHERE value = ?)
          AND (? = '' OR ${HAS_UNI})
        ORDER BY (CASE WHEN p.bumped_until > CAST(strftime('%s','now') AS INTEGER) THEN p.bump_stars ELSE 0 END) DESC, p.bumped_until DESC LIMIT 50`).all(user.id, subject, university, university);
-    const terms = [budget ? `Бюджет: до ${money(budget)} ₽` : 'Цена договорная', deadline ? `срок: ${escapeHtml(cleanDeadline(deadline))}` : ''].filter(Boolean).join(' · ');
+    const terms = [budget ? `Бюджет: до ${money(budget)} ₽` : 'Цена договорная', `срок: до ${escapeHtml(deadline)}`].filter(Boolean).join(' · ');
     const text = `🆕 <b>Новый запрос по твоему предмету</b>\n\n<b>${escapeHtml(title)}</b>\n${[subject, workType, university].filter(Boolean).map(escapeHtml).join(' · ')}\n${terms}${quote(description, 220)}`;
     for (const tgt of targets) notify(tgt.user_id, text, [appButton('Посмотреть и откликнуться', `request/${id}`)]);
     return { id: Number(id) };
@@ -1123,9 +1137,12 @@ export function createApp({ db, bot, config, log = console }) {
     const r = q('SELECT * FROM requests WHERE id = ?').get(params.id);
     if (!r || r.customer_id !== user.id) throw new HttpError(404, 'Запрос не найден');
     const f = requestFields(body);
-    q(`UPDATE requests SET category=?, title=?, description=?, subject=?, work_type=?, university=?, deadline=?, budget=?, updated_at=? WHERE id=?`).run(
-      f.category, f.title, f.description, f.subject, f.workType, f.university, f.deadline, f.budget, now(), r.id,
+    const d = deadlineField(body, r.deadline_date);
+    q(`UPDATE requests SET category=?, title=?, description=?, subject=?, work_type=?, university=?, deadline=?, deadline_date=?, budget=?, updated_at=? WHERE id=?`).run(
+      f.category, f.title, f.description, f.subject, f.workType, f.university, fmtDate(d), d, f.budget, now(), r.id,
     );
+    // Срок вышел, а в форме поставили новую дату: запрос возвращается в ленту
+    if (r.status === 'expired' && d >= mskDate()) setDeadline(r, d);
     return { ok: true };
   });
 
@@ -1135,7 +1152,13 @@ export function createApp({ db, bot, config, log = console }) {
     const chosen = body.executor_id ? Number(body.executor_id) : null;
     if (chosen && !q('SELECT 1 FROM responses WHERE request_id = ? AND executor_id = ?').get(r.id, chosen) && !areConnected(user.id, chosen))
       throw bad('Этот исполнитель не связан с запросом');
-    q("UPDATE requests SET status = 'closed', chosen_executor_id = ?, closed_at = ? WHERE id = ?").run(chosen, now(), r.id);
+    closeRequest(r, user, chosen);
+    return { ok: true };
+  });
+
+  // Закрыть запрос (из приложения или кнопкой в чате бота). chosen: кто помог, ему уходит «Тебя выбрали»
+  function closeRequest(r, user, chosen) {
+    q("UPDATE requests SET status = 'closed', chosen_executor_id = ?, closed_at = ?, expired_at = NULL WHERE id = ?").run(chosen, now(), r.id);
     if (chosen) {
       // Исполнителя сразу зовём оценить заказчика; если отзыв уже есть, просто сообщаем
       const reviewed = q("SELECT 1 FROM reviews WHERE author_id = ? AND target_id = ? AND role = 'customer'").get(chosen, user.id);
@@ -1145,23 +1168,45 @@ export function createApp({ db, bot, config, log = console }) {
         [reviewed ? appButton('Профиль заказчика', `user/${user.id}/customer`) : appButton('Оценить заказчика', `user/${user.id}/review/customer`)],
       );
     }
-    return { ok: true };
-  });
+  }
 
-  route('POST', '/api/requests/:id/reopen', async ({ user, params }) => {
+  // Новый срок: запрос снова в ленте, и после этого срока бот снова спросит, как всё сложилось
+  function setDeadline(r, d) {
+    q("UPDATE requests SET deadline = ?, deadline_date = ?, status = 'open', expired_at = NULL, closed_at = NULL, deadline_asked = 0 WHERE id = ?").run(fmtDate(d), d, r.id);
+  }
+
+  // «Перенести срок» на плашке «Срок вышел» и в календаре: та же проверка даты, что в форме
+  route('POST', '/api/requests/:id/extend', async ({ user, params, body }) => {
     const r = q('SELECT * FROM requests WHERE id = ?').get(params.id);
     if (!r || r.customer_id !== user.id) throw new HttpError(404, 'Запрос не найден');
     if (r.moderated) throw new HttpError(403, 'Запрос снят модератором. Если это ошибка, напиши команде');
+    if (r.status === 'closed') throw bad('Запрос закрыт. Открой его снова');
+    const d = deadlineField(body);
+    if (r.status === 'expired') await requireOpenChat(user, 'Запрос');
+    setDeadline(r, d);
+    return { ok: true, deadline: fmtDate(d), deadline_date: d };
+  });
+
+  route('POST', '/api/requests/:id/reopen', async ({ user, params, body }) => {
+    const r = q('SELECT * FROM requests WHERE id = ?').get(params.id);
+    if (!r || r.customer_id !== user.id) throw new HttpError(404, 'Запрос не найден');
+    if (r.moderated) throw new HttpError(403, 'Запрос снят модератором. Если это ошибка, напиши команде');
+    // Срок уже прошёл или его не было: открыть можно только с новой датой (code: приложение покажет календарь)
+    const keep = r.deadline_date && r.deadline_date >= mskDate() ? r.deadline_date : null;
+    if (!keep && !body.deadline_date) throw new HttpError(400, 'Выбери новый срок', { code: 'deadline_required' });
+    const d = body.deadline_date ? deadlineField(body, keep) : keep;
     // Открыть запрос снова значит опубликовать его: та же проверка, что при публикации
     await requireOpenChat(user, 'Запрос');
     // после следующего закрытия «Как всё прошло?» придёт снова тем, кто ещё не оценил (могут выбрать другого исполнителя)
-    q("UPDATE requests SET status = 'open', closed_at = NULL, review_asked = 0 WHERE id = ?").run(r.id);
+    setDeadline(r, d);
+    q('UPDATE requests SET review_asked = 0 WHERE id = ?').run(r.id);
     return { ok: true };
   });
 
   route('POST', '/api/requests/:id/responses', ({ user, params, body }) => {
     const r = q('SELECT * FROM requests WHERE id = ?').get(params.id);
     if (!r) throw new HttpError(404, 'Запрос не найден');
+    if (r.status === 'expired') throw bad('Срок по запросу вышел, откликаться уже поздно');
     if (r.status !== 'open') throw bad('Запрос уже закрыт');
     if (r.customer_id === user.id) throw bad('Нельзя откликнуться на свой запрос');
     if (!getExecutor(user.id)) throw bad('Сначала заполни анкету исполнителя в профиле');
@@ -1730,55 +1775,196 @@ export function createApp({ db, bot, config, log = console }) {
 
   const webhookSecret = () => crypto.createHash('sha256').update('wh:' + config.botToken).digest('hex').slice(0, 48);
 
-  // Раз в несколько минут, через пару дней (reviewAskAfterHours) после события:
-  // 1) переписка по открытому запросу: заказчику один раз на запрос «договорились? закрой и выбери, кто помог».
-  //    Оценить друг друга можно только после этого, поэтому напоминание и есть путь к отзыву.
-  //    Переписка из каталога без запроса сделкой не станет: по ней не пишем;
-  // 2) запрос закрыт с выбранным исполнителем: обоим «как всё прошло?», только тем, кто ещё не оценил.
-  // Каждую пару и каждый запрос беспокоим один раз. Возвращает число отправленных напоминаний.
-  const PAIR = '((c2.from_user = c.from_user AND c2.to_user = c.to_user) OR (c2.from_user = c.to_user AND c2.to_user = c.from_user))';
-  function tick() {
-    const cutoff = now() - config.reviewAskAfterHours * 3600;
+  // ---------- срок запроса и напоминания бота ----------
+  // Раз в несколько минут:
+  // 1) запрос, у которого прошёл срок, уходит из ленты (status = 'expired'); через 30 дней без ответа закрывается сам;
+  // 2) заказчику один раз «Срок вышел, как всё сложилось?» с кнопками прямо в чате: договорились, ещё нужен, не нужен;
+  // 3) сделка закрыта 3 дня назад, а отзыва нет: одно напоминание тем, кто ещё не оценил;
+  // 4) сутки без откликов: один совет на запрос, как получить отклики.
+  // Напоминания (2–4) приходят не чаще раза в сутки на человека и только с 10:00 до 21:00 по Москве.
+  // Что не отправили из-за лимита, уйдёт следующим проходом. Возвращает число отправленных напоминаний.
+  const NUDGE_GAP = 20 * 3600;
+  const canNudge = (userId) => (getUser(userId)?.nudged_at || 0) < now() - NUDGE_GAP;
+  const nudged = (userId) => q('UPDATE users SET nudged_at = ? WHERE id = ?').run(now(), userId);
+  const quietHours = (hour) => {
+    const h = hour ?? mskHour();
+    return h < 10 || h >= 21;
+  };
+
+  // Кто мог помочь по запросу: откликнулись или переписывались с заказчиком по нему. Для кнопок «С кем договорились?»
+  const dealCandidates = (r) =>
+    q(`SELECT u.*, (SELECT price FROM responses WHERE request_id = :r AND executor_id = u.id) AS price,
+        (SELECT MIN(created_at) FROM (SELECT created_at FROM responses WHERE request_id = :r AND executor_id = u.id
+           UNION ALL SELECT created_at FROM contacts WHERE request_id = :r AND (from_user = u.id OR to_user = u.id))) AS first_at
+       FROM users u WHERE u.id != :c AND u.is_banned = 0 AND (
+         EXISTS (SELECT 1 FROM responses WHERE request_id = :r AND executor_id = u.id)
+         OR EXISTS (SELECT 1 FROM contacts WHERE request_id = :r AND ((from_user = u.id AND to_user = :c) OR (from_user = :c AND to_user = u.id))))
+       ORDER BY first_at LIMIT 6`).all({ r: r.id, c: r.customer_id });
+
+  // Сообщение «Срок вышел» и все его состояния: кнопки меняют это же сообщение на месте.
+  // Серые кнопки работают в чате (callback dl:<запрос>:<действие>), синие открывают приложение
+  const cb = (text, data) => ({ text, callback_data: data });
+  const deadlineViews = {
+    ask(r) {
+      const can = dealCandidates(r).length > 0;
+      return {
+        text: `📅 <b>Срок по запросу вышел</b>\n\n«${escapeHtml(r.title)}», срок был ${escapeHtml(r.deadline)}. Запрос убран из ленты, чтобы исполнители не откликались зря.\n\nКак всё сложилось?`,
+        rows: [can ? [cb('🤝 Договорились', `dl:${r.id}:deal`)] : null, [cb('📅 Ещё нужен', `dl:${r.id}:more`), cb('Уже не нужен', `dl:${r.id}:no`)]],
+      };
+    },
+    deal(r) {
+      const people = dealCandidates(r);
+      return {
+        text: '🤝 <b>С кем договорились?</b>\n\nОтметь человека: он получит уведомление, и вы сможете оценить друг друга.',
+        rows: [
+          ...people.map((u) => [cb(cut(`${displayName(u)}${u.price ? ` · ${money(u.price)} ₽` : ''}`, 60), `dl:${r.id}:w:${u.id}`)]),
+          [cb('С кем-то не отсюда', `dl:${r.id}:other`)],
+          [cb('← Назад', `dl:${r.id}:back`)],
+        ],
+      };
+    },
+    more(r) {
+      return {
+        text: '📅 <b>На когда перенести?</b>\n\nЗапрос вернётся в ленту, отклики и переписка сохранятся.',
+        rows: [
+          [cb('+3 дня', `dl:${r.id}:x:3`), cb('+неделя', `dl:${r.id}:x:7`), cb('+2 недели', `dl:${r.id}:x:14`)],
+          [appButton('Выбрать дату', `request/${r.id}/edit`, false)],
+          [cb('← Назад', `dl:${r.id}:back`)],
+        ],
+      };
+    },
+    extended: (r) => ({
+      text: `✅ <b>Новый срок: ${escapeHtml(r.deadline)}</b>\n\nЗапрос «${escapeHtml(r.title)}» снова в ленте.`,
+      rows: [[appButton('Открыть запрос', `request/${r.id}`, false)]],
+    }),
+    chosen: (r, u) => ({
+      text: `✅ <b>Запрос закрыт</b>\n\nИсполнитель: ${mention(u)}. Пара слов о том, как прошло, поможет другим студентам выбрать.`,
+      rows: [[appButton('Оценить исполнителя', `user/${u.id}/review/executor`)]],
+    }),
+    closed: () => ({
+      text: '👌 <b>Запрос закрыт</b>\n\nЕсли понадобится снова, его можно открыть в профиле: «Ещё» → «История запросов».',
+      rows: [],
+    }),
+  };
+  const markup = (rows) => ({ inline_keyboard: rows.map((r) => (r || []).filter(Boolean)).filter((r) => r.length) });
+
+  // Нажатие серой кнопки под сообщением «Срок вышел». Возвращает { toast } для всплывашки и { view } для нового
+  // вида сообщения (или ничего, если сообщение менять не надо)
+  async function onDeadlineButton(from, data) {
+    const [, id, action, arg] = String(data).split(':');
+    const r = q('SELECT * FROM requests WHERE id = ?').get(Number(id));
+    const user = getUser(from.id);
+    if (!r || !user || r.customer_id !== user.id) return { toast: 'Запрос не найден' };
+    if (user.is_banned) return { toast: 'Аккаунт заблокирован' };
+    if (r.moderated) return { toast: 'Запрос снят модератором', view: deadlineViews.closed(r) };
+    // Сообщение устарело: запрос уже закрыли или перенесли в приложении
+    if (r.status === 'closed') return { toast: 'Запрос уже закрыт', view: deadlineViews.closed(r) };
+    if (action === 'back') return { view: deadlineViews.ask(r) };
+    if (action === 'deal') return { view: deadlineViews.deal(r) };
+    if (action === 'more') return { view: deadlineViews.more(r) };
+    if (action === 'x') {
+      const days = Number(arg);
+      if (![3, 7, 14].includes(days)) return { toast: 'Не получилось' };
+      const d = addDays(mskDate(), days);
+      try {
+        await requireOpenChat(user, 'Запрос');
+      } catch (e) {
+        return { toast: e.message };
+      }
+      setDeadline(r, d);
+      return { toast: 'Срок перенесён', view: deadlineViews.extended({ ...r, deadline: fmtDate(d) }) };
+    }
+    if (action === 'w') {
+      const chosen = getUser(Number(arg));
+      if (!chosen || !dealCandidates(r).some((u) => u.id === chosen.id)) return { toast: 'Этот человек не связан с запросом' };
+      closeRequest(r, user, chosen.id);
+      return { toast: 'Запрос закрыт', view: deadlineViews.chosen(r, chosen) };
+    }
+    if (action === 'other' || action === 'no') {
+      closeRequest(r, user, null);
+      return { toast: 'Запрос закрыт', view: deadlineViews.closed(r) };
+    }
+    return {};
+  }
+
+  // hour: час по Москве (для тестов), по умолчанию текущий
+  function tick({ hour } = {}) {
+    const t = now();
+    const today = mskDate(t);
     let asked = 0;
-    // Пара, которой уже напоминали (в любую сторону), второй раз не беспокоится
-    q(`UPDATE contacts AS c SET review_asked = 1 WHERE c.review_asked = 0 AND EXISTS (SELECT 1 FROM contacts c2 WHERE c2.review_asked = 1 AND ${PAIR})`).run();
-    const due = q(`SELECT c.* FROM contacts c WHERE c.review_asked = 0 AND c.created_at < ?
-      AND c.id = (SELECT MIN(c2.id) FROM contacts c2 WHERE ${PAIR}) LIMIT 50`).all(cutoff);
-    for (const c of due) {
-      q('UPDATE contacts SET review_asked = 1 WHERE (from_user = ? AND to_user = ?) OR (from_user = ? AND to_user = ?)').run(c.from_user, c.to_user, c.to_user, c.from_user);
-      const req = c.request_id ? q('SELECT * FROM requests WHERE id = ?').get(c.request_id) : null;
-      if (!req || req.status !== 'open' || req.close_asked || ![c.from_user, c.to_user].includes(req.customer_id)) continue;
-      const cust = getUser(req.customer_id);
-      const other = getUser(c.from_user === req.customer_id ? c.to_user : c.from_user);
-      if (!cust || !other || cust.is_banned || other.is_banned) continue;
-      q('UPDATE requests SET close_asked = 1 WHERE id = ?').run(req.id);
-      notify(
-        cust.id,
-        `🤝 <b>Договорились?</b>\n\nПо запросу «${escapeHtml(req.title)}» вы связались с ${mention(other)}.\n\nЕсли тебе помогли, закрой запрос и выбери, кто помог. После этого вы сможете оценить друг друга, а запрос пропадёт из ленты.`,
-        [appButton('Закрыть запрос', `request/${req.id}`)],
-      );
+    // Срок прошёл: из ленты. Продвижение не сгорает: перенесёт срок, пока ставка действует, и запрос снова в топе
+    q("UPDATE requests SET status = 'expired', expired_at = ? WHERE status = 'open' AND deadline_date IS NOT NULL AND deadline_date < ?").run(t, today);
+    // Месяц без ответа: закрываем молча
+    q("UPDATE requests SET status = 'closed', closed_at = ? WHERE status = 'expired' AND expired_at < ?").run(t, t - 30 * DAY);
+    if (quietHours(hour)) return asked;
+
+    // Срок вышел: один вопрос на запрос
+    for (const r of q(`SELECT rq.* FROM requests rq JOIN users u ON u.id = rq.customer_id
+        WHERE rq.status = 'expired' AND rq.deadline_asked = 0 AND u.is_banned = 0 ORDER BY rq.expired_at LIMIT 50`).all()) {
+      if (!canNudge(r.customer_id)) continue;
+      q('UPDATE requests SET deadline_asked = 1 WHERE id = ?').run(r.id);
+      const v = deadlineViews.ask(r);
+      notify(r.customer_id, v.text, ...v.rows);
+      nudged(r.customer_id);
       asked++;
     }
-    const deals = q(`SELECT * FROM requests WHERE status = 'closed' AND chosen_executor_id IS NOT NULL AND review_asked = 0
-      AND closed_at < ? LIMIT 50`).all(cutoff);
-    for (const r of deals) {
-      q('UPDATE requests SET review_asked = 1 WHERE id = ?').run(r.id);
+
+    // Сделка закрыта 3 дня назад: одно напоминание об отзыве тем, кто ещё не оценил
+    for (const r of q(`SELECT * FROM requests WHERE status = 'closed' AND chosen_executor_id IS NOT NULL AND review_asked = 0
+        AND closed_at < ? LIMIT 50`).all(t - config.reviewAskAfterHours * 3600)) {
       const cust = getUser(r.customer_id);
       const exec = getUser(r.chosen_executor_id);
-      if (!cust || !exec || cust.is_banned || exec.is_banned) continue;
-      for (const [me, other, side] of [[cust, exec, 'executor'], [exec, cust, 'customer']]) {
-        if (side === 'executor' && !getExecutor(exec.id)) continue;
-        if (q('SELECT 1 FROM reviews WHERE author_id = ? AND target_id = ? AND role = ?').get(me.id, other.id, side)) continue;
+      if (!cust || !exec || cust.is_banned || exec.is_banned) {
+        q('UPDATE requests SET review_asked = 1 WHERE id = ?').run(r.id);
+        continue;
+      }
+      const due = [[cust, exec, 'executor'], [exec, cust, 'customer']].filter(([me, other, side]) =>
+        !(side === 'executor' && !getExecutor(exec.id)) && !q('SELECT 1 FROM reviews WHERE author_id = ? AND target_id = ? AND role = ?').get(me.id, other.id, side));
+      // Кому сегодня уже писали, тот получит завтра: сделку не отмечаем, пока не дойдёт до обоих
+      if (due.some(([me]) => !canNudge(me.id))) continue;
+      q('UPDATE requests SET review_asked = 1 WHERE id = ?').run(r.id);
+      for (const [me, other, side] of due) {
         notify(
           me.id,
-          `⭐ <b>Как всё прошло?</b>\n\nЗапрос «${escapeHtml(r.title)}» закрыт. ${side === 'executor' ? 'Исполнитель' : 'Заказчик'}: ${mention(other)}.\n\nПоставь оценку: это полминуты, а другим студентам будет проще выбирать.`,
+          side === 'executor'
+            ? `⭐ <b>Пара слов об исполнителе?</b>\n\nВы договорились по запросу «${escapeHtml(r.title)}». Исполнитель: ${mention(other)}.\n\nЕсли работа готова, оцени исполнителя: это полминуты, а другим будет проще выбирать.`
+            : `⭐ <b>Как прошло с заказчиком?</b>\n\nЗапрос «${escapeHtml(r.title)}», заказчик: ${mention(other)}.\n\nОтзывы о заказчиках видят только исполнители, а за отзывы о тебе растёт лига. Оставь отзыв, и ответный обычно приходит быстрее.`,
           [appButton(side === 'executor' ? 'Оценить исполнителя' : 'Оценить заказчика', `user/${other.id}/review/${side}`)],
         );
+        nudged(me.id);
         asked++;
       }
+    }
+
+    // Сутки без откликов: совет. Если до срока меньше двух дней, не советуем вовсе
+    for (const r of q(`SELECT rq.* FROM requests rq JOIN users u ON u.id = rq.customer_id
+        WHERE rq.status = 'open' AND rq.hint_asked = 0 AND rq.created_at < ? AND u.is_banned = 0
+          AND NOT EXISTS (SELECT 1 FROM responses WHERE request_id = rq.id) LIMIT 50`).all(t - DAY)) {
+      if (!r.deadline_date || r.deadline_date <= addDays(today, 1)) {
+        q('UPDATE requests SET hint_asked = 1 WHERE id = ?').run(r.id);
+        continue;
+      }
+      if (!canNudge(r.customer_id)) continue;
+      q('UPDATE requests SET hint_asked = 1 WHERE id = ?').run(r.id);
+      const tips = [
+        !r.budget && 'указать бюджет: с ценой откликаются охотнее',
+        r.university && `показать запрос всем вузам, а не только ${escapeHtml(r.university)}`,
+        r.bumped_until <= t && 'поднять запрос в топ ленты',
+      ].filter(Boolean);
+      const body = tips.length
+        ? `Обычно помогает одно из этого:\n${tips.map((x) => `• ${x}`).join('\n')}`
+        : 'Многие исполнители заходят вечером, отклики ещё могут прийти. Подробности в описании тоже помогают.';
+      notify(
+        r.customer_id,
+        `💡 <b>Пока без откликов</b>\n\nНа запрос «${escapeHtml(r.title)}» за сутки никто не откликнулся. ${body}`,
+        [appButton('Изменить запрос', `request/${r.id}/edit`)],
+        r.bumped_until <= t ? [appButton('Поднять в топ', `request/${r.id}`, false)] : null,
+      );
+      nudged(r.customer_id);
+      asked++;
     }
     return asked;
   }
 
-  return { handleHttp, applyPayment, checkPromotion, tick, refreshProfiles, warnClosedChats, profilesIdle, webhookSecret, upsertUser, getUser, notify, appButton, webAppButton, trackStart, syncStarTransactions, saveAffiliateLink, affiliateLinkOf, toSupport, supportAllowed, supportHead, supportFoot, metaGet, metaSet, admin };
+  return { handleHttp, applyPayment, checkPromotion, tick, onDeadlineButton, refreshProfiles, warnClosedChats, profilesIdle, webhookSecret, upsertUser, getUser, notify, appButton, webAppButton, trackStart, syncStarTransactions, saveAffiliateLink, affiliateLinkOf, toSupport, supportAllowed, supportHead, supportFoot, metaGet, metaSet, admin };
 }

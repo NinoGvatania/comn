@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { mskDate, addDays, fmtDate, parseDeadlineText } from './deadline.js';
 
 export function openDb(file) {
   if (file !== ':memory:') fs.mkdirSync(path.dirname(path.resolve(file)), { recursive: true });
@@ -197,6 +198,33 @@ export function openDb(file) {
       ALTER TABLE requests ADD COLUMN close_asked INTEGER NOT NULL DEFAULT 0;
       UPDATE requests SET review_asked = 1 WHERE status = 'closed';`);
   }
+  // Срок запроса датой (YYYY-MM-DD по Москве, см. deadline.js). После срока запрос уходит из ленты (status = 'expired'),
+  // и бот один раз спрашивает заказчика, как всё сложилось (deadline_asked). hint_asked: совет «пока без откликов» отправлен.
+  // Открытым запросам без даты ставим срок из старой записи словами, иначе через 2 недели после публикации,
+  // но не раньше чем через 3 дня после обновления: в день выкатки никто не получит пачку вопросов о сроке.
+  // Совет «без откликов» старым запросам не шлём
+  if (!cols('requests').includes('deadline_date')) {
+    db.exec(`ALTER TABLE requests ADD COLUMN deadline_date TEXT;
+      ALTER TABLE requests ADD COLUMN expired_at INTEGER;
+      ALTER TABLE requests ADD COLUMN deadline_asked INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE requests ADD COLUMN hint_asked INTEGER NOT NULL DEFAULT 1;`);
+    const today = mskDate();
+    const floor = addDays(today, 3);
+    const upd = db.prepare('UPDATE requests SET deadline_date = ?, deadline = ? WHERE id = ?');
+    for (const r of db.prepare('SELECT id, deadline, created_at, status FROM requests').all()) {
+      let d = parseDeadlineText(r.deadline, r.created_at);
+      if (r.status !== 'open') {
+        if (d) upd.run(d, fmtDate(d, today), r.id);
+        continue;
+      }
+      d = d || addDays(mskDate(r.created_at), 14);
+      if (d < floor) d = floor;
+      upd.run(d, fmtDate(d, today), r.id);
+    }
+    // Новые запросы получат совет, старые нет: значение по умолчанию для новых строк задаёт INSERT
+  }
+  // Когда бот последний раз присылал человеку напоминание (срок, отзыв, совет): не чаще раза в сутки
+  if (!cols('users').includes('nudged_at')) db.exec('ALTER TABLE users ADD COLUMN nudged_at INTEGER NOT NULL DEFAULT 0');
   if (!cols('payments').includes('request_id')) db.exec('ALTER TABLE payments ADD COLUMN request_id INTEGER');
   // Партнёрская программа
   const userCols = cols('users');

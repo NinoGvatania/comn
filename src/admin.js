@@ -74,7 +74,7 @@ export function createAdmin({ db, bot, config, getUser, photoOf = () => null, lo
     if (!u) throw new AdminError(404, 'Пользователь не найден');
     q('UPDATE users SET is_banned = ?, ban_reason = ?, banned_at = ? WHERE id = ?').run(banned ? 1 : 0, banned ? reason || null : null, banned ? now() : null, userId);
     let closed = 0;
-    if (banned) closed = q("UPDATE requests SET status = 'closed', closed_at = ? WHERE customer_id = ? AND status = 'open'").run(now(), userId).changes;
+    if (banned) closed = q("UPDATE requests SET status = 'closed', closed_at = ? WHERE customer_id = ? AND status IN ('open', 'expired')").run(now(), userId).changes;
     audit(adminId, banned ? 'ban' : 'unban', userId, reason);
     return { ok: true, closed };
   };
@@ -581,6 +581,7 @@ export function createAdmin({ db, bot, config, getUser, photoOf = () => null, lo
       args.push(like(s), like(s), like(s));
     }
     if (query.status === 'open') where.push("rq.status = 'open'");
+    if (query.status === 'expired') where.push("rq.status = 'expired'");
     if (query.status === 'closed') where.push("rq.status = 'closed' AND rq.moderated = 0");
     if (query.status === 'removed') where.push('rq.moderated = 1');
     if (query.status === 'bumped') where.push(`rq.bumped_until > ${now()}`);

@@ -33,6 +33,7 @@ export function createBotHandler({ db, bot, app, config, log = console }) {
   async function handleUpdate(update) {
     try {
       if (update.pre_checkout_query) return await onPreCheckout(update.pre_checkout_query);
+      if (update.callback_query) return await onButton(update.callback_query);
       const msg = update.message;
       if (!msg || !msg.from) return;
       const isNew = !app.getUser(msg.from.id);
@@ -46,6 +47,26 @@ export function createBotHandler({ db, bot, app, config, log = console }) {
       return await onMessage(msg);
     } catch (e) {
       log.error?.('[bot] update failed', e);
+    }
+  }
+
+  // Кнопки прямо в чате (без открытия приложения): сейчас только под сообщением «Срок по запросу вышел».
+  // Ответ меняет это же сообщение на месте и показывает короткую всплывашку
+  async function onButton(cq) {
+    const data = String(cq.data || '');
+    let res = {};
+    if (data.startsWith('dl:')) res = await app.onDeadlineButton(cq.from, data);
+    await bot.safe('answerCallbackQuery', { callback_query_id: cq.id, ...(res.toast ? { text: res.toast } : {}) });
+    if (res.view && cq.message) {
+      const rows = res.view.rows.map((r) => (r || []).filter(Boolean)).filter((r) => r.length);
+      await bot.safe('editMessageText', {
+        chat_id: cq.message.chat.id,
+        message_id: cq.message.message_id,
+        text: res.view.text,
+        parse_mode: 'HTML',
+        link_preview_options: { is_disabled: true },
+        reply_markup: { inline_keyboard: rows },
+      });
     }
   }
 
@@ -370,7 +391,7 @@ export function createBotHandler({ db, bot, app, config, log = console }) {
     let offset = 0;
     while (!signal?.aborted) {
       try {
-        const updates = await bot.call('getUpdates', { offset, timeout: 30, allowed_updates: ['message', 'pre_checkout_query'] });
+        const updates = await bot.call('getUpdates', { offset, timeout: 30, allowed_updates: ['message', 'pre_checkout_query', 'callback_query'] });
         for (const u of updates || []) {
           offset = u.update_id + 1;
           await handleUpdate(u);

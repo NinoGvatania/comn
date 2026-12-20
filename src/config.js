@@ -33,7 +33,7 @@ export const config = {
     bumpHours: int(process.env.BUMP_HOURS, 24),
     bumpPresets: (process.env.BUMP_PRESETS || '50,100,250,500,1000').split(',').map((s) => Number.parseInt(s, 10)).filter((n) => n > 0),
   },
-  reviewAskAfterHours: int(process.env.REVIEW_ASK_AFTER_HOURS, 48),
+  reviewAskAfterHours: int(process.env.REVIEW_ASK_AFTER_HOURS, 72),
   // Юзернейм бота без @. При запуске бот всё равно спрашивает его у Telegram (getMe) и берёт оттуда,
   // это значение нужно, только если getMe недоступен. botAliases: все активные юзернеймы бота.
   botUsername: (process.env.BOT_USERNAME || '').trim().replace(/^@/, ''),
