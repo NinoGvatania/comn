@@ -19,7 +19,7 @@ const ago = (ts) => {
 };
 const starsLine = (n) => '★'.repeat(n) + '☆'.repeat(5 - n);
 const COLORS = ['#ffd84d', '#a9cde4', '#f7b9b2', '#d4f05a', '#ff9a1a', '#c9c8ff'];
-const CATEGORY = { work: 'Заказать работу', exam: 'Помощь с экзаменами', study: 'Учёба и репетиторство' };
+const CATEGORY = { study: 'Учёба и репетиторство', exam: 'Помощь с экзаменом', work: 'Задания и поручения' };
 
 const person = (p, { big = false, link = true } = {}) => {
   if (!p) return '—';
@@ -644,7 +644,7 @@ async function userCard(main, id) {
         ${e ? `<div class="actions" style="margin-bottom:8px"><b>Анкета исполнителя</b>${e.is_hidden ? '<span class="badge">скрыта</span>' : '<span class="badge green">в каталоге</span>'}${e.bumped_until > Date.now() / 1000 ? `<span class="badge orange">в топе, ${num(e.bump_stars)} ⭐</span>` : ''}</div>
           <div class="kv"><div class="k">${(e.universities || []).length > 1 ? 'Вузы' : 'Вуз'}</div><div class="v">${h(e.university)}</div>
           <div class="k">Предметы</div><div class="v">${h(e.subjects.join(', ') || '—')}</div>
-          <div class="k">Типы работ</div><div class="v">${h(e.work_types.join(', ') || '—')}</div>
+          <div class="k">С чем помогает</div><div class="v">${h(e.work_types.join(', ') || '—')}</div>
           <div class="k">Цена от</div><div class="v">${e.price_from ? num(e.price_from) + ' ₽' : '—'}</div></div>
           ${e.about ? `<div class="quote">${h(e.about)}</div>` : ''}` : '<div class="hint">Анкеты исполнителя нет</div>'}
       </div>
@@ -682,9 +682,9 @@ async function requestCard(main, id) {
     <div class="grid two">
       <div class="card kv">
         <div class="k">Заказчик</div><div class="v">${person(r.customer)}</div>
-        <div class="k">Категория</div><div class="v">${h(CATEGORY[r.category] || r.category)}</div>
+        <div class="k">Раздел</div><div class="v">${h(CATEGORY[r.category] || r.category)}</div>
         <div class="k">Предмет</div><div class="v">${h(r.subject || '—')}</div>
-        <div class="k">Тип работы</div><div class="v">${h(r.work_type || '—')}</div>
+        <div class="k">Вид работы</div><div class="v">${h(r.work_type || '—')}</div>
         <div class="k">Вуз</div><div class="v">${h(r.university || '—')}</div>
         <div class="k">Срок</div><div class="v">${h(r.deadline || '—')}</div>
         <div class="k">Бюджет</div><div class="v">${r.budget ? num(r.budget) + ' ₽' : '—'}</div>

@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { mskDate, addDays, fmtDate, parseDeadlineText } from './deadline.js';
+import { kindName, kindCategory } from './catalog.js';
 
 export function openDb(file) {
   if (file !== ':memory:') fs.mkdirSync(path.dirname(path.resolve(file)), { recursive: true });
@@ -299,5 +300,40 @@ export function openDb(file) {
   db.exec('CREATE INDEX IF NOT EXISTS users_start_param ON users(start_param)');
   db.exec('CREATE INDEX IF NOT EXISTS payments_affiliate ON payments(affiliate_user_id)');
   db.exec('CREATE INDEX IF NOT EXISTS affiliate_codes_owner ON affiliate_codes(owner_id)');
+  moveKinds(db);
   return db;
+}
+
+// Виды работ разложены по разделам, часть названий поменялась (catalog.js). Один раз переносим старые анкеты и запросы.
+// Раздел запроса ставим по его виду работы: «Подготовка к экзамену» уходит в «Учёбу и репетиторство», «Контрольная»
+// в «Помощь с экзаменом». Запрос без вида работы или со своим вариантом остаётся в своём разделе, слова человека не трогаем.
+// Что было до переноса, лежит в meta (kinds_before): по этой записи видно, что перенос уже был, и по ней же всё можно вернуть
+function moveKinds(db) {
+  if (db.prepare("SELECT 1 FROM meta WHERE key = 'kinds_before'").get()) return;
+  const before = { requests: [], profiles: [] };
+  const setRequest = db.prepare('UPDATE requests SET category = ?, work_type = ? WHERE id = ?');
+  const setProfile = db.prepare('UPDATE executor_profiles SET work_types = ? WHERE user_id = ?');
+  db.exec('BEGIN');
+  try {
+    for (const r of db.prepare("SELECT id, category, work_type FROM requests WHERE work_type != ''").all()) {
+      const kind = kindName(r.work_type, r.category);
+      const category = kindCategory(kind) || r.category;
+      if (kind === r.work_type && category === r.category) continue;
+      before.requests.push([r.id, r.category, r.work_type]);
+      setRequest.run(category, kind, r.id);
+    }
+    for (const p of db.prepare('SELECT user_id, work_types FROM executor_profiles WHERE json_valid(work_types)').all()) {
+      const list = JSON.parse(p.work_types);
+      if (!Array.isArray(list)) continue;
+      const kinds = JSON.stringify([...new Set(list.map((k) => kindName(k)))]);
+      if (kinds === p.work_types) continue;
+      before.profiles.push([p.user_id, p.work_types]);
+      setProfile.run(kinds, p.user_id);
+    }
+    db.prepare("INSERT INTO meta (key, value) VALUES ('kinds_before', ?)").run(JSON.stringify(before));
+    db.exec('COMMIT');
+  } catch (e) {
+    db.exec('ROLLBACK');
+    throw e;
+  }
 }

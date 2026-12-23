@@ -3,7 +3,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { validateInitData, escapeHtml, displayName, mention, linkName, chatUrl } from './telegram.js';
-import { CATEGORIES, UNIVERSITIES, UNIVERSITY_GROUPS, SUBJECTS, SUBJECT_GROUPS, WORK_TYPES } from './catalog.js';
+import { CATEGORIES, UNIVERSITIES, UNIVERSITY_GROUPS, SUBJECTS, SUBJECT_GROUPS, WORK_TYPES, kindName, kindCategory } from './catalog.js';
 import { POINTS, LEGEND, DIAMOND, LEGEND_TOP, LEAGUES, seasonAt, prevSeason, rankByPoints, leagueInfo, CUSTOMER_LEVELS, customerLevel } from './leagues.js';
 import { AFF_PREFIX, isAffiliateParam, findAffiliateLinks, affiliateTerms, toNano, fromNano, fmtNum, plural, SHARE_TEXT } from './affiliate.js';
 import { rulesList } from './rules.js';
@@ -402,6 +402,17 @@ export function createApp({ db, bot, config, log = console }) {
   };
   // Условие «в анкете есть этот вуз» для SQL
   const HAS_UNI = 'EXISTS (SELECT 1 FROM json_each(p.universities) WHERE value = ?)';
+  const marks = (list) => list.map(() => '?').join(', ');
+
+  // Фильтр «Что нужно» в ленте и каталоге: виды работ через «|», «Другое» с пометкой раздела («Зачёт|Другое (экзамены)»).
+  // work_type: один вид работы, его присылают страницы, открытые до обновления
+  const kindsOf = (query) => [...new Set(String(query.kinds || query.work_type || '').split('|').map((k) => kindName(k)).filter(Boolean))].slice(0, 60);
+  const WORK_OTHER = CATEGORIES.find((c) => c.id === 'work').other;
+  // Вид работы в сообщении бота. «Другое» само ничего не говорит, поэтому вместо него раздел, как и в карточке запроса
+  const kindTitle = ({ category, workType }) => {
+    const c = CATEGORIES.find((x) => x.id === category);
+    return workType && workType !== c.other ? workType : c.title;
+  };
 
   const executorRow = (p, t = now()) => p && {
     university: p.university,
@@ -714,7 +725,8 @@ export function createApp({ db, bot, config, log = console }) {
     const university = universities[0];
     const subjects = strList(body.subjects, 15, 'Предметы');
     if (!subjects.length) throw bad('Выбери хотя бы один предмет');
-    const workTypes = strList(body.work_types, 15, 'Типы работ');
+    // Страница, открытая до обновления, присылает прежние названия видов работ: записываем нынешние
+    const workTypes = [...new Set(strList(body.work_types, 40, 'С чем помогаю').map((k) => kindName(k)))];
     const about = str(body.about, 1500, 'О себе');
     const priceFrom = optInt(body.price_from, 'Цена от');
     const notifyNew = body.notify_new === false ? 0 : 1;
@@ -776,7 +788,13 @@ export function createApp({ db, bot, config, log = console }) {
     const args = [];
     if (query.university) (where.push(HAS_UNI), args.push(query.university));
     if (query.subject) (where.push('EXISTS (SELECT 1 FROM json_each(p.subjects) WHERE value = ?)'), args.push(query.subject));
-    if (query.work_type) (where.push('EXISTS (SELECT 1 FROM json_each(p.work_types) WHERE value = ?)'), args.push(query.work_type));
+    const kinds = kindsOf(query);
+    if (kinds.length) {
+      // Свои варианты, вписанные до появления разделов, стоят в «Заданиях и поручениях», поэтому их находит «Другое» этого раздела
+      const own = kinds.includes(WORK_OTHER);
+      where.push(`EXISTS (SELECT 1 FROM json_each(p.work_types) WHERE value IN (${marks(kinds)})${own ? ` OR value NOT IN (${marks(WORK_TYPES)})` : ''})`);
+      args.push(...kinds, ...(own ? WORK_TYPES : []));
+    }
     if (query.q) {
       const like = `%${String(query.q).toLowerCase().slice(0, 60)}%`;
       where.push("(lower(u.first_name || ' ' || u.last_name) LIKE ? OR lower(p.about) LIKE ? OR lower(p.subjects) LIKE ?)");
@@ -949,15 +967,27 @@ export function createApp({ db, bot, config, log = console }) {
     // Своих запросов в ленте нет совсем: они во вкладке «Отклики», в «Мне откликнулись» (scope=inbox)
     const where = ["rq.status = 'open'", 'u.is_banned = 0', 'rq.customer_id != ?'];
     const args = [user.id];
-    for (const k of ['category', 'work_type']) {
-      if (query[k]) (where.push(`rq.${k} = ?`), args.push(String(query[k])));
+    // «Другое» раздела: ещё и запросы этого раздела без вида работы или со своим вариантом, вписанным раньше
+    const kinds = kindsOf(query);
+    if (kinds.length) {
+      const parts = [`rq.work_type IN (${marks(kinds)})`];
+      args.push(...kinds);
+      for (const c of CATEGORIES.filter((x) => kinds.includes(x.other))) {
+        parts.push(`(rq.category = ? AND rq.work_type NOT IN (${marks(WORK_TYPES)}))`);
+        args.push(c.id, ...WORK_TYPES);
+      }
+      where.push(`(${parts.join(' OR ')})`);
+    } else if (query.category) {
+      // Раздел отдельно присылают страницы, открытые до обновления. С видом работы он не нужен: вид стоит в одном разделе
+      where.push('rq.category = ?');
+      args.push(String(query.category));
     }
     // Вузов и предметов может быть несколько: «НИУ ВШЭ|МФТИ».
     // Запрос без вуза адресован всем, поэтому он виден при любом фильтре по вузу, в том числе «Мои вузы»
     for (const k of ['university', 'subject']) {
       const list = [...new Set(String(query[k] || '').split('|').map((x) => x.trim()).filter(Boolean))].slice(0, 30);
       if (!list.length) continue;
-      const inList = `rq.${k} IN (${list.map(() => '?').join(', ')})`;
+      const inList = `rq.${k} IN (${marks(list)})`;
       where.push(k === 'university' ? `(${inList} OR rq.university = '')` : inList);
       args.push(...list);
     }
@@ -1023,14 +1053,16 @@ export function createApp({ db, bot, config, log = console }) {
   }));
 
   const requestFields = (body) => {
-    const category = str(body.category, 20, 'Категория', { required: true });
-    if (!CATEGORIES.some((c) => c.id === category)) throw bad('Неизвестная категория');
+    const category = str(body.category, 20, 'Раздел', { required: true });
+    if (!CATEGORIES.some((c) => c.id === category)) throw bad('Неизвестный раздел');
+    const workType = kindName(str(body.work_type, 60, 'Вид работы'), category);
     return {
-      category,
+      // Вид работы живёт в одном разделе. Страница, открытая до обновления, может прислать его с другим
+      category: kindCategory(workType) || category,
       title: str(body.title, 120, 'Что нужно', { required: true }),
       description: str(body.description, 3000, 'Подробности'),
       subject: str(body.subject, 60, 'Предмет', { required: true }),
-      workType: str(body.work_type, 60, 'Тип работы'),
+      workType,
       university: str(body.university, 120, 'Вуз'),
       budget: optInt(body.budget, 'Бюджет'),
     };
@@ -1067,7 +1099,7 @@ export function createApp({ db, bot, config, log = console }) {
          AND (? = '' OR ${HAS_UNI})
        ORDER BY (CASE WHEN p.bumped_until > CAST(strftime('%s','now') AS INTEGER) THEN p.bump_stars ELSE 0 END) DESC, p.bumped_until DESC LIMIT 50`).all(user.id, subject, university, university);
     const terms = [budget ? `Бюджет: до ${money(budget)} ₽` : 'Цена договорная', `срок: до ${escapeHtml(deadline)}`].filter(Boolean).join(' · ');
-    const text = `🆕 <b>Новый запрос по твоему предмету</b>\n\n<b>${escapeHtml(title)}</b>\n${[subject, workType, university].filter(Boolean).map(escapeHtml).join(' · ')}\n${terms}${quote(description, 220)}`;
+    const text = `🆕 <b>Новый запрос по твоему предмету</b>\n\n<b>${escapeHtml(title)}</b>\n${[subject, kindTitle({ category, workType }), university].filter(Boolean).map(escapeHtml).join(' · ')}\n${terms}${quote(description, 220)}`;
     for (const tgt of targets) notify(tgt.user_id, text, [appButton('Посмотреть и откликнуться', `request/${id}`)]);
     return { id: Number(id) };
   });
