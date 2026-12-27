@@ -1932,6 +1932,128 @@ test('миграция: старые анкеты получают список 
   for (const f of [file, file + '-wal', file + '-shm']) fs.rmSync(f, { force: true });
 });
 
+test('виды работ: каждый в одном разделе, прежние названия становятся нынешними', async () => {
+  const { CATEGORIES, WORK_TYPES, kindName, kindCategory } = await import('../src/catalog.js');
+  assert.deepEqual(CATEGORIES.map((c) => c.title), ['Учёба и репетиторство', 'Помощь с экзаменом', 'Задания и поручения']);
+  assert.equal(new Set(WORK_TYPES).size, WORK_TYPES.length, 'вид работы не повторяется в другом разделе');
+  assert.ok(WORK_TYPES.every((k) => !k.includes('|')), 'через «|» виды работ стоят в фильтре');
+  for (const c of CATEGORIES) {
+    for (const k of [...c.types, c.other]) assert.deepEqual([kindCategory(k), kindName(k)], [c.id, k]);
+    assert.equal(kindName('Другое', c.id), c.other);
+  }
+  const was = ['Решение задач', 'Контрольная', 'Лабораторная', 'Курсовая', 'Реферат или эссе', 'Диплом / ВКР', 'Чертёж', 'Код / программа', 'Презентация',
+    'Разбор темы', 'Подготовка к экзамену', 'Репетиторство', 'Проверка работы'];
+  assert.deepEqual(was.map((k) => `${kindCategory(kindName(k))}: ${kindName(k)}`), [
+    'work: Решение задач', 'exam: Контрольная / тест', 'work: Лабораторная', 'work: Курсовая', 'work: Реферат / эссе', 'work: Диплом / ВКР', 'work: Чертёж',
+    'work: Код / программа', 'work: Презентация', 'study: Объяснить тему', 'study: Подготовка к экзамену', 'study: Репетитор', 'study: Проверить работу',
+  ]);
+  assert.deepEqual([' эссе', 'отчет по практике', 'Набор текста', ''].map((k) => kindName(k)), ['Реферат / эссе', 'Отчёт по практике', 'Набор текста', '']);
+});
+
+test('виды работ: запрос стоит в разделе своего вида, «Другое» находит всё, чего нет в списке', async () => {
+  const { server, port, sent } = await setup();
+  try {
+    const cust = client(port, { id: 1, first_name: 'Маша', username: 'masha' });
+    const exec = client(port, { id: 2, first_name: 'Петя', username: 'petya' });
+    await exec('PUT', '/api/executor', { university: 'НИУ ВШЭ', subjects: ['Физика'] });
+    const mk = async (category, work_type, title) => {
+      const { id } = (await cust('POST', '/api/requests', { category, work_type, title, subject: 'Физика' })).data;
+      const r = (await cust('GET', `/api/requests/${id}`)).data.request;
+      return [r.category, r.work_type];
+    };
+    assert.deepEqual(await mk('exam', 'Пересдача', 'пересдача'), ['exam', 'Пересдача']);
+    assert.deepEqual(await mk('exam', 'Другое (экзамены)', 'допуск'), ['exam', 'Другое (экзамены)']);
+    assert.deepEqual(await mk('study', 'Другое (учёба)', 'конспект'), ['study', 'Другое (учёба)']);
+    // Страница, открытая до обновления: прежние названия, запрос без вида работы, свой вариант
+    assert.deepEqual(await mk('work', 'Контрольная', 'контрольная'), ['exam', 'Контрольная / тест']);
+    assert.deepEqual(await mk('exam', '', 'без вида'), ['exam', '']);
+    assert.deepEqual(await mk('work', 'Набор текста', 'набор'), ['work', 'Набор текста']);
+
+    const feed = async (params) => (await exec('GET', '/api/requests?' + new URLSearchParams({ scope: 'feed', ...params }))).data.items.map((r) => r.title).sort();
+    assert.equal((await feed({})).length, 6);
+    assert.deepEqual(await feed({ kinds: 'Пересдача' }), ['пересдача']);
+    assert.deepEqual(await feed({ kinds: 'Другое (экзамены)' }), ['без вида', 'допуск']);
+    assert.deepEqual(await feed({ kinds: 'Другое (учёба)' }), ['конспект']);
+    assert.deepEqual(await feed({ kinds: 'Пересдача|Другое (задания)' }), ['набор', 'пересдача']);
+    assert.deepEqual(await feed({ kinds: 'Экзамен' }), []);
+    assert.deepEqual(await feed({ work_type: 'Контрольная' }), ['контрольная'], 'фильтр со страницы, открытой до обновления');
+    assert.deepEqual(await feed({ category: 'exam' }), ['без вида', 'допуск', 'контрольная', 'пересдача']);
+    assert.deepEqual(await feed({ category: 'work', work_type: 'Контрольная' }), ['контрольная'], 'прежний раздел не мешает найти вид работы');
+
+    // Бот пишет исполнителю вид работы, а вместо «Другого» и пустого вида название раздела
+    const push = (title) => textOf(sent.find((m) => m.body?.chat_id === 2 && textOf(m).includes(`<b>${title}</b>`)));
+    assert.match(push('пересдача'), /Физика · Пересдача/);
+    assert.match(push('допуск'), /Физика · Помощь с экзаменом/);
+    assert.match(push('без вида'), /Физика · Помощь с экзаменом/);
+    assert.match(push('набор'), /Физика · Набор текста/);
+  } finally {
+    server.close();
+  }
+});
+
+test('виды работ: анкета хранит все отметки, каталог фильтрует по нескольким', async () => {
+  const { server, port } = await setup();
+  try {
+    const { WORK_TYPES } = await import('../src/catalog.js');
+    const save = async (id, work_types) => (await client(port, { id, first_name: 'Имя' + id, username: 'user' + id })('PUT', '/api/executor', { university: 'МГУ', subjects: ['Физика'], work_types })).data.executor.work_types;
+    assert.deepEqual(await save(1, WORK_TYPES), WORK_TYPES, 'можно отметить все виды сразу');
+    assert.deepEqual(await save(2, ['Разбор темы', 'Объяснить тему', 'Реферат или эссе', 'Набор текста']), ['Объяснить тему', 'Реферат / эссе', 'Набор текста']);
+    assert.deepEqual(await save(3, ['Зачёт', 'Другое (экзамены)']), ['Зачёт', 'Другое (экзамены)']);
+    assert.deepEqual(await save(4, []), []);
+    const find = async (params) => (await client(port, { id: 9, first_name: 'Гость' })('GET', '/api/executors?' + new URLSearchParams(params))).data.items.map((x) => x.user.id).sort();
+    assert.deepEqual(await find({}), [1, 2, 3, 4]);
+    assert.deepEqual(await find({ kinds: 'Зачёт' }), [1, 3]);
+    assert.deepEqual(await find({ kinds: 'Зачёт|Объяснить тему' }), [1, 2, 3]);
+    assert.deepEqual(await find({ kinds: 'Другое (экзамены)' }), [1, 3]);
+    assert.deepEqual(await find({ kinds: 'Другое (задания)' }), [1, 2], 'свой вариант из старой анкеты тоже «Другое»');
+    assert.deepEqual(await find({ work_type: 'Разбор темы' }), [1, 2], 'фильтр со страницы, открытой до обновления');
+  } finally {
+    server.close();
+  }
+});
+
+test('миграция: старые анкеты и запросы один раз переезжают в новые разделы, слова людей не меняются', async () => {
+  const os = await import('node:os');
+  const path = await import('node:path');
+  const fs = await import('node:fs');
+  const file = path.join(os.tmpdir(), `comn-kinds-${process.pid}-${Date.now()}.db`);
+  let db = openDb(file);
+  // База до обновления: переноса ещё не было, названия прежние
+  db.exec(`DELETE FROM meta WHERE key = 'kinds_before';
+    INSERT INTO users (id, created_at, last_seen_at) VALUES (1, 0, 0), (2, 0, 0), (3, 0, 0), (4, 0, 0);`);
+  const profile = db.prepare("INSERT INTO executor_profiles (user_id, university, work_types, created_at, updated_at) VALUES (?, 'МГУ', ?, 5, 5)");
+  profile.run(1, JSON.stringify(['Подготовка к экзамену', 'Контрольная', 'Разбор темы', 'эссе', 'Реферат или эссе', 'Набор текста']));
+  profile.run(2, JSON.stringify(['Курсовая', 'Решение задач']));
+  profile.run(3, '[]');
+  profile.run(4, 'null');
+  const request = db.prepare("INSERT INTO requests (customer_id, category, work_type, title, created_at) VALUES (1, ?, ?, 'x', 5)");
+  for (const r of [['exam', 'Подготовка к экзамену'], ['work', 'Контрольная'], ['work', 'Проверка работы'], ['exam', 'Решение задач'], ['work', 'Курсовая'], ['exam', ''], ['study', 'Набор текста'], ['study', 'другое']]) request.run(...r);
+  db.close();
+
+  const rows = () => [
+    db.prepare('SELECT category, work_type FROM requests ORDER BY id').all().map((r) => `${r.category}: ${r.work_type}`),
+    db.prepare('SELECT work_types FROM executor_profiles ORDER BY user_id').all().map((p) => JSON.parse(p.work_types)),
+  ];
+  db = openDb(file);
+  assert.deepEqual(rows(), [
+    ['study: Подготовка к экзамену', 'exam: Контрольная / тест', 'study: Проверить работу', 'work: Решение задач', 'work: Курсовая', 'exam: ', 'study: Набор текста', 'study: Другое (учёба)'],
+    [['Подготовка к экзамену', 'Контрольная / тест', 'Объяснить тему', 'Реферат / эссе', 'Набор текста'], ['Курсовая', 'Решение задач'], [], null],
+  ]);
+  assert.equal(db.prepare('SELECT COUNT(*) AS c FROM requests WHERE updated_at IS NOT NULL').get().c, 0, 'запрос не помечается изменённым');
+  assert.equal(db.prepare('SELECT SUM(updated_at) AS s FROM executor_profiles').get().s, 20, 'место анкеты в каталоге прежнее');
+  // Что было, осталось в базе: по этой записи всё можно вернуть
+  const before = JSON.parse(db.prepare("SELECT value FROM meta WHERE key = 'kinds_before'").get().value);
+  assert.deepEqual(before.requests.map((r) => r.slice(1)), [['exam', 'Подготовка к экзамену'], ['work', 'Контрольная'], ['work', 'Проверка работы'], ['exam', 'Решение задач'], ['study', 'другое']]);
+  assert.deepEqual(before.profiles.map((p) => p[0]), [1]);
+  // Второй запуск ничего не трогает
+  db.prepare("UPDATE requests SET work_type = 'Контрольная' WHERE id = 5").run();
+  db.close();
+  db = openDb(file);
+  assert.equal(rows()[0][4], 'work: Контрольная');
+  db.close();
+  for (const f of [file, file + '-wal', file + '-shm']) fs.rmSync(f, { force: true });
+});
+
 test('отметки интерфейса на аккаунте: онбординг один раз, перенос со старого устройства, только известные ключи', async () => {
   const { server, port, db } = await setup();
   try {

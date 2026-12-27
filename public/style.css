@@ -216,11 +216,14 @@ textarea { resize: none; min-height: 110px; display: block; }
 .switch input:checked { background: var(--accent); }
 .switch input:checked::after { left: 23px; }
 
+/* разделы в новом запросе: карточка раскрывается на месте, внутри виды работ раздела */
 .cat-grid { display: grid; gap: 8px; }
-.cat { text-align: left; border-radius: 18px; padding: 14px 16px; display: block; width: 100%; transition: transform .15s, border-color .15s; }
-.cat:active { transform: scale(.985); }
+.cat { border-radius: 18px; transition: border-color .15s; }
 .cat.on { border-color: var(--text); box-shadow: inset 0 0 0 1px var(--text); }
-.cat b { display: block; font-weight: 600; margin-bottom: 2px; }
+.cat.need { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+.cat-head { display: block; width: 100%; border: 0; border-radius: 18px; background: none; padding: 14px 16px; text-align: left; }
+.cat-head b { display: block; font-weight: 600; margin-bottom: 2px; }
+.cat .chips { padding: 0 16px 15px; }
 
 .menu { border-radius: var(--radius); overflow: hidden; }
 .menu button, .menu a { display: flex; width: 100%; align-items: center; justify-content: space-between; gap: 10px; border: 0; background: transparent; padding: 15px 16px; text-align: left; color: var(--text); font-weight: 500; }
@@ -324,9 +327,10 @@ html:not(.typing) #app:has(> .fabs) ~ .toast { bottom: calc(164px + var(--safe-b
 .req-cust .nm { flex: 1; min-width: 0; font-size: 13.5px; color: var(--hint); }
 .req-cust > .badge, .req-cust > .lg-tag { flex: none; }
 .req-top { font-size: 12.5px; color: var(--hint); gap: 10px; }
+.req-top b { font-weight: 600; color: var(--text-2); }
 .req-top .badge { padding: 4px 7px; font-size: 11px; }
 .req-card .title { margin: 6px 0 4px; }
-/* факты запроса: вуз, срок, вид помощи. Иконка и подпись не разрываются, на новую строку уходят вместе */
+/* факты запроса: вуз и срок. Иконка и подпись не разрываются, на новую строку уходят вместе */
 .req-facts { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 13.5px; color: var(--text-2); }
 .req-facts > span { display: inline-flex; align-items: center; gap: 5px; min-width: 0; max-width: 100%; }
 .req-facts > span > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -902,3 +906,21 @@ html.dark .cl-verified { --lg-tint: #2f3a12; --lg-ink: #d8f27a; }
 .fact .late-note { display: block; margin-top: 3px; font: 500 12.5px/1.2 var(--body); color: var(--late); }
 .field.need .picker { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
 .field .req-star { color: var(--accent); font-weight: 700; }
+
+/* Виды работ по разделам: окно в анкете и в фильтрах. Оно чуть выше обычной шторки, а плашки чуть уже:
+   так на обычном телефоне все три раздела видны сразу, без прокрутки */
+.sheet.kinds { max-height: min(92vh, calc(100vh - var(--safe-top) - 24px)); }
+.sheet.kinds > [data-list] { margin-top: -8px; padding-bottom: 4px; }
+.card.kind { padding: 12px 14px 13px; }
+.card.kind + .card.kind { margin-top: 8px; }
+.kind-head { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 8px; margin-bottom: 10px; }
+.kind-head b { font-weight: 600; font-size: 15.5px; line-height: 1.3; }
+.kind-head span { font-size: 13px; line-height: 1.3; color: var(--hint); }
+/* плашки лежат на белой карточке: невыбранная серая, выбранная тёмная. «Все» не вид работы, поэтому с обводкой */
+.kind .chip, .cat .chip { padding-left: 12px; padding-right: 12px; }
+.sheet .kind .chip:not(.on), .cat .chip:not(.on) { background: var(--surface-2); color: var(--text); box-shadow: none; }
+.sheet .kind .chip.all:not(.on) { background: transparent; color: var(--text-2); box-shadow: inset 0 0 0 1px var(--line-strong); }
+/* строка анкеты «С чем помогаю»: отмеченное по разделам */
+.kind-rows { display: grid; gap: 5px; min-width: 0; font-size: 14.5px; line-height: 1.35; }
+.kind-rows > span { display: grid; grid-template-columns: 74px minmax(0, 1fr); column-gap: 9px; }
+.kind-rows i { font-style: normal; color: var(--hint); }
