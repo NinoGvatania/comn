@@ -84,7 +84,6 @@ const ICON = {
   arrow: '<svg viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></svg>',
   check: '<svg viewBox="0 0 24 24"><path d="m5.5 12.5 4.2 4.2 8.8-9.2"/></svg>',
   cap: '<svg viewBox="0 0 24 24"><path d="M2.5 9.5 12 5l9.5 4.5L12 14z"/><path d="M6.5 11.6v4.2c3.3 2.3 7.7 2.3 11 0v-4.2"/><path d="M21.5 9.5v5"/></svg>',
-  tag: '<svg viewBox="0 0 24 24"><path d="M3.5 12.4V5.5a2 2 0 0 1 2-2h6.9a2 2 0 0 1 1.4.6l6.1 6.1a2 2 0 0 1 0 2.8l-6.9 6.9a2 2 0 0 1-2.8 0l-6.1-6.1a2 2 0 0 1-.6-1.4Z"/><path d="M8.2 8.2h.01"/></svg>',
   book: '<svg viewBox="0 0 24 24"><path d="M4 5.5c3-1 5.5-.6 8 1.2 2.5-1.8 5-2.2 8-1.2V19c-3-1-5.5-.6-8 1.2-2.5-1.8-5-2.2-8-1.2z"/><path d="M12 6.7v13.5"/></svg>',
   // лист запроса, как на вкладке «Запросы», и карточка-анкета
   doc: '<svg viewBox="0 0 24 24"><path d="M5 4h14a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1Zm3 5h8M8 12h8M8 15h5"/></svg>',
@@ -385,15 +384,18 @@ async function loadMe(fresh = false) {
 // ---------- роутинг ----------
 const routes = [
   [/^welcome$/, renderWelcome],
-  // Без адреса (кнопка «Открыть Comn Course» в боте, кнопка меню) открывается первая вкладка: «Исполнители»
-  [/^(executors)?$/, renderExecutors],
+  // Без адреса (кнопка «Открыть Comn Course» в боте, кнопка меню) открывается первая вкладка: «Главная»
+  [/^(home)?$/, renderHome],
   [/^requests$/, renderRequests],
   [/^my$/, renderMy],
   [/^profile$/, renderProfile],
-  // Своё на вкладках: «Моя анкета» с кнопки на «Исполнителях», «Мои запросы» с кнопки на «Запросах»
+  // Каталог исполнителей: «Смотреть всех» на «Главной»
+  [/^executors$/, renderExecutors],
+  // Своё: «Моя анкета» с «Главной» и из каталога, «Мои запросы» с кнопки на «Запросах»
   [/^executor$/, renderMyExecutor],
   [/^my-requests$/, renderMyRequests],
-  [/^request\/new$/, renderRequestForm],
+  // …/new/<раздел>: раздел уже выбран на «Главной»
+  [/^request\/new(?:\/(\w+))?$/, ([, section], alive) => renderRequestForm([], alive, section)],
   // …/write/<id>: «Написать» из сообщения бота о новом отклике, сразу открывает чат с исполнителем.
   // …/respond: страница запроса и поверх шторка отклика
   [/^request\/(\d+)(?:\/write\/(\d+)|\/(respond))?$/, renderRequest],
@@ -409,9 +411,11 @@ const routes = [
   [/^earn$/, renderEarn],
   [/^rules$/, renderRules],
 ];
-const TABS = { requests: 'requests', '': 'executors', executors: 'executors', my: 'my', profile: 'profile', privacy: 'profile' };
-// Экраны внутри вкладки: внизу горит их вкладка, а сверху кнопка «Назад»
-const PARENT_TAB = { executor: 'executors', 'executor/edit': 'executors', 'my-requests': 'requests', 'request/new': 'requests' };
+const TABS = { requests: 'requests', '': 'home', home: 'home', my: 'my', profile: 'profile', privacy: 'profile' };
+// Экраны внутри вкладки: внизу горит их вкладка, а сверху кнопка «Назад». Новый запрос с «Главной» открыт с разделом
+// (request/new/<раздел>), с «Запросов» без него
+const PARENT_TAB = { executors: 'home', executor: 'home', 'executor/edit': 'home', 'my-requests': 'requests', 'request/new': 'requests' };
+const parentTab = (hash) => PARENT_TAB[hash] || (hash.startsWith('request/new/') ? 'home' : '');
 const go = (hash) => (location.hash = hash);
 let renderSeq = 0;
 
@@ -421,8 +425,8 @@ async function router() {
   const seq = ++renderSeq;
   const tab = TABS[hash];
   $tabbar.hidden = hash === 'welcome';
-  document.documentElement.dataset.screen = tab || hash.split('/')[0] || 'executors';
-  for (const b of $tabbar.querySelectorAll('button')) b.classList.toggle('on', b.dataset.tab === (tab || PARENT_TAB[hash] || ''));
+  document.documentElement.dataset.screen = tab || hash.split('/')[0];
+  for (const b of $tabbar.querySelectorAll('button')) b.classList.toggle('on', b.dataset.tab === (tab || parentTab(hash)));
   if (tg) {
     if (tab !== undefined || hash === 'welcome') tg.BackButton.hide();
     else tg.BackButton.show();
@@ -449,7 +453,7 @@ async function router() {
       return;
     }
   }
-  go('executors');
+  go('home');
 }
 
 // Плашка лиги и строка «Как работают лиги» открывают шторку с правилами
@@ -568,6 +572,61 @@ function pickFrom({ title, options, selected, multi = false, max = 0, allowCusto
   );
 }
 
+// ---------- виды работ по разделам ----------
+// Одни и те же плашки в анкете («С чем помогаю»), в новом запросе и в фильтрах («Что нужно»). Разделы приходят
+// из каталога (src/catalog.js): types это виды работ, other это «Другое». В базе у «Другого» пометка раздела
+// («Другое (экзамены)»), а под заголовком раздела пишем просто «Другое»
+const kindsOf = (c) => [...c.types, c.other];
+const isOther = (v) => state.me.catalog.categories.some((c) => c.other === v);
+const kindText = (v) => (isOther(v) ? 'Другое' : v);
+// Свои варианты, которые люди вписали до появления разделов. Стоят в «Заданиях и поручениях», новых не вписать
+const ownKinds = (list) => list.filter((v) => !state.me.catalog.categories.some((c) => kindsOf(c).includes(v)));
+// Отмеченное по разделам, в порядке каталога: [{ …раздел, picked: ['Пересдача', …], all: отмечен весь раздел }]
+const byCategory = (list) => state.me.catalog.categories
+  .map((c) => {
+    const picked = kindsOf(c).filter((v) => list.includes(v));
+    return { ...c, all: picked.length === kindsOf(c).length, picked: c.id === 'work' ? [...picked, ...ownKinds(list)] : picked };
+  })
+  .filter((c) => c.picked.length);
+// Фильтр словами: у раздела, выбранного целиком, его название
+const kindWords = (list) => byCategory(list).flatMap((c) => (c.all ? [c.title] : c.picked));
+
+// Все разделы в одном окне, отметить можно сколько угодно. «Все» отмечает раздел целиком. Свой вариант из старой
+// анкеты стоит плашкой с крестиком: его можно только снять.
+// voice: чьими словами подписан раздел, заказчика (ask) или исполнителя (give). noneLabel: кнопка «без фильтра»
+function pickKinds({ title, selected, voice = 'ask', noneLabel = '', onDone }) {
+  const cats = state.me.catalog.categories;
+  const sel = new Set(selected);
+  const full = (c) => kindsOf(c).every((v) => sel.has(v));
+  openSheet(
+    title,
+    `<div data-list></div>
+     <div class="row pick-foot">${noneLabel ? `<button class="btn soft grow" data-none>${esc(noneLabel)}</button>` : ''}<button class="btn grow" data-done>Готово</button></div>`,
+    (sheet) => {
+      sheet.classList.add('pick', 'kinds');
+      const list = sheet.querySelector('[data-list]');
+      const chip = (v) => `<button class="chip${sel.has(v) ? ' on' : ''}" data-v="${esc(v)}">${esc(kindText(v))}</button>`;
+      const own = (v) => `<button class="chip on" data-v="${esc(v)}">${esc(v)} ✕</button>`;
+      const draw = () => {
+        list.innerHTML = cats.map((c) => `<section class="card kind"><div class="kind-head"><b>${esc(c.title)}</b><span>${esc(c[voice])}</span></div>
+          <div class="chips"><button class="chip all${full(c) ? ' on' : ''}" data-all="${c.id}">Все</button>${kindsOf(c).map(chip).join('')}${c.id === 'work' ? ownKinds([...sel]).map(own).join('') : ''}</div></section>`).join('');
+      };
+      draw();
+      list.addEventListener('click', (e) => {
+        const b = e.target.closest('button');
+        if (!b) return;
+        haptic('soft');
+        const cat = cats.find((c) => c.id === b.dataset.all);
+        const on = cat ? !full(cat) : !sel.has(b.dataset.v);
+        for (const v of cat ? kindsOf(cat) : [b.dataset.v]) on ? sel.add(v) : sel.delete(v);
+        draw();
+      });
+      sheet.querySelector('[data-done]').addEventListener('click', () => (closeSheet(), onDone([...sel])));
+      sheet.querySelector('[data-none]')?.addEventListener('click', () => (closeSheet(), onDone([])));
+    },
+  );
+}
+
 // Перед переходом в личку: предупреждение один раз
 // as: в какой роли открыт тот, кому пишут (из анкеты заказчика пишут ему как заказчику)
 async function contact(userId, requestId, as) {
@@ -652,7 +711,7 @@ function privacySheet({ gate = '', before = false, onOpen = null, onDismiss = nu
 // Перед формой анкеты или запроса: откроется ли чат со мной, по свежим данным Telegram. Закрыт: вместо формы шторка
 // с инструкцией, а когда личка откроется, форма откроется сама. Закрыл шторку: возвращаемся, откуда пришли.
 // what: 'Анкету' или 'Запрос', title: заголовок страницы под шторкой
-const leavePage = () => (history.length > 1 ? history.back() : go('executors'));
+const leavePage = () => (history.length > 1 ? history.back() : go('home'));
 async function openChatFirst(what, title, alive) {
   // С юзернеймом чат открывается при любой приватности: форма сразу, без проверки
   if (state.me?.user?.has_username) return true;
@@ -964,7 +1023,7 @@ const skeleton = (n = 3) => Array.from({ length: n }, () => '<div class="card sk
 
 // ---------- экраны ----------
 // Первое открытие: несколько листаемых слайдов «как это работает». Ничего публиковать не заставляем:
-// в конце можно просто посмотреть исполнителей, а запрос или анкету оставить когда захочется
+// в конце можно просто открыть «Главную», а запрос или анкету оставить когда захочется
 const ONB_SLIDES = [
   {
     color: 'var(--c-sky)', icon: 'search', title: 'Смотри, кто уже помогает',
@@ -1027,13 +1086,13 @@ function renderWelcome() {
     if (i === cur) return;
     cur = i;
     $app.querySelectorAll('[data-dot]').forEach((d) => d.classList.toggle('on', Number(d.dataset.dot) === i));
-    next.textContent = i === last ? 'Посмотреть исполнителей' : 'Дальше';
+    next.textContent = i === last ? 'Найти помощь' : 'Дальше';
     form.hidden = i !== last;
     skip.hidden = i === last;
   };
   track.addEventListener('scroll', paint, { passive: true });
   paint();
-  const finish = (to = 'executors') => (setFlag('onboarded'), go(to));
+  const finish = (to = 'home') => (setFlag('onboarded'), go(to));
   next.addEventListener('click', () => (cur === last ? finish() : track.scrollTo({ left: (cur + 1) * track.clientWidth, behavior: 'smooth' })));
   skip.addEventListener('click', () => finish());
   form.addEventListener('click', (e) => (e.stopPropagation(), finish('executor/edit')));
@@ -1042,9 +1101,9 @@ function renderWelcome() {
 
 // Срок раньше сохранялся со словом «сегодня» или «завтра», и назавтра оно уже врало: показываем только дату
 const fmtDeadline = (s) => String(s || '').replace(/^(сегодня|завтра),\s*/i, '');
-// Вид помощи: тип работы, а если его не выбрали, то раздел («Помощь с экзаменами»)
-const reqKind = (r) => r.work_type || catTitle(r.category);
-// Факты под заголовком: вуз, срок, вид помощи. У каждого своя иконка, на новую строку факт уходит целиком
+// Вид работы для карточки. «Другое» само ничего не говорит, поэтому вместо него раздел («Помощь с экзаменом»)
+const reqKind = (r) => (r.work_type && !isOther(r.work_type) ? r.work_type : catTitle(r.category));
+// Факты под заголовком: вуз и срок. У каждого своя иконка, на новую строку факт уходит целиком
 // Срок в карточке: «до 23 декабря», а последние два дня выделены: «сегодня последний день», «до завтра».
 // hot: срочно (выделяем цветом). Старые запросы без даты показывают срок словами, как его записали
 const daysLeft = (r) => (r.deadline_date ? Math.round((fromIso(r.deadline_date) - dayStart(new Date())) / 864e5) : null);
@@ -1064,7 +1123,7 @@ const lateText = (r) => {
 };
 const reqFacts = (r) => {
   const dl = deadlineInfo(r);
-  return [[ICON.uni, r.university || 'Любой вуз'], [ICON.calendar, dl.text, dl.hot], [ICON.tag, r.subject ? reqKind(r) : '']]
+  return [[ICON.uni, r.university || 'Любой вуз'], [ICON.calendar, dl.text, dl.hot]]
     .filter(([, v]) => v)
     .map(([ic, v, hot]) => `<span>${ic}<span${hot ? ' class="hot"' : ''}>${esc(v)}</span></span>`)
     .join('');
@@ -1077,7 +1136,7 @@ const responsesMark = (n, fresh = 0) =>
 // Карточка запроса. В ленте сверху маленькой спокойной строкой заказчик (аватар и имя, без рейтинга: главное
 // в карточке сам запрос), справа в углу его статус, если он Надёжный или Проверенный: запрос от проверенного
 // заказчика, значок в кружке, как лига у исполнителя. Строку заказчика отделяет линия, как цену внизу.
-// Ниже предмет с меткой «Топ» или «Закрыт», задача и факты, внизу цена крупно
+// Ниже вид работы и предмет с меткой «Топ» или «Закрыт», задача и факты, внизу цена крупно
 // и «Откликнуться»: кнопка открывает шторку с формой отклика прямо поверх ленты (responseSheet).
 // В «Моих запросах» (showCustomer: false) заказчика нет, это ты сам: внизу цена и число откликов.
 // when: время справа от предмета (в «Моих запросах» это время последнего отклика)
@@ -1092,7 +1151,7 @@ const requestCard = (r, { showCustomer = true, when = 0 } = {}) => {
   return `
   <div class="card tap req-card${!showCustomer && r.responses_new ? ' is-new' : ''}" data-href="request/${r.id}">
     ${c ? `<div class="req-cust">${avatar(c, 'sm')}<span class="nm ellipsis">${esc(c.name)}</span>${r.is_mine ? '<span class="badge mine">Твой запрос</span>' : clTag(c.level)}</div>` : ''}
-    <div class="row between req-top"><span class="ellipsis">${esc(r.subject || reqKind(r))}</span><span class="row" style="gap:6px;flex:none">${when ? `<span class="nowrap">${ago(when)}</span>` : ''}${r.is_bumped && r.status === 'open' ? `<span class="badge top">${ICON.flame}Топ</span>` : ''}${r.status === 'closed' && showCustomer ? '<span class="badge grey">Закрыт</span>' : ''}${r.status === 'expired' ? '<span class="badge late">Срок вышел</span>' : ''}</span></div>
+    <div class="row between req-top"><span class="ellipsis"><b>${esc(reqKind(r))}</b>${r.subject ? ` · ${esc(r.subject)}` : ''}</span><span class="row" style="gap:6px;flex:none">${when ? `<span class="nowrap">${ago(when)}</span>` : ''}${r.is_bumped && r.status === 'open' ? `<span class="badge top">${ICON.flame}Топ</span>` : ''}${r.status === 'closed' && showCustomer ? '<span class="badge grey">Закрыт</span>' : ''}${r.status === 'expired' ? '<span class="badge late">Срок вышел</span>' : ''}</span></div>
     <div class="title">${esc(r.title)}</div>
     <div class="req-facts">${reqFacts(r)}</div>
     <div class="row between req-bottom">${price}${action}</div>
@@ -1134,15 +1193,28 @@ function bindHrefs(root = $app) {
   );
 }
 
+// «Откликнуться» в карточке запроса: шторка с формой прямо поверх ленты или «Главной». Отправил: вместо кнопки
+// «Отклик отправлен», а экран остаётся на том же месте
+const bindRespond = (root, items) =>
+  root.querySelectorAll('[data-respond-to]').forEach((b) =>
+    b.addEventListener('click', () => {
+      const r = items.find((x) => x.id === Number(b.dataset.respondTo));
+      if (!r) return;
+      haptic('soft');
+      responseSheet(r, { onDone: () => b.isConnected && (b.outerHTML = '<span class="badge ok">Отклик отправлен</span>') });
+    }),
+  );
+
 // Наклейка пустого экрана: плоский цвет, чернильный контур и линейная иконка
 const sticker = (icon, color = 'var(--c-yellow)') => `<div class="em" style="--em:${color}">${ICON[icon] || ''}</div>`;
 // Пустой экран: наклейка, заголовок, пояснение и не больше двух действий
 const emptyState = ({ icon, color, title = '', text = '', actions = [], center = false }) =>
   `<div class="empty${center ? ' center' : ''}">${sticker(icon, color)}${title ? `<b>${title}</b>` : ''}${text ? `<p>${text}</p>` : ''}${actions.length ? `<div class="empty-actions">${actions.join('')}</div>` : ''}</div>`;
-// Платформа только запускается: плашка первой в списке. На «Исполнителях» зовём стать первым автором
+// Платформа только запускается: плашка первой в списке. В каталоге исполнителей зовём стать первым автором
 // (у кого анкета уже есть, этой кнопки нет), в «Запросах» зовём оставить один из первых запросов.
+// Пока каталог пуст, плашка каталога стоит и на «Главной», на месте лиц.
 // Вторая кнопка в обеих сразу открывает «Поделиться» в Telegram: ссылка на бота и короткий текст, без наград.
-// Крестик прячет плашку этой вкладки на устройстве
+// Крестик прячет эту плашку на аккаунте
 const LAUNCH = {
   executors: {
     hide: 'launchHidden',
@@ -1216,34 +1288,33 @@ const unisText = (ex) => { const l = unisOf(ex); return l.length > 2 ? `${l.leng
 // «Мой вуз» в ленте: вузы из анкеты исполнителя. Своего вуза у пользователя нет,
 // поэтому без анкеты быстрого фильтра по вузу нет и лента сразу показывает всё
 const myUnisOf = (me) => unisOf(me.executor);
+// Поле фильтра ленты: { key, title, any: подпись «без фильтра», options или kinds: виды работ по разделам, quick: быстрый фильтр }.
+// Значения лежат в f[key] через «|»
+const quickOn = (x, f) => !!(x.quick && f[x.quick.key]);
+const filterWords = (x, f) => (x.kinds ? kindWords(splitMulti(f[x.key])) : splitMulti(f[x.key]));
+function pickFilter(x, f, done) {
+  const opts = {
+    title: x.title, noneLabel: x.any, selected: quickOn(x, f) ? x.quick.values() : splitMulti(f[x.key]),
+    onDone: (v) => {
+      f[x.key] = v.join('|');
+      if (x.quick) f[x.quick.key] = '';
+      done();
+    },
+  };
+  if (x.kinds) pickKinds(opts);
+  else pickFrom({ ...opts, options: x.options, multi: true, allowCustom: false, allowNone: true });
+}
 function filterSheet({ fields, draft, top = () => '', extra = () => '', onExtra, onApply, onReset }) {
   const d = { ...draft };
-  const quickOn = (x) => !!(x.quick && d[x.quick.key]);
-  const shown = (x) => (quickOn(x) ? x.quick.label : x.multi ? splitMulti(d[x.key]).join(', ') : x.label ? x.label(d[x.key]) : d[x.key]);
+  const shown = (x) => (quickOn(x, d) ? x.quick.label : filterWords(x, d).join(', '));
   const draw = (s) => {
-    s.innerHTML = top(d) + fields.map((x) => `<label class="field"><span>${x.title}</span><button class="picker" data-p="${x.key}"><span class="val ${d[x.key] || quickOn(x) ? '' : 'ph'}">${esc(d[x.key] || quickOn(x) ? shown(x) : x.any)}</span>${CHEV}</button></label>`).join('') +
+    s.innerHTML = top(d) + fields.map((x) => `<label class="field"><span>${x.title}</span><button class="picker" data-p="${x.key}"><span class="val ${shown(x) ? '' : 'ph'}">${esc(shown(x) || x.any)}</span>${CHEV}</button></label>`).join('') +
       extra(d) +
       `<div class="row" style="margin-top:14px"><button class="btn soft grow" data-reset>Сбросить</button><button class="btn grow" data-apply>Применить</button></div>`;
     s.querySelectorAll('[data-p]').forEach((b) =>
       b.addEventListener('click', (e) => {
         e.preventDefault();
-        const x = fields.find((ff) => ff.key === b.dataset.p);
-        if (x.multi) {
-          return pickFrom({
-            title: x.title, options: x.options, multi: true, selected: quickOn(x) ? x.quick.values() : splitMulti(d[x.key]), allowCustom: false, allowNone: true, noneLabel: x.any,
-            onDone: (v) => {
-              d[x.key] = (Array.isArray(v) ? v : v ? [v] : []).join('|');
-              if (x.quick) d[x.quick.key] = '';
-              x.onChange?.(d);
-              reopen();
-            },
-          });
-        }
-        pickFrom({
-          title: x.title, options: x.options.map((o) => (x.label ? x.label(o) : o)),
-          selected: d[x.key] ? (x.label ? x.label(d[x.key]) : d[x.key]) : '', allowCustom: false, allowNone: true, noneLabel: x.any,
-          onDone: (v) => ((d[x.key] = x.unlabel ? x.unlabel(v) : v), x.onChange?.(d), reopen()),
-        });
+        pickFilter(fields.find((ff) => ff.key === b.dataset.p), d, reopen);
       }),
     );
     onExtra?.(s, d, () => draw(s));
@@ -1254,7 +1325,130 @@ function filterSheet({ fields, draft, top = () => '', extra = () => '', onExtra,
   reopen();
 }
 
-// Плавающие кнопки «Исполнителей» и «Запросов» устроены одинаково. Пока своего нет, кнопка создаёт:
+// ---------- «Главная» ----------
+// Первый экран подстраивается под человека, чтобы наверху было то, что ему сейчас нужно. Новичку это «Что нужно?»:
+// нажал на раздел, и открывается новый запрос, где он уже выбран. У кого есть незакрытый запрос, тому сверху он и лица
+// откликнувшихся. Исполнителю сверху новые запросы по его предметам и вузам. Остальное ниже: разделы маленькими
+// плитками, «Кто поможет» и строка про анкету. Все данные приходят одним запросом, /api/home
+
+// Наклейки разделов в сетке 64×64, как эмблемы лиг: лампочка (понять тему), лист с пятёркой (сдать),
+// лист с карандашом (сделать)
+const WANT_ART = {
+  study: `<path d="M32 6c-10.5 0-18 7.7-18 17.3 0 6.3 3.3 10.6 6.5 14.2 2 2.3 3 4.5 3 7.5h17c0-3 1-5.2 3-7.5 3.2-3.6 6.5-7.9 6.5-14.2C50 13.7 42.5 6 32 6Z" fill="#ffd84d" ${INK}/><path d="M22 23c0-5 3.6-8.8 8.5-9.3" stroke="#fff" stroke-width="3.2" stroke-linecap="round" fill="none"/><path d="M27.5 44V31.5l4.5 3.5 4.5-3.5V44" fill="none" stroke="#141413" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/><path d="M23.5 45h17v5.5a3 3 0 0 1-3 3h-11a3 3 0 0 1-3-3Z" fill="#fff" ${INK}/><path d="M24 49.3h16" stroke="#141413" stroke-width="1.8"/><path d="M28.5 53.5h7c0 2.6-1.4 4.2-3.5 4.2s-3.5-1.6-3.5-4.2Z" fill="#141413"/>`,
+  exam: `<g transform="rotate(-6 32 32)"><rect x="13" y="7" width="38" height="50" rx="5" fill="#fff" ${INK}/><path d="M20 47h24M20 51.5h15" stroke="#c9c6ba" stroke-width="2.4" stroke-linecap="round"/><path d="M39.5 14.5H27.2L25.6 27c1.9-1.7 4-2.5 6.3-2.5 4 0 6.7 2.6 6.7 6.3 0 4-3 6.7-7.2 6.7-3.2 0-5.7-1.5-7-4.2" fill="none" stroke="#ff5220" stroke-width="4.6" stroke-linecap="round" stroke-linejoin="round"/></g><circle cx="49" cy="48" r="9.5" fill="#d4f05a" ${INK}/><path d="m44.8 48.2 3 3 5.4-5.8" fill="none" stroke="#141413" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>`,
+  work: `<g transform="rotate(5 30 34)"><rect x="9" y="9" width="37" height="48" rx="5" fill="#fff" ${INK}/><path d="M16.5 19.5h22M16.5 27h22M16.5 34.5h14M16.5 42h9" stroke="#8f8eff" stroke-width="2.8" stroke-linecap="round"/></g><g transform="translate(41 38) rotate(-52)"><path d="M17 -5.5h4.3a3 3 0 0 1 3 3v5a3 3 0 0 1-3 3H17Z" fill="#f7b9b2" ${INK}/><rect x="-13" y="-5.5" width="30" height="11" fill="#ff9a1a" ${INK}/><path d="M-12 2H16" stroke="#d97700" stroke-width="2.2"/><path d="M-13 -5.5-24 0l11 5.5Z" fill="#f3d2b0" ${INK}/><path d="M-20.3 -1.85-24 0l3.7 1.85Z" fill="#141413" ${INK}/></g>`,
+};
+const wantArt = (id) => `<svg class="want-art" viewBox="0 0 64 64" aria-hidden="true">${WANT_ART[id] || ''}</svg>`;
+// Разделы крупными карточками: первое, что видит новичок
+const wantCards = () => `<div class="want-cards">${state.me.catalog.categories.map((c) =>
+  `<button class="want want-${c.id}" data-href="request/new/${c.id}"><span class="grow"><b>${esc(c.title)}</b><span>${esc(c.home)}</span></span>${wantArt(c.id)}</button>`).join('')}</div>`;
+// Они же тремя плитками в ряд, когда сверху уже стоит своё. «с» и «и» переносятся вместе со следующим словом
+// («Помощь / с экзаменом»), кроме длинного: вместе с ними оно в плитку не влезет
+const tileTitle = (t) => esc(t).replace(/ (\S) (\S{1,10})$/, ' $1&nbsp;$2');
+const wantTiles = () => `<div class="want-tiles">${state.me.catalog.categories.map((c) =>
+  `<button class="want want-${c.id}" data-href="request/new/${c.id}">${wantArt(c.id)}<b>${tileTitle(c.title)}</b></button>`).join('')}</div>`;
+
+// Заголовок блока и справа ссылка: «Смотреть всех», «Все 12». Верхний блок экрана h1, остальные h2
+const homeHead = (title, { tag = 'h2', link = '', attrs = '' } = {}) =>
+  `<div class="home-head"><${tag}>${title}</${tag}>${link ? `<button ${attrs}>${link}</button>` : ''}</div>`;
+
+// Строка про анкету: нет её, «Разместить анкету», есть, «Моя анкета» с рейтингом и видна ли она в каталоге
+const homeProfile = () => {
+  const { user, executor: ex, league, ratings } = state.me;
+  return ex
+    ? `<button class="card home-row" data-href="executor">${listAvatar(user, league)}<span class="grow"><b>Моя анкета</b><span class="ln">${ratingLine(ratings.executor, 'пока без отзывов')}${ex.is_hidden ? '<span class="badge grey">Скрыта</span>' : '<span class="badge ok">В каталоге</span>'}</span></span>${CHEV}</button>`
+    : `<button class="card home-row" data-href="executor/edit"><span class="ic">${ICON.cap}</span><span class="grow"><b>Разместить анкету</b><span>Получай запросы по своим предметам</span></span>${CHEV}</button>`;
+};
+
+// Кто поможет: лица из каталога в один ряд, листается вбок, нажатие открывает анкету. Предметов два, если вместе
+// они встают в две строки, иначе один. list: null, пока не загрузились. Каталог пуст: вместо лиц плашка запуска
+// «Ищем первых наставников», она сама зовёт заполнить анкету, и строка «Разместить анкету» под ней не нужна
+const faceSubjects = ([a = '', b]) => (b && (a + b).length <= 32 ? `${a}, ${b}` : a);
+const faceCard = (x) => `<button class="face" data-href="user/${x.user.id}/executor">${listAvatar(x.user, x.league)}<b class="ellipsis">${esc(x.user.name)}</b>${ratingLine(x.rating, 'пока без отзывов')}<span class="subj">${esc(faceSubjects(x.executor.subjects))}</span></button>`;
+const homePeople = (list) =>
+  list && !list.length
+    ? launchCard('executors') || homeProfile()
+    : `${homeHead('Кто поможет', { link: 'Смотреть всех', attrs: 'data-href="executors"' })}
+      <div class="faces">${list ? list.map(faceCard).join('') : '<div class="face skel"><i></i><i></i><i></i></div>'.repeat(3)}</div>
+      ${homeProfile()}`;
+
+// Свой незакрытый запрос. Есть отклики: лица откликнувшихся, сколько откликов и сколько из них новых. Нет: бот напишет.
+// Вышел срок: тот же вопрос, что в сообщении бота и на странице запроса, где на него отвечают
+const homeRequest = (r) => {
+  const late = r.status === 'expired';
+  const n = r.responses_count;
+  const left = late
+    ? '<span class="sub">Как всё сложилось?</span>'
+    : n
+      ? `<span class="row"><span class="heap" aria-hidden="true">${r.responders.map((u) => avatar(u, 'xs')).join('')}</span><span class="heap-text"><b>${responsesWord(n)}</b>${r.responses_new ? `<span class="new-count">${r.responses_new} ${plural(r.responses_new, 'новый', 'новых', 'новых')}</span>` : ''}</span></span>`
+      : '<span class="sub">Бот напишет, когда кто-то откликнется</span>';
+  return `<div class="card tap req-card" data-href="request/${r.id}">
+    <div class="row between req-top"><span class="ellipsis"><b>${esc(reqKind(r))}</b>${r.subject ? ` · ${esc(r.subject)}` : ''}</span>${late ? '<span class="badge late">Срок вышел</span>' : ''}</div>
+    <div class="title">${esc(r.title)}</div>
+    <div class="req-facts">${reqFacts(r)}</div>
+    <div class="row between req-bottom">${left}${late || n ? `<button class="btn small" data-href="request/${r.id}">${late ? 'Ответить' : 'Выбрать'}</button>` : ''}</div>
+  </div>`;
+};
+const homeRequests = ({ total, items }, tag) =>
+  `${homeHead(items.length > 1 ? 'Твои запросы' : 'Твой запрос', { tag, link: total > items.length ? `Все ${total}` : '', attrs: 'data-href="my-requests"' })}
+  <div class="list-gap">${items.map(homeRequest).join('')}</div>`;
+
+// Исполнителю: новые запросы по предметам и вузам из анкеты, без тех, на которые он уже откликнулся.
+// data-feed открывает «Запросы»: mine с теми же фильтрами, all без них
+const homeFeed = ({ total, items }, tag) => {
+  const ex = state.me.executor;
+  const head = homeHead('Новые запросы', { tag, link: items.length && total > items.length ? (total < 100 ? `Все ${total}` : 'Все') : '', attrs: 'data-feed="mine"' });
+  if (items.length) return `${head}<div class="list-gap">${items.map((r) => requestCard({ ...r, customer: null }, { when: r.created_at })).join('')}</div>`;
+  return `${head}<div class="card home-quiet"><b>${total ? 'На всех подходящих запросах уже есть твой отклик' : 'По твоим предметам пока тихо'}</b>
+    <p class="sub">${ex?.notify_new && !ex.is_hidden ? 'Бот напишет, как только появится новый запрос.' : 'Новые запросы появятся здесь.'}</p>
+    <button class="btn small soft" data-feed="all">Показать все запросы</button></div>`;
+};
+
+async function renderHome(_, alive) {
+  const bind = (root, feed) => {
+    bindHrefs(root);
+    bindLaunch(root);
+    bindRespond(root, feed?.items || []);
+    root.querySelectorAll('[data-feed]').forEach((b) => b.addEventListener('click', () => {
+      const on = b.dataset.feed === 'mine' ? '1' : '';
+      state.feedFilters = { my_subjects: on, my_uni: on };
+      state.reqQuery = '';
+      go('requests');
+    }));
+    // Скрыл плашку запуска: на её месте строка «Разместить анкету»
+    root.querySelector('[data-launch-x]')?.addEventListener('click', () => router());
+  };
+  const paint = ({ people, requests, feed }) => {
+    const mine = requests.items.length > 0;
+    // Верхний блок: сначала то, что ждёт ответа (отклики на свой запрос, вышедший срок), потом новые запросы исполнителю
+    const top = [];
+    if (mine) top.push((tag) => homeRequests(requests, tag));
+    if (feed) top.push((tag) => homeFeed(feed, tag));
+    if (mine && feed && !requests.items.some((r) => r.responses_count || r.status === 'expired')) top.reverse();
+    const own = top.map((block, i) => block(i ? 'h2' : 'h1')).join('');
+    const more = homeHead(mine ? 'Нужно что-то ещё?' : 'Нужна помощь?', feed ? { link: 'Исполнители', attrs: 'data-href="executors"' } : {}) + wantTiles();
+    $app.innerHTML = `<div class="home">${
+      feed ? own + homeProfile() + more
+      : mine ? own + more + homePeople(people)
+      : `${homeHead('Что нужно?', { tag: 'h1' })}${wantCards()}<div data-people>${homePeople(people)}</div>`}</div>`;
+    bind($app, feed);
+  };
+  // Новичку ждать нечего: разделы на экране сразу, догружаются только лица. Не загрузились: экран рабочий и без них
+  if (!state.me.executor && !state.me.stats.requests) {
+    paint({ people: null, requests: { total: 0, items: [] }, feed: null });
+    const box = $app.querySelector('[data-people]');
+    const fill = (html) => ((box.innerHTML = html), bind(box));
+    api('/api/home').then(
+      (h) => alive() && (h.feed || h.requests.total ? paint(h) : fill(homePeople(h.people))),
+      () => alive() && fill(homeProfile()),
+    );
+    return;
+  }
+  const h = await api('/api/home');
+  if (alive()) paint(h);
+}
+
+// Плавающие кнопки каталога исполнителей и «Запросов» устроены одинаково. Пока своего нет, кнопка создаёт:
 // «Заполнить анкету», «Новый запрос». Как только своё появилось, она ведёт к нему: «Моя анкета», «Мои запросы»,
 // а новый запрос создаёт отдельный плюсик рядом (анкета одна, ей плюсик не нужен). Новые отклики отмечены
 // только в «Откликах», на кнопках точек нет
@@ -1266,8 +1460,6 @@ const fabPlus = (href, label) => `<button class="btn fab round" data-href="${hre
 async function renderRequests(_, alive) {
   const me = state.me;
   const f = state.feedFilters;
-  const cats = me.catalog.categories;
-  const catLabel = (id) => cats.find((c) => c.id === id)?.title || id;
   // Быстрые фильтры «Мои предметы» и «Мой вуз» берутся из анкеты исполнителя и стоят у него с первого входа.
   // Выбрал предметы или вузы руками: быстрый фильтр снимается, а в ленте плашки с самими названиями
   const myUnis = myUnisOf(me);
@@ -1277,33 +1469,20 @@ async function renderRequests(_, alive) {
   const mySubjects = me.executor?.subjects || [];
   if (!myUni) f.my_uni = '';
   if (!mySubjects.length) f.my_subjects = '';
-  const chipsFor = ['my_subjects', 'my_uni', 'university', 'subject', 'category', 'work_type'].filter((k) => f[k]);
+  const chipsFor = ['my_subjects', 'my_uni', 'university', 'subject', 'kinds'].filter((k) => f[k]);
   const fields = [
-    { key: 'university', title: 'Вузы', any: 'Все вузы', options: me.catalog.universities, multi: true, quick: { key: 'my_uni', label: myUniLabel, values: () => myUnis } },
-    { key: 'subject', title: 'Предметы', any: 'Все предметы', options: me.catalog.subjects, multi: true, quick: { key: 'my_subjects', label: 'Мои предметы', values: () => mySubjects } },
-    { key: 'category', title: 'Категория', any: 'Все категории', options: cats.map((c) => c.id), label: catLabel, unlabel: (v) => cats.find((c) => c.title === v)?.id || '' },
-    { key: 'work_type', title: 'Тип работы', any: 'Все типы', options: me.catalog.work_types },
+    { key: 'university', title: 'Вузы', any: 'Все вузы', options: me.catalog.universities, quick: { key: 'my_uni', label: myUniLabel, values: () => myUnis } },
+    { key: 'subject', title: 'Предметы', any: 'Все предметы', options: me.catalog.subjects, quick: { key: 'my_subjects', label: 'Мои предметы', values: () => mySubjects } },
+    { key: 'kinds', title: 'Что нужно', any: 'Любая помощь', kinds: true },
   ];
   // Одна плашка на поле: «Мои предметы», «Матанализ +2», «НИУ ВШЭ +1». Нажал на плашку: открывается этот фильтр,
   // крестик снимает его целиком
   // Длинное название («Финансовый университет при Правительстве РФ») обрезается многоточием, «+2» остаётся видно
   const chipList = fields.map((x) => {
-    if (x.quick && f[x.quick.key]) return { key: x.key, text: x.quick.label };
-    if (!f[x.key]) return null;
-    const vals = x.multi ? splitMulti(f[x.key]) : [x.label ? x.label(f[x.key]) : f[x.key]];
-    return { key: x.key, text: vals[0], more: vals.length - 1 };
+    if (quickOn(x, f)) return { key: x.key, text: x.quick.label };
+    const words = filterWords(x, f);
+    return words.length ? { key: x.key, text: words[0], more: words.length - 1 } : null;
   }).filter(Boolean);
-  // Выбор одного поля прямо из плашки, без шторки: сразу применяется
-  const pickField = (x) => pickFrom({
-    title: x.title, multi: !!x.multi, allowCustom: false, allowNone: true, noneLabel: x.any,
-    options: x.label ? x.options.map(x.label) : x.options,
-    selected: x.quick && f[x.quick.key] ? x.quick.values() : x.multi ? splitMulti(f[x.key]) : f[x.key] ? (x.label ? x.label(f[x.key]) : f[x.key]) : '',
-    onDone: (v) => {
-      f[x.key] = x.multi ? (Array.isArray(v) ? v : v ? [v] : []).join('|') : x.unlabel ? x.unlabel(v) : v || '';
-      if (x.quick) f[x.quick.key] = '';
-      router();
-    },
-  });
   $app.innerHTML = `
     <div class="list-head">
     <div class="search"><input type="search" placeholder="Поиск по запросам" value="${esc(state.reqQuery)}" data-q />${filterIcon(chipsFor.length)}</div>
@@ -1318,7 +1497,7 @@ async function renderRequests(_, alive) {
     if (x.quick) f[x.quick.key] = '';
     router();
   }));
-  $app.querySelectorAll('[data-open]').forEach((b) => b.addEventListener('click', () => (haptic('soft'), pickField(fields.find((ff) => ff.key === b.dataset.open)))));
+  $app.querySelectorAll('[data-open]').forEach((b) => b.addEventListener('click', () => (haptic('soft'), pickFilter(fields.find((ff) => ff.key === b.dataset.open), f, router))));
   let t;
   $app.querySelector('[data-q]').addEventListener('input', (e) => {
     clearTimeout(t);
@@ -1386,16 +1565,7 @@ async function renderRequests(_, alive) {
     }
     bindLaunch(list);
     bindHrefs(list);
-    // «Откликнуться» в карточке: шторка с формой прямо в ленте. Отправил: вместо кнопки «Отклик отправлен»,
-    // а лента остаётся на том же месте
-    list.querySelectorAll('[data-respond-to]').forEach((b) =>
-      b.addEventListener('click', () => {
-        const r = items.find((x) => x.id === Number(b.dataset.respondTo));
-        if (!r) return;
-        haptic('soft');
-        responseSheet(r, { onDone: () => b.isConnected && (b.outerHTML = '<span class="badge ok">Отклик отправлен</span>') });
-      }),
-    );
+    bindRespond(list, items);
   }
   await load();
 }
@@ -1453,7 +1623,7 @@ async function renderMy(_, alive) {
     // Открыв список, автор увидел новые отклики целиком: сервер записал их в просмотренные, гасим точки.
     // Метки «новый» на карточках остаются, пока он на этом экране
     if (items.some((x) => x.is_new)) {
-      for (const k of cache.keys()) if (k === '/api/me' || k.startsWith('/api/requests?')) cache.delete(k);
+      for (const k of cache.keys()) if (k === '/api/me' || k === '/api/home' || k.startsWith('/api/requests?')) cache.delete(k);
       if (state.me?.stats) state.me.stats.requests_new = 0;
       $app.querySelector('.seg .new-dot')?.remove();
       paintTabs();
@@ -1487,7 +1657,7 @@ async function renderMyRequests(_, alive) {
   bindHrefs(list);
 }
 
-// «Моя анкета» с кнопки на вкладке «Исполнители»: всё про свою анкету в одном месте. Как её видят заказчики
+// «Моя анкета» с «Главной» и с кнопки в каталоге: всё про свою анкету в одном месте. Как её видят заказчики
 // в каталоге, продвижение в топ за звёзды, новые запросы от бота, правка и «Скрыть из каталога».
 // В профиле от исполнителя остались только рейтинг, лига и отзывы
 async function renderMyExecutor(_, alive) {
@@ -1541,11 +1711,12 @@ async function renderMyExecutor(_, alive) {
   }));
 }
 
-async function renderRequestForm([, editId] = [], alive = () => true) {
+// section: раздел, выбранный на «Главной». Тогда в форме виден только он, а остальные открывает «Другой раздел»
+async function renderRequestForm([, editId] = [], alive = () => true, section = '') {
   const me = state.me;
   // Новый запрос с закрытой личкой не заполнить: сначала шторка с инструкцией, форма откроется после исправления
   if (!editId && !(await openChatFirst('Запрос', 'Новый запрос', alive))) return;
-  const d = { category: 'work', title: '', description: '', subject: '', work_type: '', university: '', deadline: '', budget: '' };
+  const d = { category: '', title: '', description: '', subject: '', work_type: '', university: '', deadline: '', budget: '' };
   if (editId) {
     const data = await api('/api/requests/' + editId);
     if (!alive()) return;
@@ -1555,18 +1726,30 @@ async function renderRequestForm([, editId] = [], alive = () => true) {
     d.deadlineDate = fromIso(r.deadline_date);
     d.expired = r.status === 'expired';
   }
-  let needDate = false; // нажали «Опубликовать» без срока: поле подсвечено
+  let only = me.catalog.categories.some((c) => c.id === section);
+  if (only) d.category = section;
+  let need = ''; // нажали «Опубликовать», а поле не заполнено: 'kind' (раздел и вид работы) или 'date' (срок). Оно подсвечено
+  // Раздел раскрывается на месте: внутри его виды работ, нужен один. Вид работы, вписанный своими словами ещё
+  // до появления разделов, стоит последней плашкой, пока его не сменили
+  const catCard = (c) => {
+    const on = d.category === c.id;
+    const kinds = [...kindsOf(c), ...ownKinds(d.work_type ? [d.work_type] : [])];
+    return `<div class="cat${on ? ' on' : ''}${need === 'kind' && (on || !d.category) ? ' need' : ''}">
+        <button class="cat-head" data-cat="${c.id}"><b>${esc(c.title)}</b><span class="sub">${esc(c.ask[0].toUpperCase() + c.ask.slice(1))}${on ? '' : `: ${esc(c.hint)}`}</span></button>
+        ${on ? `<div class="chips">${kinds.map((v) => `<button class="chip${d.work_type === v ? ' on' : ''}" data-kind="${esc(v)}">${esc(kindText(v))}</button>`).join('')}</div>` : ''}
+      </div>`;
+  };
   const draw = () => {
+    const example = me.catalog.categories.find((c) => c.id === d.category)?.example || 'разобрать билеты по матану';
     $app.innerHTML = `<h1>${editId ? 'Редактировать запрос' : 'Новый запрос'}</h1>
-      <label class="field"><span>Что нужно</span></label>
-      <div class="cat-grid" style="margin-bottom:14px">${me.catalog.categories.map((c) => `<button class="cat ${d.category === c.id ? 'on' : ''}" data-cat="${c.id}"><b>${esc(c.title)}</b><span class="sub">${esc(c.hint)}</span></button>`).join('')}</div>
-      <label class="field"><span>Коротко о задаче</span><input type="text" data-k="title" maxlength="120" placeholder="Например: разобрать билеты по матану" value="${esc(d.title)}" /></label>
+      ${only ? '<div class="field-head"><span>Что нужно</span><button data-all-cats>Другой раздел</button></div>' : '<label class="field"><span>Что нужно</span></label>'}
+      <div class="cat-grid" style="margin-bottom:14px">${me.catalog.categories.filter((c) => !only || c.id === d.category).map(catCard).join('')}</div>
+      <label class="field"><span>Коротко о задаче</span><input type="text" data-k="title" maxlength="120" placeholder="${isOther(d.work_type) ? 'Напиши, что именно нужно' : `Например: ${esc(example)}`}" value="${esc(d.title)}" /></label>
       <label class="field"><span>Предмет</span><button class="picker" data-pick="subject"><span class="val ${d.subject ? '' : 'ph'}">${esc(d.subject || 'Выбери предмет')}</span>${CHEV}</button></label>
-      <label class="field"><span>Тип работы</span><button class="picker" data-pick="work_type"><span class="val ${d.work_type ? '' : 'ph'}">${esc(d.work_type || 'Не важно')}</span>${CHEV}</button></label>
       <label class="field"><span>Вуз (необязательно)</span><button class="picker" data-pick="university"><span class="val ${d.university ? '' : 'ph'}">${esc(d.university || 'Любой вуз')}</span>${CHEV}</button>
         <div class="field-hint" style="margin:7px 4px 0">${d.university ? 'Бот сразу напишет исполнителям из этого вуза, а в ленте запрос увидят все.' : 'Без вуза бот напишет всем исполнителям по этому предмету.'}</div></label>
       <label class="field"><span>Подробности</span><textarea data-k="description" maxlength="3000" placeholder="Тема, преподаватель, требования, что уже есть">${esc(d.description)}</textarea></label>
-      <div class="row"><label class="field grow${needDate ? ' need' : ''}"><span>Срок <span class="req-star">*</span></span><button class="picker" data-date><span class="val ${d.deadlineDate ? '' : 'ph'}">${esc(d.deadlineDate ? fmtDay(d.deadlineDate) : 'Выбери дату')}</span><svg class="cal-ic" viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="15" rx="4"/><path d="M3.5 10h17M8 3v4M16 3v4"/></svg></button></label>
+      <div class="row"><label class="field grow${need === 'date' ? ' need' : ''}"><span>Срок <span class="req-star">*</span></span><button class="picker" data-date><span class="val ${d.deadlineDate ? '' : 'ph'}">${esc(d.deadlineDate ? fmtDay(d.deadlineDate) : 'Выбери дату')}</span><svg class="cal-ic" viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="15" rx="4"/><path d="M3.5 10h17M8 3v4M16 3v4"/></svg></button></label>
       <label class="field grow"><span>Бюджет, ₽</span><input type="number" inputmode="numeric" data-k="budget" min="0" placeholder="договорная" value="${esc(d.budget)}" /></label></div>
       <p class="sub">${editId && d.expired
         ? 'Срок вышел, и запрос скрыт из ленты. Выбери новую дату, и он вернётся в ленту.'
@@ -1574,32 +1757,43 @@ async function renderRequestForm([, editId] = [], alive = () => true) {
       ${editId ? '<p class="sub">Исполнители, которые уже откликнулись, увидят обновлённый запрос.</p>' : '<p class="sub">Запрос увидят исполнители, они откликнутся, а ты выберешь, кому написать. Платформа не берёт комиссию.</p>'}
       <button class="btn block" data-save>${editId ? 'Сохранить' : 'Опубликовать'}</button>`;
     $app.querySelectorAll('[data-k]').forEach((i) => i.addEventListener('input', () => (d[i.dataset.k] = i.value)));
-    $app.querySelectorAll('[data-cat]').forEach((b) => b.addEventListener('click', () => ((d.category = b.dataset.cat), draw())));
+    $app.querySelector('[data-all-cats]')?.addEventListener('click', () => (haptic('soft'), (only = false), draw()));
+    $app.querySelectorAll('[data-cat]').forEach((b) => b.addEventListener('click', () => {
+      if (d.category === b.dataset.cat) return;
+      haptic('soft');
+      // Другой раздел: вид работы из прежнего сюда не относится
+      (d.category = b.dataset.cat), (d.work_type = ''), (need = '');
+      draw();
+    }));
+    $app.querySelectorAll('[data-kind]').forEach((b) => b.addEventListener('click', () => (haptic('soft'), (d.work_type = b.dataset.kind), (need = ''), draw())));
     $app.querySelector('[data-date]').addEventListener('click', (e) => {
       e.preventDefault();
-      pickDate({ selected: d.deadlineDate, required: true, onDone: (dt) => ((d.deadlineDate = dt), (needDate = false), draw()) });
+      pickDate({ selected: d.deadlineDate, required: true, onDone: (dt) => ((d.deadlineDate = dt), (need = ''), draw()) });
     });
     $app.querySelectorAll('[data-pick]').forEach((b) =>
       b.addEventListener('click', (e) => {
         e.preventDefault();
         const k = b.dataset.pick;
-        const opts = { subject: me.catalog.subjects, work_type: me.catalog.work_types, university: me.catalog.universities }[k];
-        pickFrom({ title: { subject: 'Предмет', work_type: 'Тип работы', university: 'Вуз' }[k], options: opts, selected: d[k], allowNone: k !== 'subject', ...(k === 'university' ? { noneLabel: 'Любой вуз' } : {}), onDone: (v) => ((d[k] = v), draw()) });
+        const opts = { subject: me.catalog.subjects, university: me.catalog.universities }[k];
+        pickFrom({ title: { subject: 'Предмет', university: 'Вуз' }[k], options: opts, selected: d[k], allowNone: k !== 'subject', ...(k === 'university' ? { noneLabel: 'Любой вуз' } : {}), onDone: (v) => ((d[k] = v), draw()) });
       }),
     );
     $app.querySelector('[data-save]').addEventListener('click', (e) => save(e.currentTarget));
   };
+  const ask = (field, text) => {
+    need = field;
+    draw();
+    $app.querySelector('.need')?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    toast(text);
+  };
   // Закрытая личка: публикацию не пускает сервер, тогда инструкция, а как личка откроется, публикуем снова сами
   const save = async (btn) => {
+    if (!d.category) return ask('kind', 'Выбери, что нужно');
+    if (!d.work_type) return ask('kind', 'Выбери вид работы');
     if (!d.title.trim()) return toast('Опиши задачу коротко');
     if (!d.subject) return toast('Выбери предмет');
     // Срок обязателен. У старого запроса с прошедшим сроком дату можно не трогать: сервер оставит прежнюю
-    if (!d.deadlineDate) {
-      needDate = true;
-      draw();
-      $app.querySelector('.field.need')?.scrollIntoView({ block: 'center', behavior: 'smooth' });
-      return toast('Выбери срок: до какого числа нужна помощь');
-    }
+    if (!d.deadlineDate) return ask('date', 'Выбери срок: до какого числа нужна помощь');
     btn.disabled = true;
     try {
       const { deadlineDate, expired, deadline, ...body } = d;
@@ -1731,7 +1925,7 @@ async function renderRequest([, id, writeTo, respondNow], alive) {
   const info = `${latePlate}<div class="card req-info">
       <div class="row between"><span class="badge">${esc(catTitle(r.category))}</span>${statusBadge}</div>
       <div class="title">${esc(r.title)}</div>
-      <div class="chips">${[r.subject, r.work_type].filter(Boolean).map((x) => `<span class="chip accent">${esc(x)}</span>`).join('')}</div>
+      <div class="chips">${[r.subject, isOther(r.work_type) ? '' : r.work_type].filter(Boolean).map((x) => `<span class="chip accent">${esc(x)}</span>`).join('')}</div>
       ${r.description ? `<div class="req-desc">${esc(r.description)}</div>` : ''}
       <div class="facts">${fact('Бюджет', r.budget ? `до&nbsp;${fmtNum(r.budget)}&nbsp;₽` : 'договорной')}${fact('Срок', deadlineFact)}</div>
       <div class="foot">${[r.university || 'Любой вуз', 'опубликован ' + ago(r.created_at), r.updated_at ? 'изменён ' + ago(r.updated_at) : ''].filter(Boolean).map(esc).join(' · ')}</div>
@@ -1746,7 +1940,7 @@ async function renderRequest([, id, writeTo, respondNow], alive) {
     // Открыв запрос, автор увидел новые отклики: метки в профиле, в ленте и в «Моих» должны пропасть
     const seen = resp.filter((x) => x.is_new).length;
     if (seen) {
-      for (const k of cache.keys()) if (k === '/api/me' || k.startsWith('/api/requests?') || k.startsWith('/api/responses')) cache.delete(k);
+      for (const k of cache.keys()) if (k === '/api/me' || k === '/api/home' || k.startsWith('/api/requests?') || k.startsWith('/api/responses')) cache.delete(k);
       if (state.me?.stats) state.me.stats.requests_new = Math.max(0, (state.me.stats.requests_new || 0) - seen);
       paintTabs();
     }
@@ -1926,12 +2120,13 @@ const executorCard = (x, { preview = false } = {}) => {
 async function renderExecutors(_, alive) {
   const me = state.me;
   const f = state.execFilters;
-  const active = ['university', 'subject', 'work_type', 'min_rating'].filter((k) => f[k]).length;
+  const active = ['university', 'subject', 'kinds', 'min_rating'].filter((k) => f[k]).length;
+  const kinds = kindWords(splitMulti(f.kinds));
   $app.innerHTML = `
     <div class="list-head">
     <div class="search"><input type="search" placeholder="Поиск по имени, предмету" value="${esc(state.execQuery)}" data-q />
     <button class="icon-btn" data-filters><svg viewBox="0 0 24 24"><path d="M4 6h16M7 12h10M10 18h4"/></svg>${active ? '<span class="dot"></span>' : ''}</button></div>
-    ${active ? `<div class="chips scroll">${['university', 'subject', 'work_type'].filter((k) => f[k]).map((k) => `<button class="chip on" data-clear="${k}"><span class="t">${esc(f[k])}</span> ✕</button>`).join('')}${f.min_rating ? '<button class="chip on" data-clear="min_rating">★ 4+ ✕</button>' : ''}</div>` : ''}</div>
+    ${active ? `<div class="chips scroll">${['university', 'subject'].filter((k) => f[k]).map((k) => `<button class="chip on" data-clear="${k}"><span class="t">${esc(f[k])}</span> ✕</button>`).join('')}${kinds.length ? `<button class="chip on" data-clear="kinds"><span class="t">${esc(kinds[0])}</span>${kinds.length > 1 ? `<span class="n">+${kinds.length - 1}</span>` : ''} ✕</button>` : ''}${f.min_rating ? '<button class="chip on" data-clear="min_rating">★ 4+ ✕</button>' : ''}</div>` : ''}</div>
     <div data-list class="list-gap">${skeleton()}</div>
     ${fabs(me.executor ? fabMine('Моя анкета', 'card', 'executor') : fabCreate('Заполнить анкету', 'executor/edit'))}`;
   bindHrefs($app.querySelector('.fabs'));
@@ -1949,17 +2144,20 @@ async function renderExecutors(_, alive) {
       s.innerHTML = `
         <label class="field"><span>Вуз</span><button class="picker" data-p="university"><span class="val ${d.university ? '' : 'ph'}">${esc(d.university || 'Все вузы')}</span>${CHEV}</button></label>
         <label class="field"><span>Предмет</span><button class="picker" data-p="subject"><span class="val ${d.subject ? '' : 'ph'}">${esc(d.subject || 'Все предметы')}</span>${CHEV}</button></label>
-        <label class="field"><span>Тип работы</span><button class="picker" data-p="work_type"><span class="val ${d.work_type ? '' : 'ph'}">${esc(d.work_type || 'Все типы')}</span>${CHEV}</button></label>
+        <label class="field"><span>Что нужно</span><button class="picker" data-p="kinds"><span class="val ${d.kinds ? '' : 'ph'}">${esc(kindWords(splitMulti(d.kinds)).join(', ') || 'Любая помощь')}</span>${CHEV}</button></label>
         <div class="card switch"><span><span class="stars">★</span> Рейтинг 4 и выше</span><input type="checkbox" data-r ${d.min_rating ? 'checked' : ''} /></div>
         <div class="row" style="margin-top:14px"><button class="btn soft grow" data-reset>Сбросить</button><button class="btn grow" data-apply>Применить</button></div>`;
       s.querySelectorAll('[data-p]').forEach((b) =>
         b.addEventListener('click', (e) => {
           e.preventDefault();
           const k = b.dataset.p;
+          if (k === 'kinds') {
+            return pickKinds({ title: 'Что нужно', noneLabel: 'Любая помощь', selected: splitMulti(d.kinds), onDone: (v) => ((d.kinds = v.join('|')), filtersSheetWith(d)) });
+          }
           pickFrom({
-            title: { university: 'Вуз', subject: 'Предмет', work_type: 'Тип работы' }[k],
-            options: { university: me.catalog.universities, subject: me.catalog.subjects, work_type: me.catalog.work_types }[k],
-            selected: d[k], allowCustom: false, allowNone: true, noneLabel: { university: 'Все вузы', subject: 'Все предметы', work_type: 'Все типы' }[k],
+            title: { university: 'Вуз', subject: 'Предмет' }[k],
+            options: { university: me.catalog.universities, subject: me.catalog.subjects }[k],
+            selected: d[k], allowCustom: false, allowNone: true, noneLabel: { university: 'Все вузы', subject: 'Все предметы' }[k],
             onDone: (v) => {
               d[k] = v;
               filtersSheetWith(d);
@@ -2181,7 +2379,7 @@ async function renderUser([, id, tab, side], alive) {
     ${ex ? `<div class="card info-card" style="margin-top:10px">
         ${unis.length > 1 ? `<div class="k">Вузы</div><div class="v chips">${unis.map((s) => `<span class="chip">${esc(s)}</span>`).join('')}</div>` : ''}
         <div class="k">Предметы</div><div class="v chips">${ex.subjects.map((s) => `<span class="chip accent">${esc(s)}</span>`).join('')}</div>
-        ${ex.work_types.length ? `<div class="k">Чем помогает</div><div class="v chips">${ex.work_types.map((s) => `<span class="chip">${esc(s)}</span>`).join('')}</div>` : ''}
+        ${byCategory(ex.work_types).map((c) => `<div class="k">${esc(c.title)}</div><div class="v chips">${c.picked.map((s) => `<span class="chip">${esc(kindText(s))}</span>`).join('')}</div>`).join('')}
         ${ex.about ? `<div class="k">О себе</div><div class="v" style="white-space:pre-wrap">${esc(ex.about)}</div>` : ''}
         <div class="k">Цена</div><div class="v">${ex.price_from ? `от ${fmtNum(ex.price_from)} ₽` : 'по договорённости'}</div>
         <div class="foot">В Comn Course с ${fmtDate(u.created_at)}</div>
@@ -2515,7 +2713,7 @@ async function renderProfile(_, alive) {
   bindFull(body);
 
   // В профиле только репутация: рейтинг, закрытые запросы, лига или статус заказчика, отзывы. Своё лежит на вкладках:
-  // анкета с продвижением в «Моей анкете» на «Исполнителях», запросы в «Моих запросах» на «Запросах».
+  // анкета с продвижением в «Моей анкете» на «Главной», запросы в «Моих запросах» на «Запросах».
   // Роль открывается целевым действием: исполнитель анкетой, заказчик первым запросом. До этого во вкладке только
   // карточка: вместо картинки статусы, которые откроются, что здесь появится и кнопка. Цифр, статуса и отзывов нет:
   // Студентом становишься с анкетой, Новичком с первым запросом
@@ -2611,7 +2809,9 @@ async function renderExecutorForm(_, alive) {
       <label class="field"><span>Вузы, где можешь помочь</span><button class="picker" data-p="universities"><span class="val ${d.universities.length ? '' : 'ph'}">${esc(d.universities.join(', ') || 'Выбери вузы')}</span>${CHEV}</button>
         <div class="field-hint" style="margin:7px 4px 0">До 5 вузов. Запросы будут приходить из всех, а лига считается по первому.</div></label>
       <label class="field"><span>Предметы, в которых можешь помочь</span><button class="picker" data-p="subjects"><span class="val ${d.subjects.length ? '' : 'ph'}">${esc(d.subjects.join(', ') || 'Выбери предметы')}</span>${CHEV}</button></label>
-      <label class="field"><span>Чем можешь помочь</span><button class="picker" data-p="work_types"><span class="val ${d.work_types.length ? '' : 'ph'}">${esc(d.work_types.join(', ') || 'Выбери типы работ')}</span>${CHEV}</button></label>
+      <label class="field"><span>С чем помогаю</span><button class="picker" data-p="work_types">${d.work_types.length
+        ? `<span class="kind-rows">${byCategory(d.work_types).map((c) => `<span><i>${esc(c.short)}</i><span>${esc(c.all ? 'Всё' : c.picked.map(kindText).join(', '))}</span></span>`).join('')}</span>`
+        : '<span class="val ph">Выбери, с чем помогаешь</span>'}${CHEV}</button></label>
       <label class="field"><span>О себе</span><textarea data-k="about" maxlength="1500" placeholder="Курс, факультет, какие экзамены уже позади, как обычно помогаешь">${esc(d.about)}</textarea></label>
       <label class="field"><span>Цена от, ₽ (необязательно)</span><input type="number" inputmode="numeric" min="0" data-k="price_from" value="${esc(d.price_from)}" placeholder="по договорённости" /></label>
       <div class="card switch" style="margin-bottom:14px"><span>Присылать новые запросы по моим предметам и вузам</span><input type="checkbox" data-n ${d.notify_new ? 'checked' : ''} /></div>
@@ -2623,7 +2823,8 @@ async function renderExecutorForm(_, alive) {
         e.preventDefault();
         const k = b.dataset.p;
         if (k === 'universities') return pickFrom({ title: 'Вузы', multi: true, max: 5, options: me.catalog.universities, selected: d.universities, onDone: (v) => ((d.universities = v), draw()) });
-        pickFrom({ title: k === 'subjects' ? 'Предметы' : 'Типы работ', multi: true, options: k === 'subjects' ? me.catalog.subjects : me.catalog.work_types, selected: d[k], onDone: (v) => ((d[k] = v), draw()) });
+        if (k === 'work_types') return pickKinds({ title: 'С чем помогаю', voice: 'give', selected: d.work_types, onDone: (v) => ((d.work_types = v), draw()) });
+        pickFrom({ title: 'Предметы', multi: true, options: me.catalog.subjects, selected: d.subjects, onDone: (v) => ((d.subjects = v), draw()) });
       }),
     );
     $app.querySelector('[data-save]').addEventListener('click', (e) => save(e.currentTarget));
@@ -2993,7 +3194,7 @@ async function boot() {
     };
     paint();
     tg.onEvent?.('themeChanged', paint);
-    tg.BackButton.onClick(() => (history.length > 1 ? history.back() : go('executors')));
+    tg.BackButton.onClick(() => (history.length > 1 ? history.back() : go('home')));
   }
   try {
     await loadMe();
