@@ -198,6 +198,9 @@ html.dark .seg button.on { background: var(--surface-3); box-shadow: none; }
 /* подпись поля; у блока без поля ввода (быстрые фильтры) та же подпись и тот же отступ снизу */
 .field { display: block; margin-bottom: 14px; }
 .field > span { display: block; font-size: 13px; font-weight: 500; color: var(--hint); margin: 0 4px 6px; }
+/* та же подпись, а справа кнопка: «Другой раздел» в запросе, открытом с «Главной» */
+.field-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin: 0 4px 6px; font-size: 13px; font-weight: 500; color: var(--hint); }
+.field-head button { border: 0; background: none; padding: 9px 0 9px 12px; margin: -9px 0; font-weight: 600; color: var(--accent-text); }
 input[type=text], input[type=number], input[type=search], textarea, select { width: 100%; border-radius: var(--radius-sm); padding: 13px 15px; outline: none; appearance: none; border-color: var(--line-strong); transition: border-color .15s, box-shadow .15s; }
 input[type=search] { padding-left: 42px; background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='18' height='18' fill='none' stroke='%236e6d67' stroke-width='2' stroke-linecap='round'><circle cx='8' cy='8' r='6'/><path d='m13 13 4 4'/></svg>"); background-repeat: no-repeat; background-position: 15px 50%; }
 input:focus, textarea:focus, select:focus { border-color: var(--hint); box-shadow: 0 0 0 3px var(--line); }
@@ -432,7 +435,7 @@ html.dark .lg-rector { --lg-tint: #43290f; --lg-ink: #ffb566; }
 .league-ava.sm .avatar { box-shadow: 0 0 0 2px var(--surface); }
 .league-ava.sm .decor { transform: scale(.84); }
 /* в тёмной теме у наклеек светлая вырубка по контуру, как у настоящих стикеров */
-html.dark .league-ava .decor, html.dark .emblem, html.dark .poster .sun { filter: drop-shadow(0 0 1.2px rgba(255, 255, 255, .45)); }
+html.dark .league-ava .decor, html.dark .emblem, html.dark .poster .sun, html.dark .want-art { filter: drop-shadow(0 0 1.2px rgba(255, 255, 255, .45)); }
 .league-ava.sm .spark { display: none; }
 .league-ava.lvl-postgrad .decor { animation: orbit-wobble 7s ease-in-out infinite; transform-origin: 50% 50%; }
 .league-ava.lvl-rector:not(.sm) .decor.front .crown { animation: crown-sway 5s ease-in-out infinite; transform-box: fill-box; transform-origin: 20% 95%; }
@@ -924,3 +927,83 @@ html.dark .cl-verified { --lg-tint: #2f3a12; --lg-ink: #d8f27a; }
 .kind-rows { display: grid; gap: 5px; min-width: 0; font-size: 14.5px; line-height: 1.35; }
 .kind-rows > span { display: grid; grid-template-columns: 74px minmax(0, 1fr); column-gap: 9px; }
 .kind-rows i { font-style: normal; color: var(--hint); }
+
+/* ---------- «Главная» ---------- */
+/* Отступы чуть меньше обычных: у новичка и разделы, и лица, и «Разместить анкету» видны без прокрутки */
+.home-head { display: flex; align-items: baseline; justify-content: space-between; margin: 22px 2px 11px; }
+.home > .home-head:first-child { margin: 8px 2px 13px; }
+.home-head h1, .home-head h2 { margin: 0; }
+/* «Новые запросы» и «Все 12» всегда в одной строке: на узком экране заголовок чуть меньше (9.4em это его ширина) */
+.home-head h1:not(:last-child) { font-size: min(28px, calc((100vw - 114px) / 9.4)); }
+/* «Смотреть всех», «Все 12»: сама ссылка мелкая, а нажимается с запасом */
+.home-head button { flex: none; border: 0; background: none; padding: 10px 0 10px 14px; margin: -10px 0; font-size: 14px; font-weight: 600; color: var(--hint); }
+.home-head button::after { content: ""; display: inline-block; width: 6px; height: 6px; margin-left: 7px; border: solid currentColor; border-width: 1.8px 1.8px 0 0; transform: translateY(-1px) rotate(45deg); }
+
+/* Разделы: у каждого свой фон, на нём наклейка. В тёмной теме тот же тон, но тёмный */
+.want-study { --want: #cfe4f1; }
+.want-exam { --want: #ffe78f; }
+.want-work { --want: #fbd5cf; }
+html.dark .want-study { --want: #24353f; }
+html.dark .want-exam { --want: #40371a; }
+html.dark .want-work { --want: #432b29; }
+.want { display: flex; align-items: center; border: 0; background: var(--want); transition: transform .15s; }
+.want:active, .face:active { transform: scale(.98); }
+.want-art { width: 54px; height: 54px; }
+/* крупные карточки новичка: название, примеры, справа наклейка */
+.want-cards { display: grid; gap: 10px; }
+.want-cards .want { gap: 12px; padding: 12px 16px 12px 18px; border-radius: 22px; text-align: left; }
+.want-cards b { display: block; font: 400 16px/1.2 var(--display); letter-spacing: -.01em; }
+.want-cards .grow > span { display: block; margin-top: 4px; font-size: 14px; line-height: 1.3; color: var(--text-2); }
+/* три плитки в ряд: наклейка, под ней название */
+.want-tiles { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.want-tiles .want { flex-direction: column; gap: 8px; padding: 14px 6px 13px; border-radius: 20px; }
+.want-tiles b { font-weight: 600; font-size: 13px; line-height: 1.22; letter-spacing: -.01em; }
+
+/* Кто поможет: лица в один ряд до краёв экрана. Запас сверху под короны и шапочки лиг: они выше аватарки */
+.faces { display: flex; gap: 10px; overflow-x: auto; margin: -12px -16px -4px; padding: 12px 16px 4px; scrollbar-width: none; -webkit-overflow-scrolling: touch; }
+.faces::-webkit-scrollbar { display: none; }
+.face { flex: 0 0 152px; min-width: 0; min-height: 172px; display: flex; flex-direction: column; align-items: flex-start; padding: 13px 13px 12px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); box-shadow: var(--shadow-card); text-align: left; transition: transform .15s; }
+.face .avatar { width: 58px; height: 58px; font-size: 21px; }
+.face .league-ava.sm { width: 58px; height: 58px; }
+.face .league-ava.sm .decor { left: -22.3px; top: -22.3px; width: 102.6px; height: 102.6px; }
+.face > b { max-width: 100%; margin-top: 10px; font-weight: 600; font-size: 15px; line-height: 1.25; }
+.face .rating { margin-top: 3px; }
+.face .subj { margin-top: 6px; font-size: 12.5px; line-height: 1.3; color: var(--hint); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.face.skel i { width: 78%; margin: 4px 0 10px; }
+.face.skel i:first-child { width: 58px; height: 58px; margin: 0 0 14px; border-radius: 50%; }
+.face.skel i:last-child { width: 56%; }
+
+/* «Разместить анкету» или «Моя анкета»: строка с кружком и стрелкой */
+.home-row { display: flex; align-items: center; gap: 12px; width: 100%; margin-top: 12px; padding: 11px 16px 11px 14px; text-align: left; transition: background .15s; }
+.home-row:active { background: var(--surface-2); }
+.home-row .grow > b { display: block; font-weight: 600; font-size: 15.5px; line-height: 1.25; }
+.home-row .grow > span { display: block; margin-top: 2px; font-size: 13px; line-height: 1.3; color: var(--hint); }
+.home-row .grow > .ln { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin-top: 4px; }
+.home-row .ic { width: 42px; height: 42px; flex: none; border-radius: 50%; display: grid; place-items: center; background: var(--surface-2); }
+.home-row .ic svg { width: 23px; height: 23px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.home-row > .chev-r { line-height: 0; }
+/* каталог пуст: на месте лиц плашка запуска */
+.home .launch-card { margin: 22px 0 0; }
+
+/* Свой запрос: лица откликнувшихся внахлёст, рядом сколько откликов и сколько из них новых */
+.heap { display: flex; }
+.heap .avatar { box-shadow: 0 0 0 2px var(--surface); }
+.heap .avatar + .avatar { margin-left: -9px; }
+.heap-text { display: grid; line-height: 1.25; white-space: nowrap; }
+.heap-text b { font-weight: 650; font-size: 15px; }
+.heap-text .new-count { font-size: 12.5px; font-weight: 600; }
+/* Новых запросов по предметам анкеты пока нет */
+.home-quiet b { font-weight: 600; }
+.home-quiet .sub { margin: 4px 0 12px; }
+
+/* 320–350 px: заголовки и названия разделов остаются в одной строке, «репетиторство» целиком в своей плитке,
+   рядом с «11 откликов» два лица вместо трёх */
+@media (max-width: 350px) {
+  .home-head h2 { font-size: 14.5px; }
+  .want-cards .want { gap: 10px; }
+  .want-cards .want-art { width: 48px; height: 48px; }
+  .want-cards b { font-size: 14px; }
+  .want-tiles .want { padding-left: 3px; padding-right: 3px; }
+  .want-tiles b { font-size: 11.5px; }
+  .heap .avatar:nth-child(n + 3) { display: none; }
+}

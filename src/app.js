@@ -780,11 +780,29 @@ export function createApp({ db, bot, config, log = console }) {
     return { executor: executorRow(getExecutor(user.id)) };
   });
 
+  // Анкеты каталога по условиям where: поднятые в топ первыми (чья ставка больше, тот и выше), дальше по рейтингу
+  const catalogRows = (where, args, limit = 100) => {
+    const t = now();
+    return q(`SELECT u.*, p.*, p.user_id AS uid, p.created_at AS p_created_at,
+        (SELECT AVG(rating) FROM reviews r WHERE r.target_id = p.user_id AND r.role = 'executor') AS avg_rating,
+        (SELECT COUNT(*) FROM reviews r WHERE r.target_id = p.user_id AND r.role = 'executor') AS reviews_count
+      FROM executor_profiles p JOIN users u ON u.id = p.user_id
+      WHERE ${['u.is_banned = 0', 'p.is_hidden = 0', ...where].join(' AND ')}
+      ORDER BY (CASE WHEN p.bumped_until > ${t} THEN p.bump_stars ELSE 0 END) DESC, (p.bumped_until > ${t}) DESC,
+        COALESCE(avg_rating, 0) DESC, reviews_count DESC, p.updated_at DESC
+      LIMIT ${limit}`).all(...args);
+  };
+  const catalogCard = (r) => ({
+    user: publicUser({ ...r, id: r.uid }),
+    executor: executorRow(r),
+    rating: { avg: r.avg_rating ? Math.round(r.avg_rating * 10) / 10 : null, count: r.reviews_count },
+    league: leagueOf(r.uid, { ...r, user_id: r.uid, created_at: r.p_created_at }),
+  });
+
   // Каталог исполнителей. Своя анкета стоит в общем списке на своём месте, как её видят другие:
   // с теми же фильтрами и сортировкой, скрытой её нет. Наверх она не закрепляется
   route('GET', '/api/executors', ({ query }) => {
-    const t = now();
-    const where = ['u.is_banned = 0', 'p.is_hidden = 0'];
+    const where = [];
     const args = [];
     if (query.university) (where.push(HAS_UNI), args.push(query.university));
     if (query.subject) (where.push('EXISTS (SELECT 1 FROM json_each(p.subjects) WHERE value = ?)'), args.push(query.subject));
@@ -801,22 +819,7 @@ export function createApp({ db, bot, config, log = console }) {
       args.push(like, like, like);
     }
     const minRating = Number(query.min_rating) || 0;
-    const SELECT = `SELECT u.*, p.*, p.user_id AS uid, p.created_at AS p_created_at,
-        (SELECT AVG(rating) FROM reviews r WHERE r.target_id = p.user_id AND r.role = 'executor') AS avg_rating,
-        (SELECT COUNT(*) FROM reviews r WHERE r.target_id = p.user_id AND r.role = 'executor') AS reviews_count
-      FROM executor_profiles p JOIN users u ON u.id = p.user_id`;
-    const card = (r) => ({
-      user: publicUser({ ...r, id: r.uid }),
-      executor: executorRow(r, t),
-      rating: { avg: r.avg_rating ? Math.round(r.avg_rating * 10) / 10 : null, count: r.reviews_count },
-      league: leagueOf(r.uid, { ...r, user_id: r.uid, created_at: r.p_created_at }),
-    });
-    const rows = q(`${SELECT}
-      WHERE ${where.join(' AND ')}
-      ORDER BY (CASE WHEN p.bumped_until > ${t} THEN p.bump_stars ELSE 0 END) DESC, (p.bumped_until > ${t}) DESC,
-        COALESCE(avg_rating, 0) DESC, reviews_count DESC, p.updated_at DESC
-      LIMIT 100`).all(...args);
-    return { items: rows.filter((r) => !minRating || (r.avg_rating || 0) >= minRating).map(card) };
+    return { items: catalogRows(where, args).filter((r) => !minRating || (r.avg_rating || 0) >= minRating).map(catalogCard) };
   });
 
   // Публичный профиль
@@ -938,33 +941,18 @@ export function createApp({ db, bot, config, log = console }) {
   // Сколько откликов автор запроса ещё не видел: показываем только ему самому
   const withNew = (r, row) => ({ ...row, responses_new: r.responses_new });
 
-  route('GET', '/api/requests', ({ user, query }) => {
-    if (query.scope === 'mine') {
-      return { items: q(`${REQ_SELECT} WHERE rq.customer_id = ? ORDER BY rq.status = 'closed', rq.created_at DESC LIMIT 100`).all(user.id).map((r) => withNew(r, requestRow(r))) };
-    }
-    // «Отклики» → «Мне откликнулись»: все мои запросы, и с откликами, и без. Открытые сверху, закрытые всегда под ними.
-    // В каждой группе наверху тот, на который откликнулись последним; запрос без откликов стоит по времени публикации.
-    // Отклики заблокированных не двигают запрос вверх
-    if (query.scope === 'inbox') {
-      return {
-        items: q(`SELECT * FROM (${REQ_SELECT.replace(' FROM requests rq', `,
-            (SELECT MAX(r.created_at) FROM responses r JOIN users a ON a.id = r.executor_id
-              WHERE r.request_id = rq.id AND a.is_banned = 0) AS last_response_at
-          FROM requests rq`)} WHERE rq.customer_id = ?) ORDER BY status = 'closed', COALESCE(last_response_at, created_at) DESC, id DESC LIMIT 100`)
-          .all(user.id)
-          .map((r) => ({ ...withNew(r, requestRow(r)), last_response_at: r.last_response_at || null })),
-      };
-    }
-    // «Мои» → «Мои отклики»: запросы, на которые я откликнулся. Открытые сверху, закрытые под ними;
-    // в каждой группе по времени моего отклика, свежие сверху
-    if (query.scope === 'responded') {
-      return {
-        items: q(`${REQ_SELECT.replace(' FROM requests rq', ', me.created_at AS my_response_at FROM requests rq')} JOIN responses me ON me.request_id = rq.id AND me.executor_id = ? ORDER BY rq.status = 'open' DESC, me.created_at DESC, me.id DESC LIMIT 100`)
-          .all(user.id)
-          .map((r) => ({ ...requestRow(r), my_response_at: r.my_response_at })),
-      };
-    }
-    // Своих запросов в ленте нет совсем: они во вкладке «Отклики», в «Мне откликнулись» (scope=inbox)
+  // Мои запросы, и с откликами, и без. Открытые сверху, закрытые всегда под ними. В каждой группе наверху тот,
+  // на который откликнулись последним; запрос без откликов стоит по времени публикации.
+  // Отклики заблокированных не двигают запрос вверх
+  const inboxRows = (userId) =>
+    q(`SELECT * FROM (${REQ_SELECT.replace(' FROM requests rq', `,
+          (SELECT MAX(r.created_at) FROM responses r JOIN users a ON a.id = r.executor_id
+            WHERE r.request_id = rq.id AND a.is_banned = 0) AS last_response_at
+        FROM requests rq`)} WHERE rq.customer_id = ?) ORDER BY status = 'closed', COALESCE(last_response_at, created_at) DESC, id DESC LIMIT 100`).all(userId);
+  const inboxItem = (r) => ({ ...withNew(r, requestRow(r)), last_response_at: r.last_response_at || null });
+
+  // Лента: открытые запросы других людей по фильтрам query. Своих запросов в ленте нет совсем: они в «Моих запросах»
+  const feedRows = (user, query) => {
     const where = ["rq.status = 'open'", 'u.is_banned = 0', 'rq.customer_id != ?'];
     const args = [user.id];
     // «Другое» раздела: ещё и запросы этого раздела без вида работы или со своим вариантом, вписанным раньше
@@ -1000,14 +988,57 @@ export function createApp({ db, bot, config, log = console }) {
     }
     // Органика: свежесть + рейтинг заказчика. Хороший заказчик «молодит» запрос до 48 ч, плохой «старит».
     // Платные ставки аукциона всегда выше органики.
-    const rows = q(`${REQ_SELECT}
+    return q(`${REQ_SELECT}
       LEFT JOIN (SELECT r.target_id, COUNT(*) AS n, SUM(r.rating) AS s FROM reviews r JOIN users a ON a.id = r.author_id
                  WHERE r.role = 'customer' AND a.is_banned = 0 GROUP BY r.target_id) cs ON cs.target_id = rq.customer_id
       WHERE ${where.join(' AND ')}
       ORDER BY (CASE WHEN rq.bumped_until > ${now()} THEN rq.bump_stars ELSE 0 END) DESC, (rq.bumped_until > ${now()}) DESC,
         rq.created_at + ${CUSTOMER_BOOST_SQL} DESC, rq.id DESC LIMIT 100`).all(...args);
-    const mineResp = new Set(q('SELECT request_id FROM responses WHERE executor_id = ?').all(user.id).map((r) => r.request_id));
-    return { items: rows.map((r) => ({ ...requestRow(r), i_responded: mineResp.has(r.id) })) };
+  };
+  // Запросы, на которые человек уже откликнулся: вместо «Откликнуться» там «Отклик отправлен»
+  const respondedIds = (userId) => new Set(q('SELECT request_id FROM responses WHERE executor_id = ?').all(userId).map((r) => r.request_id));
+
+  route('GET', '/api/requests', ({ user, query }) => {
+    if (query.scope === 'mine') {
+      return { items: q(`${REQ_SELECT} WHERE rq.customer_id = ? ORDER BY rq.status = 'closed', rq.created_at DESC LIMIT 100`).all(user.id).map((r) => withNew(r, requestRow(r))) };
+    }
+    // «Мои запросы»: отклики собраны по запросам
+    if (query.scope === 'inbox') return { items: inboxRows(user.id).map(inboxItem) };
+    // «Мои» → «Мои отклики»: запросы, на которые я откликнулся. Открытые сверху, закрытые под ними;
+    // в каждой группе по времени моего отклика, свежие сверху
+    if (query.scope === 'responded') {
+      return {
+        items: q(`${REQ_SELECT.replace(' FROM requests rq', ', me.created_at AS my_response_at FROM requests rq')} JOIN responses me ON me.request_id = rq.id AND me.executor_id = ? ORDER BY rq.status = 'open' DESC, me.created_at DESC, me.id DESC LIMIT 100`)
+          .all(user.id)
+          .map((r) => ({ ...requestRow(r), my_response_at: r.my_response_at })),
+      };
+    }
+    const responded = respondedIds(user.id);
+    return { items: feedRows(user, query).map((r) => ({ ...requestRow(r), i_responded: responded.has(r.id) })) };
+  });
+
+  // «Главная»: весь первый экран одним запросом. Новые отклики при этом остаются новыми: просмотренными их
+  // делают только «Отклики» и сам запрос.
+  // people: кто поможет. Порядок каталога, без своей анкеты. Здесь важны лица, поэтому среди тех, о ком ещё нет
+  // отзывов, раньше стоят люди с фото, а с оценкой ниже 4 последними (поднятых в топ это не касается).
+  // requests: мои незакрытые запросы, responders: лица откликнувшихся, свежие первыми.
+  // feed: исполнителю новые запросы по предметам и вузам из его анкеты, то есть лента с её первыми фильтрами, без тех,
+  // на которые он уже откликнулся. total: сколько всего в такой ленте. Без анкеты feed пуст (null)
+  const HOME = { people: 10, requests: 2, responders: 3, feed: 2 };
+  route('GET', '/api/home', ({ user }) => {
+    const ex = getExecutor(user.id);
+    const place = (x) => (x.executor.is_bumped ? 0 : x.rating.count ? (x.rating.avg >= 4 ? 1 : 4) : x.user.photo_url ? 2 : 3);
+    const people = catalogRows(['p.user_id != ?'], [user.id], 40).map(catalogCard).sort((a, b) => place(a) - place(b)).slice(0, HOME.people);
+    const mine = inboxRows(user.id).filter((r) => r.status !== 'closed');
+    const responders = (id) => q(`SELECT u.* FROM responses r JOIN users u ON u.id = r.executor_id
+      WHERE r.request_id = ? AND u.is_banned = 0 ORDER BY r.id DESC LIMIT ${HOME.responders}`).all(id).map(publicUser);
+    const feed = ex && feedRows(user, { my_subjects: 1, university: unisOf(ex).join('|') });
+    const responded = respondedIds(user.id);
+    return {
+      people,
+      requests: { total: mine.length, items: mine.slice(0, HOME.requests).map((r) => ({ ...inboxItem(r), responders: responders(r.id) })) },
+      feed: feed ? { total: feed.length, items: feed.filter((r) => !responded.has(r.id)).slice(0, HOME.feed).map((r) => ({ ...requestRow(r), i_responded: false })) } : null,
+    };
   });
 
   // «Отклики» → «Мне откликнулись»: сами отклики на мои запросы, кто и к какому запросу, свежие сверху.

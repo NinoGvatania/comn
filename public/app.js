@@ -384,15 +384,18 @@ async function loadMe(fresh = false) {
 // ---------- роутинг ----------
 const routes = [
   [/^welcome$/, renderWelcome],
-  // Без адреса (кнопка «Открыть Comn Course» в боте, кнопка меню) открывается первая вкладка: «Исполнители»
-  [/^(executors)?$/, renderExecutors],
+  // Без адреса (кнопка «Открыть Comn Course» в боте, кнопка меню) открывается первая вкладка: «Главная»
+  [/^(home)?$/, renderHome],
   [/^requests$/, renderRequests],
   [/^my$/, renderMy],
   [/^profile$/, renderProfile],
-  // Своё на вкладках: «Моя анкета» с кнопки на «Исполнителях», «Мои запросы» с кнопки на «Запросах»
+  // Каталог исполнителей: «Смотреть всех» на «Главной»
+  [/^executors$/, renderExecutors],
+  // Своё: «Моя анкета» с «Главной» и из каталога, «Мои запросы» с кнопки на «Запросах»
   [/^executor$/, renderMyExecutor],
   [/^my-requests$/, renderMyRequests],
-  [/^request\/new$/, renderRequestForm],
+  // …/new/<раздел>: раздел уже выбран на «Главной»
+  [/^request\/new(?:\/(\w+))?$/, ([, section], alive) => renderRequestForm([], alive, section)],
   // …/write/<id>: «Написать» из сообщения бота о новом отклике, сразу открывает чат с исполнителем.
   // …/respond: страница запроса и поверх шторка отклика
   [/^request\/(\d+)(?:\/write\/(\d+)|\/(respond))?$/, renderRequest],
@@ -408,9 +411,11 @@ const routes = [
   [/^earn$/, renderEarn],
   [/^rules$/, renderRules],
 ];
-const TABS = { requests: 'requests', '': 'executors', executors: 'executors', my: 'my', profile: 'profile', privacy: 'profile' };
-// Экраны внутри вкладки: внизу горит их вкладка, а сверху кнопка «Назад»
-const PARENT_TAB = { executor: 'executors', 'executor/edit': 'executors', 'my-requests': 'requests', 'request/new': 'requests' };
+const TABS = { requests: 'requests', '': 'home', home: 'home', my: 'my', profile: 'profile', privacy: 'profile' };
+// Экраны внутри вкладки: внизу горит их вкладка, а сверху кнопка «Назад». Новый запрос с «Главной» открыт с разделом
+// (request/new/<раздел>), с «Запросов» без него
+const PARENT_TAB = { executors: 'home', executor: 'home', 'executor/edit': 'home', 'my-requests': 'requests', 'request/new': 'requests' };
+const parentTab = (hash) => PARENT_TAB[hash] || (hash.startsWith('request/new/') ? 'home' : '');
 const go = (hash) => (location.hash = hash);
 let renderSeq = 0;
 
@@ -420,8 +425,8 @@ async function router() {
   const seq = ++renderSeq;
   const tab = TABS[hash];
   $tabbar.hidden = hash === 'welcome';
-  document.documentElement.dataset.screen = tab || hash.split('/')[0] || 'executors';
-  for (const b of $tabbar.querySelectorAll('button')) b.classList.toggle('on', b.dataset.tab === (tab || PARENT_TAB[hash] || ''));
+  document.documentElement.dataset.screen = tab || hash.split('/')[0];
+  for (const b of $tabbar.querySelectorAll('button')) b.classList.toggle('on', b.dataset.tab === (tab || parentTab(hash)));
   if (tg) {
     if (tab !== undefined || hash === 'welcome') tg.BackButton.hide();
     else tg.BackButton.show();
@@ -448,7 +453,7 @@ async function router() {
       return;
     }
   }
-  go('executors');
+  go('home');
 }
 
 // Плашка лиги и строка «Как работают лиги» открывают шторку с правилами
@@ -706,7 +711,7 @@ function privacySheet({ gate = '', before = false, onOpen = null, onDismiss = nu
 // Перед формой анкеты или запроса: откроется ли чат со мной, по свежим данным Telegram. Закрыт: вместо формы шторка
 // с инструкцией, а когда личка откроется, форма откроется сама. Закрыл шторку: возвращаемся, откуда пришли.
 // what: 'Анкету' или 'Запрос', title: заголовок страницы под шторкой
-const leavePage = () => (history.length > 1 ? history.back() : go('executors'));
+const leavePage = () => (history.length > 1 ? history.back() : go('home'));
 async function openChatFirst(what, title, alive) {
   // С юзернеймом чат открывается при любой приватности: форма сразу, без проверки
   if (state.me?.user?.has_username) return true;
@@ -1018,7 +1023,7 @@ const skeleton = (n = 3) => Array.from({ length: n }, () => '<div class="card sk
 
 // ---------- экраны ----------
 // Первое открытие: несколько листаемых слайдов «как это работает». Ничего публиковать не заставляем:
-// в конце можно просто посмотреть исполнителей, а запрос или анкету оставить когда захочется
+// в конце можно просто открыть «Главную», а запрос или анкету оставить когда захочется
 const ONB_SLIDES = [
   {
     color: 'var(--c-sky)', icon: 'search', title: 'Смотри, кто уже помогает',
@@ -1081,13 +1086,13 @@ function renderWelcome() {
     if (i === cur) return;
     cur = i;
     $app.querySelectorAll('[data-dot]').forEach((d) => d.classList.toggle('on', Number(d.dataset.dot) === i));
-    next.textContent = i === last ? 'Посмотреть исполнителей' : 'Дальше';
+    next.textContent = i === last ? 'Найти помощь' : 'Дальше';
     form.hidden = i !== last;
     skip.hidden = i === last;
   };
   track.addEventListener('scroll', paint, { passive: true });
   paint();
-  const finish = (to = 'executors') => (setFlag('onboarded'), go(to));
+  const finish = (to = 'home') => (setFlag('onboarded'), go(to));
   next.addEventListener('click', () => (cur === last ? finish() : track.scrollTo({ left: (cur + 1) * track.clientWidth, behavior: 'smooth' })));
   skip.addEventListener('click', () => finish());
   form.addEventListener('click', (e) => (e.stopPropagation(), finish('executor/edit')));
@@ -1188,15 +1193,28 @@ function bindHrefs(root = $app) {
   );
 }
 
+// «Откликнуться» в карточке запроса: шторка с формой прямо поверх ленты или «Главной». Отправил: вместо кнопки
+// «Отклик отправлен», а экран остаётся на том же месте
+const bindRespond = (root, items) =>
+  root.querySelectorAll('[data-respond-to]').forEach((b) =>
+    b.addEventListener('click', () => {
+      const r = items.find((x) => x.id === Number(b.dataset.respondTo));
+      if (!r) return;
+      haptic('soft');
+      responseSheet(r, { onDone: () => b.isConnected && (b.outerHTML = '<span class="badge ok">Отклик отправлен</span>') });
+    }),
+  );
+
 // Наклейка пустого экрана: плоский цвет, чернильный контур и линейная иконка
 const sticker = (icon, color = 'var(--c-yellow)') => `<div class="em" style="--em:${color}">${ICON[icon] || ''}</div>`;
 // Пустой экран: наклейка, заголовок, пояснение и не больше двух действий
 const emptyState = ({ icon, color, title = '', text = '', actions = [], center = false }) =>
   `<div class="empty${center ? ' center' : ''}">${sticker(icon, color)}${title ? `<b>${title}</b>` : ''}${text ? `<p>${text}</p>` : ''}${actions.length ? `<div class="empty-actions">${actions.join('')}</div>` : ''}</div>`;
-// Платформа только запускается: плашка первой в списке. На «Исполнителях» зовём стать первым автором
+// Платформа только запускается: плашка первой в списке. В каталоге исполнителей зовём стать первым автором
 // (у кого анкета уже есть, этой кнопки нет), в «Запросах» зовём оставить один из первых запросов.
+// Пока каталог пуст, плашка каталога стоит и на «Главной», на месте лиц.
 // Вторая кнопка в обеих сразу открывает «Поделиться» в Telegram: ссылка на бота и короткий текст, без наград.
-// Крестик прячет плашку этой вкладки на устройстве
+// Крестик прячет эту плашку на аккаунте
 const LAUNCH = {
   executors: {
     hide: 'launchHidden',
@@ -1307,7 +1325,130 @@ function filterSheet({ fields, draft, top = () => '', extra = () => '', onExtra,
   reopen();
 }
 
-// Плавающие кнопки «Исполнителей» и «Запросов» устроены одинаково. Пока своего нет, кнопка создаёт:
+// ---------- «Главная» ----------
+// Первый экран подстраивается под человека, чтобы наверху было то, что ему сейчас нужно. Новичку это «Что нужно?»:
+// нажал на раздел, и открывается новый запрос, где он уже выбран. У кого есть незакрытый запрос, тому сверху он и лица
+// откликнувшихся. Исполнителю сверху новые запросы по его предметам и вузам. Остальное ниже: разделы маленькими
+// плитками, «Кто поможет» и строка про анкету. Все данные приходят одним запросом, /api/home
+
+// Наклейки разделов в сетке 64×64, как эмблемы лиг: лампочка (понять тему), лист с пятёркой (сдать),
+// лист с карандашом (сделать)
+const WANT_ART = {
+  study: `<path d="M32 6c-10.5 0-18 7.7-18 17.3 0 6.3 3.3 10.6 6.5 14.2 2 2.3 3 4.5 3 7.5h17c0-3 1-5.2 3-7.5 3.2-3.6 6.5-7.9 6.5-14.2C50 13.7 42.5 6 32 6Z" fill="#ffd84d" ${INK}/><path d="M22 23c0-5 3.6-8.8 8.5-9.3" stroke="#fff" stroke-width="3.2" stroke-linecap="round" fill="none"/><path d="M27.5 44V31.5l4.5 3.5 4.5-3.5V44" fill="none" stroke="#141413" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/><path d="M23.5 45h17v5.5a3 3 0 0 1-3 3h-11a3 3 0 0 1-3-3Z" fill="#fff" ${INK}/><path d="M24 49.3h16" stroke="#141413" stroke-width="1.8"/><path d="M28.5 53.5h7c0 2.6-1.4 4.2-3.5 4.2s-3.5-1.6-3.5-4.2Z" fill="#141413"/>`,
+  exam: `<g transform="rotate(-6 32 32)"><rect x="13" y="7" width="38" height="50" rx="5" fill="#fff" ${INK}/><path d="M20 47h24M20 51.5h15" stroke="#c9c6ba" stroke-width="2.4" stroke-linecap="round"/><path d="M39.5 14.5H27.2L25.6 27c1.9-1.7 4-2.5 6.3-2.5 4 0 6.7 2.6 6.7 6.3 0 4-3 6.7-7.2 6.7-3.2 0-5.7-1.5-7-4.2" fill="none" stroke="#ff5220" stroke-width="4.6" stroke-linecap="round" stroke-linejoin="round"/></g><circle cx="49" cy="48" r="9.5" fill="#d4f05a" ${INK}/><path d="m44.8 48.2 3 3 5.4-5.8" fill="none" stroke="#141413" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>`,
+  work: `<g transform="rotate(5 30 34)"><rect x="9" y="9" width="37" height="48" rx="5" fill="#fff" ${INK}/><path d="M16.5 19.5h22M16.5 27h22M16.5 34.5h14M16.5 42h9" stroke="#8f8eff" stroke-width="2.8" stroke-linecap="round"/></g><g transform="translate(41 38) rotate(-52)"><path d="M17 -5.5h4.3a3 3 0 0 1 3 3v5a3 3 0 0 1-3 3H17Z" fill="#f7b9b2" ${INK}/><rect x="-13" y="-5.5" width="30" height="11" fill="#ff9a1a" ${INK}/><path d="M-12 2H16" stroke="#d97700" stroke-width="2.2"/><path d="M-13 -5.5-24 0l11 5.5Z" fill="#f3d2b0" ${INK}/><path d="M-20.3 -1.85-24 0l3.7 1.85Z" fill="#141413" ${INK}/></g>`,
+};
+const wantArt = (id) => `<svg class="want-art" viewBox="0 0 64 64" aria-hidden="true">${WANT_ART[id] || ''}</svg>`;
+// Разделы крупными карточками: первое, что видит новичок
+const wantCards = () => `<div class="want-cards">${state.me.catalog.categories.map((c) =>
+  `<button class="want want-${c.id}" data-href="request/new/${c.id}"><span class="grow"><b>${esc(c.title)}</b><span>${esc(c.home)}</span></span>${wantArt(c.id)}</button>`).join('')}</div>`;
+// Они же тремя плитками в ряд, когда сверху уже стоит своё. «с» и «и» переносятся вместе со следующим словом
+// («Помощь / с экзаменом»), кроме длинного: вместе с ними оно в плитку не влезет
+const tileTitle = (t) => esc(t).replace(/ (\S) (\S{1,10})$/, ' $1&nbsp;$2');
+const wantTiles = () => `<div class="want-tiles">${state.me.catalog.categories.map((c) =>
+  `<button class="want want-${c.id}" data-href="request/new/${c.id}">${wantArt(c.id)}<b>${tileTitle(c.title)}</b></button>`).join('')}</div>`;
+
+// Заголовок блока и справа ссылка: «Смотреть всех», «Все 12». Верхний блок экрана h1, остальные h2
+const homeHead = (title, { tag = 'h2', link = '', attrs = '' } = {}) =>
+  `<div class="home-head"><${tag}>${title}</${tag}>${link ? `<button ${attrs}>${link}</button>` : ''}</div>`;
+
+// Строка про анкету: нет её, «Разместить анкету», есть, «Моя анкета» с рейтингом и видна ли она в каталоге
+const homeProfile = () => {
+  const { user, executor: ex, league, ratings } = state.me;
+  return ex
+    ? `<button class="card home-row" data-href="executor">${listAvatar(user, league)}<span class="grow"><b>Моя анкета</b><span class="ln">${ratingLine(ratings.executor, 'пока без отзывов')}${ex.is_hidden ? '<span class="badge grey">Скрыта</span>' : '<span class="badge ok">В каталоге</span>'}</span></span>${CHEV}</button>`
+    : `<button class="card home-row" data-href="executor/edit"><span class="ic">${ICON.cap}</span><span class="grow"><b>Разместить анкету</b><span>Получай запросы по своим предметам</span></span>${CHEV}</button>`;
+};
+
+// Кто поможет: лица из каталога в один ряд, листается вбок, нажатие открывает анкету. Предметов два, если вместе
+// они встают в две строки, иначе один. list: null, пока не загрузились. Каталог пуст: вместо лиц плашка запуска
+// «Ищем первых наставников», она сама зовёт заполнить анкету, и строка «Разместить анкету» под ней не нужна
+const faceSubjects = ([a = '', b]) => (b && (a + b).length <= 32 ? `${a}, ${b}` : a);
+const faceCard = (x) => `<button class="face" data-href="user/${x.user.id}/executor">${listAvatar(x.user, x.league)}<b class="ellipsis">${esc(x.user.name)}</b>${ratingLine(x.rating, 'пока без отзывов')}<span class="subj">${esc(faceSubjects(x.executor.subjects))}</span></button>`;
+const homePeople = (list) =>
+  list && !list.length
+    ? launchCard('executors') || homeProfile()
+    : `${homeHead('Кто поможет', { link: 'Смотреть всех', attrs: 'data-href="executors"' })}
+      <div class="faces">${list ? list.map(faceCard).join('') : '<div class="face skel"><i></i><i></i><i></i></div>'.repeat(3)}</div>
+      ${homeProfile()}`;
+
+// Свой незакрытый запрос. Есть отклики: лица откликнувшихся, сколько откликов и сколько из них новых. Нет: бот напишет.
+// Вышел срок: тот же вопрос, что в сообщении бота и на странице запроса, где на него отвечают
+const homeRequest = (r) => {
+  const late = r.status === 'expired';
+  const n = r.responses_count;
+  const left = late
+    ? '<span class="sub">Как всё сложилось?</span>'
+    : n
+      ? `<span class="row"><span class="heap" aria-hidden="true">${r.responders.map((u) => avatar(u, 'xs')).join('')}</span><span class="heap-text"><b>${responsesWord(n)}</b>${r.responses_new ? `<span class="new-count">${r.responses_new} ${plural(r.responses_new, 'новый', 'новых', 'новых')}</span>` : ''}</span></span>`
+      : '<span class="sub">Бот напишет, когда кто-то откликнется</span>';
+  return `<div class="card tap req-card" data-href="request/${r.id}">
+    <div class="row between req-top"><span class="ellipsis"><b>${esc(reqKind(r))}</b>${r.subject ? ` · ${esc(r.subject)}` : ''}</span>${late ? '<span class="badge late">Срок вышел</span>' : ''}</div>
+    <div class="title">${esc(r.title)}</div>
+    <div class="req-facts">${reqFacts(r)}</div>
+    <div class="row between req-bottom">${left}${late || n ? `<button class="btn small" data-href="request/${r.id}">${late ? 'Ответить' : 'Выбрать'}</button>` : ''}</div>
+  </div>`;
+};
+const homeRequests = ({ total, items }, tag) =>
+  `${homeHead(items.length > 1 ? 'Твои запросы' : 'Твой запрос', { tag, link: total > items.length ? `Все ${total}` : '', attrs: 'data-href="my-requests"' })}
+  <div class="list-gap">${items.map(homeRequest).join('')}</div>`;
+
+// Исполнителю: новые запросы по предметам и вузам из анкеты, без тех, на которые он уже откликнулся.
+// data-feed открывает «Запросы»: mine с теми же фильтрами, all без них
+const homeFeed = ({ total, items }, tag) => {
+  const ex = state.me.executor;
+  const head = homeHead('Новые запросы', { tag, link: items.length && total > items.length ? (total < 100 ? `Все ${total}` : 'Все') : '', attrs: 'data-feed="mine"' });
+  if (items.length) return `${head}<div class="list-gap">${items.map((r) => requestCard({ ...r, customer: null }, { when: r.created_at })).join('')}</div>`;
+  return `${head}<div class="card home-quiet"><b>${total ? 'На всех подходящих запросах уже есть твой отклик' : 'По твоим предметам пока тихо'}</b>
+    <p class="sub">${ex?.notify_new && !ex.is_hidden ? 'Бот напишет, как только появится новый запрос.' : 'Новые запросы появятся здесь.'}</p>
+    <button class="btn small soft" data-feed="all">Показать все запросы</button></div>`;
+};
+
+async function renderHome(_, alive) {
+  const bind = (root, feed) => {
+    bindHrefs(root);
+    bindLaunch(root);
+    bindRespond(root, feed?.items || []);
+    root.querySelectorAll('[data-feed]').forEach((b) => b.addEventListener('click', () => {
+      const on = b.dataset.feed === 'mine' ? '1' : '';
+      state.feedFilters = { my_subjects: on, my_uni: on };
+      state.reqQuery = '';
+      go('requests');
+    }));
+    // Скрыл плашку запуска: на её месте строка «Разместить анкету»
+    root.querySelector('[data-launch-x]')?.addEventListener('click', () => router());
+  };
+  const paint = ({ people, requests, feed }) => {
+    const mine = requests.items.length > 0;
+    // Верхний блок: сначала то, что ждёт ответа (отклики на свой запрос, вышедший срок), потом новые запросы исполнителю
+    const top = [];
+    if (mine) top.push((tag) => homeRequests(requests, tag));
+    if (feed) top.push((tag) => homeFeed(feed, tag));
+    if (mine && feed && !requests.items.some((r) => r.responses_count || r.status === 'expired')) top.reverse();
+    const own = top.map((block, i) => block(i ? 'h2' : 'h1')).join('');
+    const more = homeHead(mine ? 'Нужно что-то ещё?' : 'Нужна помощь?', feed ? { link: 'Исполнители', attrs: 'data-href="executors"' } : {}) + wantTiles();
+    $app.innerHTML = `<div class="home">${
+      feed ? own + homeProfile() + more
+      : mine ? own + more + homePeople(people)
+      : `${homeHead('Что нужно?', { tag: 'h1' })}${wantCards()}<div data-people>${homePeople(people)}</div>`}</div>`;
+    bind($app, feed);
+  };
+  // Новичку ждать нечего: разделы на экране сразу, догружаются только лица. Не загрузились: экран рабочий и без них
+  if (!state.me.executor && !state.me.stats.requests) {
+    paint({ people: null, requests: { total: 0, items: [] }, feed: null });
+    const box = $app.querySelector('[data-people]');
+    const fill = (html) => ((box.innerHTML = html), bind(box));
+    api('/api/home').then(
+      (h) => alive() && (h.feed || h.requests.total ? paint(h) : fill(homePeople(h.people))),
+      () => alive() && fill(homeProfile()),
+    );
+    return;
+  }
+  const h = await api('/api/home');
+  if (alive()) paint(h);
+}
+
+// Плавающие кнопки каталога исполнителей и «Запросов» устроены одинаково. Пока своего нет, кнопка создаёт:
 // «Заполнить анкету», «Новый запрос». Как только своё появилось, она ведёт к нему: «Моя анкета», «Мои запросы»,
 // а новый запрос создаёт отдельный плюсик рядом (анкета одна, ей плюсик не нужен). Новые отклики отмечены
 // только в «Откликах», на кнопках точек нет
@@ -1424,16 +1565,7 @@ async function renderRequests(_, alive) {
     }
     bindLaunch(list);
     bindHrefs(list);
-    // «Откликнуться» в карточке: шторка с формой прямо в ленте. Отправил: вместо кнопки «Отклик отправлен»,
-    // а лента остаётся на том же месте
-    list.querySelectorAll('[data-respond-to]').forEach((b) =>
-      b.addEventListener('click', () => {
-        const r = items.find((x) => x.id === Number(b.dataset.respondTo));
-        if (!r) return;
-        haptic('soft');
-        responseSheet(r, { onDone: () => b.isConnected && (b.outerHTML = '<span class="badge ok">Отклик отправлен</span>') });
-      }),
-    );
+    bindRespond(list, items);
   }
   await load();
 }
@@ -1491,7 +1623,7 @@ async function renderMy(_, alive) {
     // Открыв список, автор увидел новые отклики целиком: сервер записал их в просмотренные, гасим точки.
     // Метки «новый» на карточках остаются, пока он на этом экране
     if (items.some((x) => x.is_new)) {
-      for (const k of cache.keys()) if (k === '/api/me' || k.startsWith('/api/requests?')) cache.delete(k);
+      for (const k of cache.keys()) if (k === '/api/me' || k === '/api/home' || k.startsWith('/api/requests?')) cache.delete(k);
       if (state.me?.stats) state.me.stats.requests_new = 0;
       $app.querySelector('.seg .new-dot')?.remove();
       paintTabs();
@@ -1525,7 +1657,7 @@ async function renderMyRequests(_, alive) {
   bindHrefs(list);
 }
 
-// «Моя анкета» с кнопки на вкладке «Исполнители»: всё про свою анкету в одном месте. Как её видят заказчики
+// «Моя анкета» с «Главной» и с кнопки в каталоге: всё про свою анкету в одном месте. Как её видят заказчики
 // в каталоге, продвижение в топ за звёзды, новые запросы от бота, правка и «Скрыть из каталога».
 // В профиле от исполнителя остались только рейтинг, лига и отзывы
 async function renderMyExecutor(_, alive) {
@@ -1579,7 +1711,8 @@ async function renderMyExecutor(_, alive) {
   }));
 }
 
-async function renderRequestForm([, editId] = [], alive = () => true) {
+// section: раздел, выбранный на «Главной». Тогда в форме виден только он, а остальные открывает «Другой раздел»
+async function renderRequestForm([, editId] = [], alive = () => true, section = '') {
   const me = state.me;
   // Новый запрос с закрытой личкой не заполнить: сначала шторка с инструкцией, форма откроется после исправления
   if (!editId && !(await openChatFirst('Запрос', 'Новый запрос', alive))) return;
@@ -1593,6 +1726,8 @@ async function renderRequestForm([, editId] = [], alive = () => true) {
     d.deadlineDate = fromIso(r.deadline_date);
     d.expired = r.status === 'expired';
   }
+  let only = me.catalog.categories.some((c) => c.id === section);
+  if (only) d.category = section;
   let need = ''; // нажали «Опубликовать», а поле не заполнено: 'kind' (раздел и вид работы) или 'date' (срок). Оно подсвечено
   // Раздел раскрывается на месте: внутри его виды работ, нужен один. Вид работы, вписанный своими словами ещё
   // до появления разделов, стоит последней плашкой, пока его не сменили
@@ -1607,8 +1742,8 @@ async function renderRequestForm([, editId] = [], alive = () => true) {
   const draw = () => {
     const example = me.catalog.categories.find((c) => c.id === d.category)?.example || 'разобрать билеты по матану';
     $app.innerHTML = `<h1>${editId ? 'Редактировать запрос' : 'Новый запрос'}</h1>
-      <label class="field"><span>Что нужно</span></label>
-      <div class="cat-grid" style="margin-bottom:14px">${me.catalog.categories.map(catCard).join('')}</div>
+      ${only ? '<div class="field-head"><span>Что нужно</span><button data-all-cats>Другой раздел</button></div>' : '<label class="field"><span>Что нужно</span></label>'}
+      <div class="cat-grid" style="margin-bottom:14px">${me.catalog.categories.filter((c) => !only || c.id === d.category).map(catCard).join('')}</div>
       <label class="field"><span>Коротко о задаче</span><input type="text" data-k="title" maxlength="120" placeholder="${isOther(d.work_type) ? 'Напиши, что именно нужно' : `Например: ${esc(example)}`}" value="${esc(d.title)}" /></label>
       <label class="field"><span>Предмет</span><button class="picker" data-pick="subject"><span class="val ${d.subject ? '' : 'ph'}">${esc(d.subject || 'Выбери предмет')}</span>${CHEV}</button></label>
       <label class="field"><span>Вуз (необязательно)</span><button class="picker" data-pick="university"><span class="val ${d.university ? '' : 'ph'}">${esc(d.university || 'Любой вуз')}</span>${CHEV}</button>
@@ -1622,6 +1757,7 @@ async function renderRequestForm([, editId] = [], alive = () => true) {
       ${editId ? '<p class="sub">Исполнители, которые уже откликнулись, увидят обновлённый запрос.</p>' : '<p class="sub">Запрос увидят исполнители, они откликнутся, а ты выберешь, кому написать. Платформа не берёт комиссию.</p>'}
       <button class="btn block" data-save>${editId ? 'Сохранить' : 'Опубликовать'}</button>`;
     $app.querySelectorAll('[data-k]').forEach((i) => i.addEventListener('input', () => (d[i.dataset.k] = i.value)));
+    $app.querySelector('[data-all-cats]')?.addEventListener('click', () => (haptic('soft'), (only = false), draw()));
     $app.querySelectorAll('[data-cat]').forEach((b) => b.addEventListener('click', () => {
       if (d.category === b.dataset.cat) return;
       haptic('soft');
@@ -1804,7 +1940,7 @@ async function renderRequest([, id, writeTo, respondNow], alive) {
     // Открыв запрос, автор увидел новые отклики: метки в профиле, в ленте и в «Моих» должны пропасть
     const seen = resp.filter((x) => x.is_new).length;
     if (seen) {
-      for (const k of cache.keys()) if (k === '/api/me' || k.startsWith('/api/requests?') || k.startsWith('/api/responses')) cache.delete(k);
+      for (const k of cache.keys()) if (k === '/api/me' || k === '/api/home' || k.startsWith('/api/requests?') || k.startsWith('/api/responses')) cache.delete(k);
       if (state.me?.stats) state.me.stats.requests_new = Math.max(0, (state.me.stats.requests_new || 0) - seen);
       paintTabs();
     }
@@ -2577,7 +2713,7 @@ async function renderProfile(_, alive) {
   bindFull(body);
 
   // В профиле только репутация: рейтинг, закрытые запросы, лига или статус заказчика, отзывы. Своё лежит на вкладках:
-  // анкета с продвижением в «Моей анкете» на «Исполнителях», запросы в «Моих запросах» на «Запросах».
+  // анкета с продвижением в «Моей анкете» на «Главной», запросы в «Моих запросах» на «Запросах».
   // Роль открывается целевым действием: исполнитель анкетой, заказчик первым запросом. До этого во вкладке только
   // карточка: вместо картинки статусы, которые откроются, что здесь появится и кнопка. Цифр, статуса и отзывов нет:
   // Студентом становишься с анкетой, Новичком с первым запросом
@@ -3058,7 +3194,7 @@ async function boot() {
     };
     paint();
     tg.onEvent?.('themeChanged', paint);
-    tg.BackButton.onClick(() => (history.length > 1 ? history.back() : go('executors')));
+    tg.BackButton.onClick(() => (history.length > 1 ? history.back() : go('home')));
   }
   try {
     await loadMe();

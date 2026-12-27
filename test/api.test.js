@@ -2683,3 +2683,117 @@ test('совет «пока без откликов»: один раз, чере
     server.close();
   }
 });
+
+test('«Главная»: кто поможет, порядок каталога, а среди тех, о ком нет отзывов, раньше люди с фото', async () => {
+  const { db, server, port } = await setup();
+  try {
+    const t = Math.floor(Date.now() / 1000);
+    const exec = async (id, first_name, extra = {}) => {
+      const c = client(port, { id, first_name, ...extra });
+      assert.equal((await c('PUT', '/api/executor', { universities: ['МГУ'], subjects: ['Физика'] })).status, 200);
+      return c;
+    };
+    const review = (target, rating) => db.prepare("INSERT INTO reviews (author_id, target_id, role, rating, created_at, updated_at) VALUES (10, ?, 'executor', ?, ?, ?)").run(target, rating, t, t);
+    const masha = client(port, { id: 10, first_name: 'Маша' });
+    const home = async (who) => (await who('GET', '/api/home')).data;
+    assert.deepEqual(await home(masha), { people: [], requests: { total: 0, items: [] }, feed: null }, 'новичок в пустом приложении');
+
+    await exec(20, 'Без фото');
+    await exec(21, 'С фото', { photo_url: 'https://t.me/i/userpic/320/one.jpg' });
+    await exec(22, 'Тройка'), review(22, 3);
+    const olya = await exec(23, 'Пятёрка');
+    review(23, 5);
+    await exec(24, 'В топе'), review(24, 2);
+    db.prepare('UPDATE executor_profiles SET bumped_until = ?, bump_stars = 50 WHERE user_id = 24').run(t + 3600);
+    const hidden = await exec(25, 'Скрыта');
+    await hidden('PUT', '/api/executor/visibility', { hidden: true });
+    await exec(26, 'Заблокирован');
+    db.prepare('UPDATE users SET is_banned = 1 WHERE id = 26').run();
+    const ids = async (who) => (await home(who)).people.map((x) => x.user.id);
+    assert.deepEqual(await ids(masha), [24, 23, 21, 20, 22], 'топ, оценка от 4, с фото, без фото, оценка ниже 4');
+    assert.deepEqual(await ids(olya), [24, 21, 20, 22], 'себя среди помощников нет');
+    const [first] = (await home(masha)).people;
+    assert.deepEqual(first, (await masha('GET', '/api/executors')).data.items.find((x) => x.user.id === 24), 'та же карточка, что в каталоге');
+
+    for (let id = 30; id < 40; id++) await exec(id, 'Ещё ' + id);
+    assert.equal((await home(masha)).people.length, 10, 'лиц не больше десяти, остальные в каталоге');
+    assert.equal((await masha('GET', '/api/me')).data.catalog.categories.every((c) => c.home), true, 'у каждого раздела есть примеры под названием');
+  } finally {
+    server.close();
+  }
+});
+
+test('«Главная»: незакрытые запросы с лицами откликнувшихся, новые отклики остаются новыми', async () => {
+  const { db, server, port } = await setup();
+  try {
+    const masha = client(port, { id: 10, first_name: 'Маша' });
+    const mk = async (title) => (await masha('POST', '/api/requests', { category: 'exam', work_type: 'Экзамен', title, subject: 'Физика' })).data.id;
+    const mine = async () => (await masha('GET', '/api/home')).data.requests;
+    const a = await mk('Билеты');
+    let r = await mine();
+    assert.equal(r.total, 1);
+    assert.deepEqual([r.items[0].id, r.items[0].responses_count, r.items[0].responders], [a, 0, []], 'откликов пока нет');
+
+    for (const id of [20, 21, 22, 23, 24]) {
+      const c = client(port, { id, first_name: 'Помощник ' + id });
+      await c('PUT', '/api/executor', { universities: ['МГУ'], subjects: ['Физика'] });
+      assert.equal((await c('POST', `/api/requests/${a}/responses`, { message: 'Помогу' })).status, 200);
+    }
+    db.prepare('UPDATE users SET is_banned = 1 WHERE id = 24').run();
+    for (const time of ['в первый раз', 'и во второй']) {
+      r = await mine();
+      assert.deepEqual(r.items[0].responders.map((u) => u.id), [23, 22, 21], 'три лица, свежие первыми, без заблокированного');
+      assert.equal(r.items[0].responses_new, 4, `«Главная» показала их ${time}, а просмотренными отклики не стали`);
+    }
+    await masha('GET', '/api/requests/' + a);
+    assert.equal((await mine()).items[0].responses_new, 0, 'открыл сам запрос: новых больше нет');
+
+    // Вышедший срок ждёт ответа и остаётся на «Главной», закрытый уходит. На экране два запроса, в total все
+    const [closed, late, last] = [await mk('Закрыт'), await mk('Срок вышел'), await mk('Ещё один')];
+    await masha('POST', `/api/requests/${closed}/close`, { executor_id: null });
+    db.prepare("UPDATE requests SET status = 'expired', expired_at = 1, created_at = created_at - 60 WHERE id = ?").run(late);
+    db.prepare('UPDATE requests SET created_at = created_at + 60 WHERE id = ?').run(last);
+    r = await mine();
+    assert.equal(r.total, 3);
+    assert.deepEqual(r.items.map((x) => x.id), [last, a]);
+    await masha('POST', `/api/requests/${last}/close`, { executor_id: null });
+    r = await mine();
+    assert.deepEqual(r.items.map((x) => [x.id, x.status]), [[a, 'open'], [late, 'expired']]);
+  } finally {
+    server.close();
+  }
+});
+
+test('«Главная»: исполнителю новые запросы по предметам и вузам анкеты, без своих и без тех, где отклик уже есть', async () => {
+  const { server, port } = await setup();
+  try {
+    const masha = client(port, { id: 10, first_name: 'Маша' });
+    const petya = client(port, { id: 20, first_name: 'Петя' });
+    await petya('PUT', '/api/executor', { universities: ['НИУ ВШЭ', 'МФТИ'], subjects: ['Физика', 'Химия'] });
+    const mk = async (who, subject, university = '') => (await who('POST', '/api/requests', { category: 'work', work_type: 'Решение задач', title: `${subject} ${university}`, subject, university })).data.id;
+    const feed = async (who) => (await who('GET', '/api/home')).data.feed;
+    assert.deepEqual(await feed(petya), { total: 0, items: [] }, 'подходящих пока нет');
+
+    const second = await mk(masha, 'Физика', 'МФТИ');
+    const any = await mk(masha, 'Химия');
+    await mk(masha, 'Физика', 'МГУ');
+    await mk(masha, 'История');
+    await mk(petya, 'Физика', 'НИУ ВШЭ');
+    let r = await feed(petya);
+    assert.equal(r.total, 2);
+    assert.deepEqual(r.items.map((x) => x.id), [any, second], 'второй вуз анкеты и запрос без вуза, свежие первыми');
+    // Те же запросы, что в ленте с фильтрами «Мои предметы» и «Мои вузы»: туда ведёт «Все»
+    const list = await petya('GET', '/api/requests?scope=feed&my_subjects=1&university=' + encodeURIComponent('НИУ ВШЭ|МФТИ'));
+    assert.deepEqual(list.data.items, r.items);
+
+    await petya('POST', `/api/requests/${any}/responses`, { message: 'Помогу' });
+    r = await feed(petya);
+    assert.deepEqual([r.total, r.items.map((x) => x.id)], [2, [second]], 'откликнулся: запрос уходит с «Главной», но в ленте он есть');
+    await mk(masha, 'Физика'), await mk(masha, 'Химия', 'НИУ ВШЭ');
+    r = await feed(petya);
+    assert.deepEqual([r.total, r.items.length], [4, 2], 'на экране два, остальные в ленте');
+    assert.equal(await feed(masha), null, 'без анкеты новых запросов нет');
+  } finally {
+    server.close();
+  }
+});
